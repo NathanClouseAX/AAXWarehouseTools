@@ -41,9 +41,23 @@ $headers = @{ Authorization = "Bearer $Token" }
 $base = "$($CollectionUri.TrimEnd('/'))/$([uri]::EscapeDataString($Project))/_apis"
 
 try {
-    $environment = @((Invoke-RestMethod -Uri "$base/distributedtask/environments?name=$([uri]::EscapeDataString($EnvironmentName))&api-version=7.1" -Headers $headers).value) |
-        Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
-    if (-not $environment) { Fail "Environment '$EnvironmentName' was not found, so it could not be checked that it still has this run's package." }
+    # A deployment job knows its environment's id; look the environment up by id first, then by name
+    $environment = $null
+    if ($env:ENVIRONMENT_ID) {
+        try { $environment = Invoke-RestMethod -Uri "$base/distributedtask/environments/$($env:ENVIRONMENT_ID)?api-version=7.1" -Headers $headers } catch { }
+    }
+    if (-not $environment.id) {
+        $environment = @((Invoke-RestMethod -Uri "$base/distributedtask/environments?name=$([uri]::EscapeDataString($EnvironmentName))&api-version=7.1" -Headers $headers).value) |
+            Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
+    }
+    if (-not $environment.id) {
+        # Name the identity and what it can see, so the missing permission can be fixed
+        $who = ''; $visible = ''
+        try { $who = (Invoke-RestMethod -Uri "$($CollectionUri.TrimEnd('/'))/_apis/connectionData" -Headers $headers).authenticatedUser.providerDisplayName } catch { }
+        try { $visible = (@((Invoke-RestMethod -Uri "$base/distributedtask/environments?api-version=7.1" -Headers $headers).value) | ForEach-Object { $_.name }) -join ', ' } catch { }
+        Fail ("Environment '$EnvironmentName' (id '$($env:ENVIRONMENT_ID)') was not found, so it could not be checked that it still has this run's package. " +
+              "The job runs as '$who', which can see these environments: [$visible]. Give it Reader on '$EnvironmentName' (Environments > $EnvironmentName > Security).")
+    }
     $records = @((Invoke-RestMethod -Uri "$base/distributedtask/environments/$($environment.id)/environmentdeploymentrecords?top=$Top&api-version=7.1-preview.1" -Headers $headers).value)
 } catch {
     $detail = $_.ErrorDetails.Message
