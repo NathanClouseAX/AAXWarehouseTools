@@ -4,21 +4,36 @@
 	<SourceCode>
 		<Declaration><![CDATA[
 /// <summary>
-/// Capture context that bridges the two print path extension points. Opened by the
-/// <c>printDocument</c> extension when a label is printed for a Work record, and used by the
-/// <c>printLabelToPrinter</c> extension to stage every ZPL label printed while the scope is active.
+/// Capture context that bridges the print path extension points. Opened by the <c>printDocument</c>
+/// extension when a label is printed for a Work record, it stages every ZPL label passed to
+/// <c>printLabelToPrinter</c> while it is active, and the template labels standard drops when no
+/// printer is selected. Staging runs inside the print transaction, where X++ cannot catch an
+/// exception, so it uses only operations that do not throw and never calls the renderer.
 /// Scopes can nest; disposing a scope restores the previous one.
 /// </summary>
 public final class AAXWHSLabelCaptureScope implements System.IDisposable
 {
     private static AAXWHSLabelCaptureScope currentScope;
+    private static List                    sessionStaged;
 
     private AAXWHSLabelCaptureScope previousScope;
     private boolean                 active;
     private WHSWorkId               workId;
     private WHSLicensePlateId       licensePlateId;
     private WHSWorkTransType        workTransType;
+    private WHSLayoutId             layoutId;
+    private int                     dpmm;
+    private real                    fallbackWidthMm;
+    private real                    fallbackHeightMm;
+    private int                     labelsOffered;
     private Set                     stagedHashes;
+
+    // Rows beyond this wait for the render batch instead of the in-session render
+    private const int MaxSessionStaged = 100;
+
+    // The dimension commands of a ZPL label
+    private const str PrintWidthRegexString  = @'\^PW([0-9]+)';
+    private const str LabelLengthRegexString = @'\^LL([0-9]+)';
 }
 ]]></Declaration>
 		<Methods>
@@ -40,7 +55,8 @@ public final class AAXWHSLabelCaptureScope implements System.IDisposable
 				<Source><![CDATA[
     /// <summary>
     /// Opens a capture scope for the label's Work context and makes it current. The scope is always
-    /// created so the caller can call next unconditionally; an inactive scope stages nothing.
+    /// created so the caller can call next unconditionally; an inactive scope stages nothing. An active
+    /// scope reads the render density and fallback size once, so every label it stages carries them.
     /// The caller must dispose the scope.
     /// </summary>
     /// <param name = "_label">The license plate label being printed.</param>
@@ -54,6 +70,15 @@ public final class AAXWHSLabelCaptureScope implements System.IDisposable
         scope.workId         = _label.WorkId;
         scope.licensePlateId = _label.LicensePlateId;
         scope.workTransType  = _label.WorkTransType;
+
+        if (_active)
+        {
+            WHSParameters parameters = WHSParameters::find();
+
+            scope.dpmm             = parameters.aaxPreviewDefaultDpmm();
+            scope.fallbackWidthMm  = parameters.aaxPreviewDefaultWidthMm();
+            scope.fallbackHeightMm = parameters.aaxPreviewDefaultHeightMm();
+        }
 
         scope.previousScope = currentScope;
         currentScope = scope;
@@ -78,48 +103,6 @@ public final class AAXWHSLabelCaptureScope implements System.IDisposable
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>stageLabel</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Stages one final ZPL label for rendering. A per-scope hash set prevents staging the same label
-    /// twice within one print operation, and the render dimensions are left at 0 so the renderer reads
-    /// them from the ZPL with the parameter fallbacks. The insert runs in the caller's transaction so
-    /// a rolled-back print discards its staging row.
-    /// </summary>
-    /// <param name = "_printerName">The printer the label was routed to.</param>
-    /// <param name = "_zpl">The final, token-substituted ZPL.</param>
-    public void stageLabel(WHSPrinterName _printerName, str _zpl)
-    {
-        if (!active || !_zpl)
-        {
-            return;
-        }
-
-        // The hash implementation is shared with the renderer
-        str zplHash = AtomicAx.Zpl.Render.ZplRenderService::ComputeHash(_zpl);
-
-        if (stagedHashes.in(zplHash))
-        {
-            return;
-        }
-        stagedHashes.add(zplHash);
-
-        AAXWHSLabelCaptureStaging staging;
-
-        staging.FinalZpl       = _zpl;
-        staging.ZplHash        = zplHash;
-        staging.WorkId         = workId;
-        staging.LicensePlateId = licensePlateId;
-        staging.PrinterName    = _printerName;
-        staging.Status         = AAXWHSLabelCaptureStatus::Pending;
-
-        // Only stage here; rendering runs after the print transaction commits
-        staging.insert();
-    }
-
-]]></Source>
-			</Method>
-			<Method>
 				<Name>isActive</Name>
 				<Source><![CDATA[
     /// <summary>
@@ -134,16 +117,176 @@ public final class AAXWHSLabelCaptureScope implements System.IDisposable
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>stageLabelLayoutLine</Name>
+				<Name>labelsOffered</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Rebuilds and stages the final ZPL for a label layout routing line using the same layout and
-    /// translator the print path uses, so capture works when no printer is configured. Only plain
-    /// ZPL layouts are handled; Variables and template translator layouts are skipped.
+    /// Gets the number of non-blank labels offered for staging in this scope, including the ones
+    /// skipped as duplicates.
+    /// </summary>
+    /// <returns>The number of labels offered.</returns>
+    public int labelsOffered()
+    {
+        return labelsOffered;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmLayoutId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the layout id stored on the labels staged next, so their attachments are named
+    /// after the layout that produced them.
+    /// </summary>
+    /// <param name = "_layoutId">The layout id of the routing line being printed.</param>
+    /// <returns>The current layout id.</returns>
+    public WHSLayoutId parmLayoutId(WHSLayoutId _layoutId = layoutId)
+    {
+        layoutId = _layoutId;
+
+        return layoutId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Stages one final ZPL label for rendering with the layout id, the render density, and the label
+    /// size. Blank labels are not staged because there is nothing to render. A per-scope hash set
+    /// prevents staging the same label twice within one print operation. The insert runs in the
+    /// caller's transaction so a rolled-back print discards its staging row, and the row is remembered
+    /// for the render that follows the step.
+    /// </summary>
+    /// <param name = "_printerName">The printer the label was routed to.</param>
+    /// <param name = "_zpl">The final, token-substituted ZPL.</param>
+    public void stageLabel(WHSPrinterName _printerName, str _zpl)
+    {
+        if (!active || System.String::IsNullOrWhiteSpace(_zpl))
+        {
+            return;
+        }
+
+        labelsOffered++;
+
+        AAXWHSZplHash zplHash = AAXWHSLabelCaptureScope::computeHash(_zpl);
+
+        if (stagedHashes.in(zplHash))
+        {
+            return;
+        }
+        stagedHashes.add(zplHash);
+
+        AAXWHSLabelCaptureStaging staging;
+        real                      widthMm;
+        real                      heightMm;
+
+        [widthMm, heightMm] = this.labelSizeMm(_zpl);
+
+        staging.FinalZpl       = _zpl;
+        staging.ZplHash        = zplHash;
+        staging.WorkId         = workId;
+        staging.LicensePlateId = licensePlateId;
+        staging.LayoutId       = layoutId;
+        staging.PrinterName    = _printerName;
+        staging.Dpmm           = dpmm;
+        staging.WidthMm        = widthMm;
+        staging.HeightMm       = heightMm;
+        staging.Status         = AAXWHSLabelCaptureStatus::Pending;
+
+        // Only stage here; rendering runs after the print transaction commits
+        staging.insert();
+
+        AAXWHSLabelCaptureScope::rememberStaged(staging);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>labelSizeMm</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the size the first label block declares with ^PW and ^LL, converted to millimeters at the
+    /// scope's density. A dimension the label does not declare takes the parameter fallback.
+    /// </summary>
+    /// <param name = "_zpl">The final ZPL.</param>
+    /// <returns>A container of the width and the height in millimeters.</returns>
+    private container labelSizeMm(str _zpl)
+    {
+        int widthDots  = AAXWHSLabelCaptureScope::firstDimensionDots(_zpl, PrintWidthRegexString);
+        int heightDots = AAXWHSLabelCaptureScope::firstDimensionDots(_zpl, LabelLengthRegexString);
+
+        real widthMm  = widthDots  > 0 && dpmm > 0 ? widthDots / dpmm  : fallbackWidthMm;
+        real heightMm = heightDots > 0 && dpmm > 0 ? heightDots / dpmm : fallbackHeightMm;
+
+        return [widthMm, heightMm];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstDimensionDots</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the dot count of the first match of a dimension command in the ZPL.
+    /// </summary>
+    /// <param name = "_zpl">The ZPL to search.</param>
+    /// <param name = "_regexString">The pattern of the ^PW or ^LL command.</param>
+    /// <returns>The dot count, or 0 when the command is missing or out of range.</returns>
+    private static int firstDimensionDots(str _zpl, str _regexString)
+    {
+        System.Text.RegularExpressions.Match match =
+            System.Text.RegularExpressions.Regex::Match(_zpl, _regexString, System.Text.RegularExpressions.RegexOptions::IgnoreCase);
+        int dots;
+
+        // TryParse refuses values that overflow instead of throwing
+        if (match.Success && System.Int32::TryParse(match.Groups.get_Item(1).Value, byref dots))
+        {
+            return dots;
+        }
+
+        return 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>computeHash</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Computes the SHA-256 hash of the UTF-8 bytes of the ZPL with the framework class library, so
+    /// staging does not load the renderer. The result equals the renderer's own hash.
+    /// </summary>
+    /// <param name = "_zpl">The ZPL to hash.</param>
+    /// <returns>The hash as 64 lowercase hexadecimal characters.</returns>
+    public static AAXWHSZplHash computeHash(str _zpl)
+    {
+        System.Text.Encoding encoding = System.Text.Encoding::get_UTF8();
+        System.Byte[]        hash;
+
+        using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256::Create())
+        {
+            hash = sha.ComputeHash(encoding.GetBytes(_zpl));
+        }
+
+        return strLwr(strRem(System.BitConverter::ToString(hash), '-'));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Stages the labels of a template translator layout that standard printing produced but dropped
+    /// because no printer was selected. Expands the layout's template over its data source query for
+    /// the label, with the same translator bindings the print path uses. Other layouts are skipped:
+    /// their labels reach <c>printLabelToPrinter</c> and are staged there.
     /// </summary>
     /// <param name = "_routingLine">The label layout routing line resolved for this label.</param>
     /// <param name = "_label">The license plate label being printed.</param>
-    public void stageLabelLayoutLine(WHSDocumentRoutingLabelLayoutLine _routingLine, WHSLicensePlateLabel _label)
+    public void stageTemplateLayoutLine(WHSDocumentRoutingLabelLayoutLine _routingLine, WHSLicensePlateLabel _label)
     {
         if (!active)
         {
@@ -154,19 +297,36 @@ public final class AAXWHSLabelCaptureScope implements System.IDisposable
 
         if (!labelLayout.RecId
             || labelLayout.DefinitionType != WHSLabelLayoutDefinitionType::ZPL
-            || labelLayout.EnableTemplateTranslator)
+            || !labelLayout.EnableTemplateTranslator
+            || !labelLayout.LabelLayoutDataSource)
         {
             return;
         }
 
-        WHSLabelLayoutVersion layoutVersion;
+        WHSLabelLayoutVersion    layoutVersion;
+        WHSLabelLayoutDataSource layoutDataSource;
+
         select firstonly ZPL from layoutVersion
             where layoutVersion.RecId == labelLayout.ActiveVersion;
 
-        if (!layoutVersion.ZPL)
+        select firstonly DataSourceQuery from layoutDataSource
+            where layoutDataSource.LabelLayoutDataSourceId == labelLayout.LabelLayoutDataSource;
+
+        if (!layoutVersion.ZPL || layoutDataSource.DataSourceQuery == conNull())
         {
             return;
         }
+
+        // Limit the query to the printed label as the print command generator does
+        Query                query        = new Query(layoutDataSource.DataSourceQuery);
+        QueryBuildDataSource labelDataSource = query.dataSourceTable(tableNum(WHSLicensePlateLabel));
+
+        if (!labelDataSource)
+        {
+            return;
+        }
+
+        labelDataSource.addRange(fieldNum(WHSLicensePlateLabel, LabelId)).value(queryValue(_label.LabelId));
 
         WhsDocumentRoutingTranslator translator = WhsDocumentRoutingTranslator::construct();
 
@@ -176,11 +336,80 @@ public final class AAXWHSLabelCaptureScope implements System.IDisposable
         }
 
         translator.withRecord(_routingLine, 'routingLine');
-        translator.withRecord(_label);
 
-        str finalZpl = translator.translate(layoutVersion.ZPL);
+        List labels = WhsDocumentRoutingTemplateTranslator::newFromTemplateAndQueryRun(layoutVersion.ZPL, new QueryRun(query))
+                        .withTranslator(translator)
+                        .translateTemplate();
 
-        this.stageLabel(_routingLine.PrinterName, finalZpl);
+        if (!labels)
+        {
+            return;
+        }
+
+        this.parmLayoutId(labelLayout.LabelLayoutId);
+
+        // No printer was selected, so none is stored
+        ListEnumerator labelEnum = labels.getEnumerator();
+        while (labelEnum.moveNext())
+        {
+            this.stageLabel('', labelEnum.current());
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>rememberStaged</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Remembers a staged row for the render that follows the current step in this session. Beyond the
+    /// session limit rows are left to the render batch.
+    /// </summary>
+    /// <param name = "_staging">The inserted staging row.</param>
+    private static void rememberStaged(AAXWHSLabelCaptureStaging _staging)
+    {
+        if (!sessionStaged)
+        {
+            sessionStaged = new List(Types::Container);
+        }
+
+        if (sessionStaged.elements() < MaxSessionStaged)
+        {
+            sessionStaged.addEnd([_staging.DataAreaId, _staging.RecId]);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hasSessionStaged</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether this session staged rows that the render after the step has not taken yet.
+    /// </summary>
+    /// <returns>True if rows are waiting for the render after the step.</returns>
+    public static boolean hasSessionStaged()
+    {
+        return sessionStaged && sessionStaged.elements() > 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>takeSessionStaged</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Takes the rows this session staged and clears the list, so each row is rendered after one step
+    /// only. Rows that were rolled back with their print no longer exist and are skipped by the render.
+    /// </summary>
+    /// <returns>A <c>List</c> of containers holding the <c>DataAreaId</c> and the RecId of each row.</returns>
+    public static List takeSessionStaged()
+    {
+        List staged = sessionStaged ? sessionStaged : new List(Types::Container);
+
+        sessionStaged = null;
+
+        return staged;
     }
 
 ]]></Source>

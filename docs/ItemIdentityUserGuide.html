@@ -57,7 +57,7 @@ Qty:             2 ea
 </thead>
 <tbody>
 <tr>
-<td>Picking work — pick and put screens (including the target license plate screens)</td>
+<td>Work execution — user directed, system directed, grouping, cluster picking, pick and pack (also opened from a work list): pick and put screens, including the target license plate screens</td>
 <td>The customer on the sales order, when the work is sales work</td>
 </tr>
 <tr>
@@ -69,12 +69,12 @@ Qty:             2 ea
 <td>The vendor on the purchase order</td>
 </tr>
 <tr>
-<td>Load item receiving</td>
+<td>Load item receiving — item/quantity confirmation</td>
 <td>The vendor, when the load line comes from a purchase order</td>
 </tr>
 </tbody>
 </table>
-<p>Only menu items your administrator has configured show the line. Two workers on the same flow can see different captions (label override) but the same value.</p>
+<p>Only menu items your administrator has configured show the line, and only on these flows. Movement, movement by template, counting, transfer order, license plate and return order receiving, report as finished and kanban flows never show it, even though some of them use the same pick and put screens. Two workers on the same flow can see different captions (label override) but the same value.</p>
 <h2 id="what-the-value-can-be">3. What the value can be</h2>
 <p>The administrator defines an ordered chain. Normally the first source with a value wins; a profile can instead be set to <em>concatenate</em>, in which case every source that has a value appears, joined by a separator (for example <code>CR-4471-BL | Wired Headset - Large / Black | W0001</code>). The sources are:</p>
 <ol>
@@ -88,7 +88,7 @@ Qty:             2 ea
 <h2 id="when-the-line-is-absent">4. When the line is absent</h2>
 <p>An absent line is normal in three situations:</p>
 <ul>
-<li>The menu item is not configured for item identity (most screens, by design).</li>
+<li>The menu item is not configured for item identity, or its flow is not one listed in section 2 (most screens, by design).</li>
 <li>Nothing in the chain resolved and the fallback is <em>Hide</em> — for example, external-number-only sites picking an item this customer has no number for.</li>
 <li>The item is not known yet on the current screen (the line appears once the item is identified).</li>
 </ul>
@@ -105,7 +105,7 @@ Variant product name - resolved: Wired Headset - Small / Red
 Winning source: Variant product name. Value: Wired Headset - Small / Red
 </code></pre>
 <p>(USMF: item W0001, the Red/Small variant's product dimension number, context <em>Customer</em>, account US-003 — a customer with no external item descriptions.)</p>
-<p>The device shows exactly this winning value for the same inputs. Test resolution always resolves fresh (no cache), so it also answers &quot;why does the device still show the old value&quot; — see the next section.</p>
+<p>The dialog remembers your last item, dimensions, context and account; the profile is always the one you opened it from. The device shows exactly this winning value for the same inputs. Test resolution always resolves fresh (no cache), so it also answers &quot;why does the device still show the old value&quot; — see the next section.</p>
 <h2 id="troubleshooting">6. Troubleshooting</h2>
 <table>
 <thead>
@@ -129,11 +129,11 @@ Winning source: Variant product name. Value: Wired Headset - Small / Red
 </tr>
 <tr>
 <td>The external item number never shows</td>
-<td>External numbers need a partner. Movement-style flows have none, and non-sales work resolves without a customer — the source is skipped there by design. On picking, confirm the work belongs to a sales order.</td>
+<td>External numbers need a partner. Non-sales work (put-away, replenishment, transfer work) resolves without a customer — the source is skipped there by design. On picking, confirm the work belongs to a sales order.</td>
 </tr>
 <tr>
 <td>A new GTIN / external number / renamed variant does not show yet</td>
-<td>Resolved values are cached (default 30 minutes). Wait out the cache duration, or make any edit to the profile — that takes effect immediately.</td>
+<td>Resolved values are cached (default 30 minutes). Wait out the cache duration, or make any edit to the profile — that takes effect immediately. A change of the <em>External item content</em> parameter also shows at once.</td>
 </tr>
 <tr>
 <td>The line sits in the wrong place on the screen</td>

@@ -1,0 +1,947 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelTestHelper</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Shared helpers of the label preview and label capture tests: label ZPL, PNG inspection, the capture
+/// parameters, and the Work, layout, routing, staging and attachment records the tests create.
+/// </summary>
+public final class AAXWHSLabelTestHelper
+{
+    public const str LabelPreviewDocuTypeId = 'LBLPREV';
+    public const str OtherDocuTypeId        = 'AAXLBLOTH';
+    public const str TestWarehouse          = 'AAXLBLWH';
+    public const str TestSite               = 'AAXLBLST';
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>zplBlock</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds one ZPL label block that declares its size with ^PW and ^LL and prints a text field.
+    /// </summary>
+    /// <param name = "_text">The text the label prints.</param>
+    /// <param name = "_widthDots">The label width in dots.</param>
+    /// <param name = "_heightDots">The label length in dots.</param>
+    /// <returns>The ZPL block.</returns>
+    public static str zplBlock(str _text, int _widthDots = 400, int _heightDots = 200)
+    {
+        return strFmt('^XA^PW%1^LL%2^FO20,20^A0N,30,30^FD%3^FS^XZ', _widthDots, _heightDots, _text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>zplBlockWithoutSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds one ZPL label block that declares no size, so the renderer needs a fallback size.
+    /// </summary>
+    /// <param name = "_text">The text the label prints.</param>
+    /// <returns>The ZPL block.</returns>
+    public static str zplBlockWithoutSize(str _text)
+    {
+        return strFmt('^XA^FO20,20^A0N,30,30^FD%1^FS^XZ', _text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>licensePlateTemplateZpl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds a template translator source that prints one label per license plate label row, each
+    /// label opened and closed by the header and footer sections.
+    /// </summary>
+    /// <returns>The template source.</returns>
+    public static str licensePlateTemplateZpl()
+    {
+        return '{{Header\n'
+            + '^XA^PW400^LL200\n'
+            + '}}\n'
+            + '{{Row Table=WHSLicensePlateLabel_1 RowsPerLabel=1\n'
+            + '^FO20,20^A0N,30,30^FD$WHSLicensePlateLabel_1.LicensePlateId$^FS\n'
+            + '}}\n'
+            + '{{Footer\n'
+            + '^XZ\n'
+            + '}}\n';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>uniqueId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds an id that no other test record uses.
+    /// </summary>
+    /// <param name = "_prefix">A short prefix that names the record kind.</param>
+    /// <returns>The prefix followed by ten random characters.</returns>
+    public static str uniqueId(str _prefix)
+    {
+        return _prefix + subStr(strRem(guid2Str(newGuid()), '{}-'), 1, 10);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>pngBytes</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the bytes of a PNG container.
+    /// </summary>
+    /// <param name = "_png">The PNG as an X++ container.</param>
+    /// <returns>The bytes.</returns>
+    private static System.Byte[] pngBytes(container _png)
+    {
+        System.IO.MemoryStream stream = AAXZplRenderService::pngContainerToStream(_png);
+
+        return stream.ToArray();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>byteAt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads one byte of a byte array.
+    /// </summary>
+    /// <param name = "_bytes">The byte array.</param>
+    /// <param name = "_index">The zero-based index.</param>
+    /// <returns>The byte value.</returns>
+    private static int byteAt(System.Byte[] _bytes, int _index)
+    {
+        return System.Convert::ToInt32(_bytes.GetValue(_index));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>bigEndianInt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads a four-byte big-endian integer of a PNG.
+    /// </summary>
+    /// <param name = "_png">The PNG as an X++ container.</param>
+    /// <param name = "_offset">The zero-based offset of the first byte.</param>
+    /// <returns>The integer.</returns>
+    private static int bigEndianInt(container _png, int _offset)
+    {
+        System.Byte[] bytes = AAXWHSLabelTestHelper::pngBytes(_png);
+        int           value;
+
+        for (int i = 0; i < 4; i++)
+        {
+            value = value * 256 + AAXWHSLabelTestHelper::byteAt(bytes, _offset + i);
+        }
+
+        return value;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isPng</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a container holds a PNG image, by its signature and header.
+    /// </summary>
+    /// <param name = "_png">The container.</param>
+    /// <returns>True if the container starts with the PNG signature and an image header.</returns>
+    public static boolean isPng(container _png)
+    {
+        if (conLen(_png) == 0)
+        {
+            return false;
+        }
+
+        System.Byte[] bytes = AAXWHSLabelTestHelper::pngBytes(_png);
+
+        if (bytes.Length < 24)
+        {
+            return false;
+        }
+
+        return AAXWHSLabelTestHelper::byteAt(bytes, 0) == 137
+            && AAXWHSLabelTestHelper::byteAt(bytes, 1) == 80
+            && AAXWHSLabelTestHelper::byteAt(bytes, 2) == 78
+            && AAXWHSLabelTestHelper::byteAt(bytes, 3) == 71;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>pngWidth</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the width of a PNG image from its header.
+    /// </summary>
+    /// <param name = "_png">The PNG as an X++ container.</param>
+    /// <returns>The width in pixels.</returns>
+    public static int pngWidth(container _png)
+    {
+        return AAXWHSLabelTestHelper::bigEndianInt(_png, 16);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>pngHeight</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the height of a PNG image from its header.
+    /// </summary>
+    /// <param name = "_png">The PNG as an X++ container.</param>
+    /// <returns>The height in pixels.</returns>
+    public static int pngHeight(container _png)
+    {
+        return AAXWHSLabelTestHelper::bigEndianInt(_png, 20);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>pngLength</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the size of a PNG image in bytes.
+    /// </summary>
+    /// <param name = "_png">The PNG as an X++ container.</param>
+    /// <returns>The number of bytes.</returns>
+    public static int pngLength(container _png)
+    {
+        if (conLen(_png) == 0)
+        {
+            return 0;
+        }
+
+        return AAXWHSLabelTestHelper::pngBytes(_png).Length;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>pngAt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets one image of a PNG list.
+    /// </summary>
+    /// <param name = "_pngs">The list of PNG containers.</param>
+    /// <param name = "_position">The 1-based position.</param>
+    /// <returns>The PNG container, or an empty container when the list is shorter.</returns>
+    public static container pngAt(List _pngs, int _position)
+    {
+        if (!_pngs)
+        {
+            return conNull();
+        }
+
+        ListEnumerator enumerator = _pngs.getEnumerator();
+        int            position;
+
+        while (enumerator.moveNext())
+        {
+            position++;
+            if (position == _position)
+            {
+                return enumerator.current();
+            }
+        }
+
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sha256Hex</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Computes the SHA-256 hash of the UTF-8 bytes of a text, independently of the renderer.
+    /// </summary>
+    /// <param name = "_text">The text.</param>
+    /// <returns>The hash as 64 lowercase hexadecimal characters.</returns>
+    public static str sha256Hex(str _text)
+    {
+        System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256::Create();
+        System.Text.Encoding                utf8 = System.Text.Encoding::get_UTF8();
+        System.Byte[]                       hash = sha.ComputeHash(utf8.GetBytes(_text));
+
+        return strLwr(strRem(System.BitConverter::ToString(hash), '-'));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enableCapture</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns label capture on with a turn-off time a day ahead, rendering after each step.
+    /// </summary>
+    public static void enableCapture()
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewToWorkAttachment   = NoYes::Yes;
+        parameters.AAXPreviewAttachmentTurnsOff = DateTimeUtil::addDays(DateTimeUtil::utcNow(), 1);
+        parameters.AAXPreviewRenderInBatchOnly  = NoYes::No;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>disableCapture</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns label capture off.
+    /// </summary>
+    public static void disableCapture()
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewToWorkAttachment = NoYes::No;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setCaptureWindow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the capture toggle and its turn-off time as stored values, without the form logic.
+    /// </summary>
+    /// <param name = "_enabled">The capture toggle.</param>
+    /// <param name = "_turnsOff">The turn-off time.</param>
+    /// <param name = "_autoOffDays">The auto-off window in days; 0 leaves it unset.</param>
+    public static void setCaptureWindow(NoYes _enabled, utcDateTime _turnsOff, int _autoOffDays = 0)
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewToWorkAttachment   = _enabled;
+        parameters.AAXPreviewAttachmentTurnsOff = _turnsOff;
+        parameters.AAXPreviewAutoOffDays        = _autoOffDays;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setRenderDefaults</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the fallback render density and size used when a label declares no size.
+    /// </summary>
+    /// <param name = "_dpi">The density in dots per inch.</param>
+    /// <param name = "_widthIn">The width in inches.</param>
+    /// <param name = "_heightIn">The height in inches.</param>
+    public static void setRenderDefaults(int _dpi, real _widthIn, real _heightIn)
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewDefaultDpi      = _dpi;
+        parameters.AAXPreviewDefaultWidthIn  = _widthIn;
+        parameters.AAXPreviewDefaultHeightIn = _heightIn;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setRetentionDays</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the retention window of the purge.
+    /// </summary>
+    /// <param name = "_days">The retention window in days.</param>
+    public static void setRetentionDays(int _days)
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewRetentionDays = _days;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setProcessingTimeout</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the time after which a captured label left in Processing is reset for a retry.
+    /// </summary>
+    /// <param name = "_minutes">The time-out in minutes.</param>
+    public static void setProcessingTimeout(int _minutes)
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewProcessingTimeoutMinutes = _minutes;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setRenderInBatchOnly</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Chooses whether captured labels are rendered only by the render batch.
+    /// </summary>
+    /// <param name = "_batchOnly">True to leave rendering to the batch; false to render after each step.</param>
+    public static void setRenderInBatchOnly(boolean _batchOnly)
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.AAXPreviewRenderInBatchOnly = _batchOnly ? NoYes::Yes : NoYes::No;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>updateStaging</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the state of a staging row as a render pass would leave it.
+    /// </summary>
+    /// <param name = "_recId">The RecId of the staging row.</param>
+    /// <param name = "_status">The row status.</param>
+    /// <param name = "_retryCount">The number of failed attempts.</param>
+    /// <param name = "_processedDateTime">The time the last attempt started or ended.</param>
+    public static void updateStaging(
+        RecId                     _recId,
+        AAXWHSLabelCaptureStatus  _status,
+        int                       _retryCount,
+        utcDateTime               _processedDateTime)
+    {
+        ttsbegin;
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelCaptureStaging::find(_recId, true);
+        staging.Status            = _status;
+        staging.RetryCount        = _retryCount;
+        staging.ProcessedDateTime = _processedDateTime;
+        staging.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageThroughScope</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Stages a label as the print path does, through an active capture scope for the label's Work.
+    /// </summary>
+    /// <param name = "_label">The license plate label the scope is opened for.</param>
+    /// <param name = "_zpl">The label ZPL.</param>
+    /// <returns>The staging row, or an empty buffer when nothing was staged.</returns>
+    public static AAXWHSLabelCaptureStaging stageThroughScope(WHSLicensePlateLabel _label, str _zpl)
+    {
+        AAXWHSLabelCaptureStaging staging;
+
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(_label, true))
+        {
+            scope.stageLabel('', _zpl);
+        }
+
+        select firstonly staging
+            order by RecId desc
+            where staging.WorkId == _label.WorkId;
+
+        return staging;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setUseLabelLayoutRouting</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Chooses whether document routing prints through label layouts or document routing layouts.
+    /// </summary>
+    /// <param name = "_useLabelLayout">True for label layouts; false for document routing layouts.</param>
+    public static void setUseLabelLayoutRouting(boolean _useLabelLayout)
+    {
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.UseWHSLabelLayoutForDocumentRoutingLine = _useLabelLayout ? NoYes::Yes : NoYes::No;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates an open purchase Work header.
+    /// </summary>
+    /// <param name = "_workId">The Work id; a new id when empty.</param>
+    /// <returns>The Work record.</returns>
+    public static WHSWorkTable createWork(WHSWorkId _workId = '')
+    {
+        WHSWorkTable workTable;
+
+        workTable.WorkId           = _workId ? _workId : AAXWHSLabelTestHelper::uniqueId('AAXW');
+        workTable.WorkTransType    = WHSWorkTransType::Purch;
+        workTable.WorkStatus       = WHSWorkStatus::Open;
+        workTable.InventLocationId = AAXWHSLabelTestHelper::TestWarehouse;
+        workTable.InventSiteId     = AAXWHSLabelTestHelper::TestSite;
+        workTable.insert();
+
+        return workTable;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLicensePlateLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a license plate label record.
+    /// </summary>
+    /// <param name = "_licensePlateId">The license plate.</param>
+    /// <param name = "_workId">The Work id; empty for a label without Work.</param>
+    /// <param name = "_warehouse">The warehouse the label routes for.</param>
+    /// <returns>The label record.</returns>
+    public static WHSLicensePlateLabel createLicensePlateLabel(
+        WHSLicensePlateId _licensePlateId,
+        WHSWorkId         _workId    = '',
+        InventLocationId  _warehouse = AAXWHSLabelTestHelper::TestWarehouse)
+    {
+        WHSLicensePlateLabel label;
+
+        label.LabelId          = AAXWHSLabelTestHelper::uniqueId('AAXB');
+        label.LicensePlateId   = _licensePlateId;
+        label.WorkId           = _workId;
+        label.InventLocationId = _warehouse;
+        label.ItemId           = 'AAXLBLITEM';
+        label.WorkTransType    = WHSWorkTransType::Purch;
+        label.insert();
+
+        return label;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createStaging</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a captured label staging row.
+    /// </summary>
+    /// <param name = "_workId">The Work id of the label.</param>
+    /// <param name = "_zpl">The captured ZPL.</param>
+    /// <param name = "_status">The row status.</param>
+    /// <param name = "_createdDateTime">The creation time to store; the current time when empty.</param>
+    /// <returns>The staging row.</returns>
+    public static AAXWHSLabelCaptureStaging createStaging(
+        WHSWorkId                 _workId,
+        str                       _zpl,
+        AAXWHSLabelCaptureStatus  _status          = AAXWHSLabelCaptureStatus::Pending,
+        utcDateTime               _createdDateTime = DateTimeUtil::minValue())
+    {
+        AAXWHSLabelCaptureStaging staging;
+
+        staging.WorkId   = _workId;
+        staging.FinalZpl = _zpl;
+        staging.ZplHash  = AAXWHSLabelTestHelper::sha256Hex(_zpl);
+        staging.Status   = _status;
+
+        // The purge reads the creation time, so aged rows are stored with an earlier one
+        if (_createdDateTime != DateTimeUtil::minValue())
+        {
+            new OverwriteSystemfieldsPermission().assert();
+            staging.overwriteSystemfields(true);
+            staging.(fieldNum(AAXWHSLabelCaptureStaging, CreatedDateTime)) = _createdDateTime;
+        }
+
+        staging.insert();
+
+        if (_createdDateTime != DateTimeUtil::minValue())
+        {
+            CodeAccessPermission::revertAssert();
+        }
+
+        return staging;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>ensureDocuType</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a file document type when it doesn't exist.
+    /// </summary>
+    /// <param name = "_typeId">The document type.</param>
+    public static void ensureDocuType(DocuTypeId _typeId)
+    {
+        if (!DocuType::find(_typeId))
+        {
+            DocuType docuType;
+
+            ttsbegin;
+            docuType.TypeId        = _typeId;
+            docuType.Name          = _typeId;
+            docuType.TypeGroup     = DocuTypeGroup::File;
+            docuType.FilePlace     = DocuFilePlace::Archive;
+            docuType.ActionClassId = classNum(DocuActionArchive);
+            docuType.insert();
+            ttscommit;
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createDocuRef</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a document reference without a file on a record, with a stored creation time.
+    /// </summary>
+    /// <param name = "_record">The record the reference is attached to.</param>
+    /// <param name = "_typeId">The document type.</param>
+    /// <param name = "_createdDateTime">The creation time to store.</param>
+    /// <returns>The document reference.</returns>
+    public static DocuRef createDocuRef(Common _record, DocuTypeId _typeId, utcDateTime _createdDateTime)
+    {
+        DocuRef docuRef;
+
+        AAXWHSLabelTestHelper::ensureDocuType(_typeId);
+
+        docuRef.TypeId       = _typeId;
+        docuRef.RefTableId   = _record.TableId;
+        docuRef.RefRecId     = _record.RecId;
+        docuRef.RefCompanyId = _record.DataAreaId;
+        docuRef.Name         = AAXWHSLabelTestHelper::uniqueId('AAXDOC');
+
+        // The purge reads the creation time, so aged references are stored with an earlier one
+        new OverwriteSystemfieldsPermission().assert();
+        docuRef.overwriteSystemfields(true);
+        docuRef.(fieldNum(DocuRef, CreatedDateTime)) = _createdDateTime;
+        docuRef.insert();
+        CodeAccessPermission::revertAssert();
+
+        return docuRef;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>labelPreviewAttachmentCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the label preview attachments of a Work record.
+    /// </summary>
+    /// <param name = "_work">The Work record.</param>
+    /// <returns>The number of label preview attachments.</returns>
+    public static int labelPreviewAttachmentCount(WHSWorkTable _work)
+    {
+        DocuRef docuRef;
+
+        select count(RecId) from docuRef
+            where docuRef.RefTableId   == tableNum(WHSWorkTable)
+               && docuRef.RefRecId     == _work.RecId
+               && docuRef.RefCompanyId == _work.DataAreaId
+               && docuRef.TypeId       == AAXWHSLabelTestHelper::LabelPreviewDocuTypeId;
+
+        return int642int(docuRef.RecId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>labelPreviewAttachments</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the label preview attachments of a Work record, oldest first.
+    /// </summary>
+    /// <param name = "_work">The Work record.</param>
+    /// <returns>A list of <c>DocuRef</c> records.</returns>
+    public static List labelPreviewAttachments(WHSWorkTable _work)
+    {
+        List    attachments = new List(Types::Record);
+        DocuRef docuRef;
+
+        while select docuRef
+            order by RecId
+            where docuRef.RefTableId   == tableNum(WHSWorkTable)
+               && docuRef.RefRecId     == _work.RecId
+               && docuRef.RefCompanyId == _work.DataAreaId
+               && docuRef.TypeId       == AAXWHSLabelTestHelper::LabelPreviewDocuTypeId
+        {
+            attachments.addEnd(docuRef);
+        }
+
+        return attachments;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachmentPng</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the file of an attachment back from document storage.
+    /// </summary>
+    /// <param name = "_docuRef">The attachment.</param>
+    /// <returns>The file as an X++ container.</returns>
+    public static container attachmentPng(DocuRef _docuRef)
+    {
+        System.IO.Stream stream = DocumentManagement::getAttachmentStream(_docuRef);
+
+        if (!stream)
+        {
+            return conNull();
+        }
+
+        System.IO.MemoryStream memoryStream = new System.IO.MemoryStream();
+        stream.CopyTo(memoryStream);
+
+        return Binary::constructFromMemoryStream(memoryStream).getContainer();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stagingRows</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the staging rows of a Work id, oldest first.
+    /// </summary>
+    /// <param name = "_workId">The Work id.</param>
+    /// <returns>A list of <c>AAXWHSLabelCaptureStaging</c> records.</returns>
+    public static List stagingRows(WHSWorkId _workId)
+    {
+        List                      rows = new List(Types::Record);
+        AAXWHSLabelCaptureStaging staging;
+
+        while select staging
+            order by RecId
+            where staging.WorkId == _workId
+        {
+            rows.addEnd(staging);
+        }
+
+        return rows;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stagingCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the staging rows of a Work id.
+    /// </summary>
+    /// <param name = "_workId">The Work id.</param>
+    /// <returns>The number of staging rows.</returns>
+    public static int stagingCount(WHSWorkId _workId)
+    {
+        AAXWHSLabelCaptureStaging staging;
+
+        select count(RecId) from staging
+            where staging.WorkId == _workId;
+
+        return int642int(staging.RecId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createDocumentRoutingLayout</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a document routing layout with ZPL.
+    /// </summary>
+    /// <param name = "_zpl">The layout ZPL.</param>
+    /// <returns>The layout.</returns>
+    public static WHSDocumentRoutingLayout createDocumentRoutingLayout(str _zpl)
+    {
+        WHSDocumentRoutingLayout layout;
+
+        layout.LayoutId    = AAXWHSLabelTestHelper::uniqueId('AAXL');
+        layout.Description = layout.LayoutId;
+        layout.ZPL         = _zpl;
+        layout.insert();
+
+        return layout;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLabelLayout</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a label layout whose active version holds ZPL.
+    /// </summary>
+    /// <param name = "_zpl">The ZPL of the active version; empty leaves the version empty.</param>
+    /// <param name = "_layoutType">The layout type.</param>
+    /// <param name = "_definitionType">The definition type.</param>
+    /// <param name = "_template">True to turn the template translator on.</param>
+    /// <param name = "_dataSourceId">The label layout data source; optional.</param>
+    /// <returns>The layout.</returns>
+    public static WHSLabelLayout createLabelLayout(
+        str                             _zpl,
+        WHSLabelLayoutType              _layoutType     = WHSLabelLayoutType::LicensePlateLabel,
+        WHSLabelLayoutDefinitionType    _definitionType = WHSLabelLayoutDefinitionType::ZPL,
+        boolean                         _template       = false,
+        WHSLabelLayoutDataSourceId      _dataSourceId   = '')
+    {
+        WHSLabelLayout labelLayout;
+
+        ttsbegin;
+
+        labelLayout.LayoutType               = _layoutType;
+        labelLayout.LabelLayoutId            = AAXWHSLabelTestHelper::uniqueId('AAXL');
+        labelLayout.Description              = labelLayout.LabelLayoutId;
+        labelLayout.DefinitionType           = _definitionType;
+        labelLayout.EnableTemplateTranslator = _template ? NoYes::Yes : NoYes::No;
+        labelLayout.LabelLayoutDataSource    = _dataSourceId;
+        labelLayout.insert();
+
+        if (_zpl)
+        {
+            WHSLabelLayoutVersion version = WHSLabelLayoutVersion::findByRecId(labelLayout.ActiveVersion, true);
+            version.ZPL = _zpl;
+            version.update();
+        }
+
+        ttscommit;
+
+        return WHSLabelLayout::findRecId(labelLayout.RecId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLicensePlateLabelDataSource</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a license plate label layout data source over the labels whose license plate starts with a
+    /// prefix, sorted by license plate.
+    /// </summary>
+    /// <param name = "_licensePlatePrefix">The license plate prefix the query is limited to.</param>
+    /// <returns>The data source.</returns>
+    public static WHSLabelLayoutDataSource createLicensePlateLabelDataSource(str _licensePlatePrefix)
+    {
+        Query                query = new Query();
+        QueryBuildDataSource qbds  = query.addDataSource(tableNum(WHSLicensePlateLabel));
+
+        qbds.addRange(fieldNum(WHSLicensePlateLabel, LicensePlateId)).value(_licensePlatePrefix + '*');
+        qbds.addSortField(fieldNum(WHSLicensePlateLabel, LicensePlateId));
+
+        WHSLabelLayoutDataSource dataSource;
+
+        dataSource.LabelLayoutDataSourceId = AAXWHSLabelTestHelper::uniqueId('AAXD');
+        dataSource.LayoutType              = WHSLabelLayoutType::LicensePlateLabel;
+        dataSource.DataSourceQuery         = new QueryRun(query).pack();
+        dataSource.insert();
+
+        return dataSource;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createRouting</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a purchase document routing for a warehouse with one line and no printer.
+    /// </summary>
+    /// <param name = "_warehouse">The warehouse.</param>
+    /// <param name = "_layoutId">The document routing layout of the line; empty for none.</param>
+    /// <param name = "_labelLayoutRecId">The label layout of the label layout line; 0 for none.</param>
+    /// <returns>The routing.</returns>
+    public static WHSDocumentRoutingTable createRouting(
+        InventLocationId _warehouse,
+        WHSLayoutId      _layoutId         = '',
+        RecId            _labelLayoutRecId = 0)
+    {
+        WHSDocumentRoutingTable routing;
+
+        ttsbegin;
+
+        routing.InventLocationId = _warehouse;
+        routing.WorkTransType    = WHSWorkTransType::Purch;
+        routing.Name             = AAXWHSLabelTestHelper::uniqueId('AAXR');
+        routing.SeqNum           = 1;
+        routing.insert();
+
+        if (_layoutId)
+        {
+            WHSDocumentRoutingLine line;
+            line.DocumentRoutingTable = routing.RecId;
+            line.LayoutId             = _layoutId;
+            line.insert();
+        }
+
+        if (_labelLayoutRecId)
+        {
+            WHSDocumentRoutingLabelLayoutLine labelLayoutLine;
+            labelLayoutLine.DocumentRoutingTable = routing.RecId;
+            labelLayoutLine.LabelLayout          = _labelLayoutRecId;
+            labelLayoutLine.insert();
+        }
+
+        ttscommit;
+
+        return routing;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Collects the messages added to the infolog since a line, so a failure names its cause.
+    /// </summary>
+    /// <param name = "_fromLine">The infolog line to start after.</param>
+    /// <returns>The messages, one per line.</returns>
+    public static str infologText(int _fromLine = 0)
+    {
+        str text;
+
+        for (int i = _fromLine + 1; i <= infologLine(); i++)
+        {
+            text += infolog.text(i) + '\n';
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>contains</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a text contains another text.
+    /// </summary>
+    /// <param name = "_text">The text to search.</param>
+    /// <param name = "_part">The text to find.</param>
+    /// <returns>True if the text contains the part.</returns>
+    public static boolean contains(str _text, str _part)
+    {
+        return _part != '' && strScan(_text, _part, 1, strLen(_text)) > 0;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

@@ -1,0 +1,361 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelRenderServiceTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of the X++ wrapper over the ZPL renderer, <c>AAXZplRenderService</c>: what size and density
+/// reach the renderer, one image per label block, the parameter fallback for labels that declare no
+/// size, rotation, and how renderer failures surface. Pixel content is covered by the renderer's own tests.
+/// </summary>
+public final class AAXWHSLabelRenderServiceTest extends SysTestCase
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>renderToPngList_DeclaredSize_RendersAtDeclaredSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label that declares ^PW and ^LL renders one PNG at the declared size in dots.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_DeclaredSize_RendersAtDeclaredSize()
+    {
+        // Given
+        this.assertEquals(0, appl.ttsLevel(), 'The tests rely on running outside an X++ transaction.');
+        str zpl = AAXWHSLabelTestHelper::zplBlock('SIZE', 400, 200);
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl, 8);
+
+        // Then
+        this.assertEquals(1, pngs.elements(), 'One label block should give one image.');
+        container png = AAXWHSLabelTestHelper::pngAt(pngs, 1);
+        this.assertTrue(AAXWHSLabelTestHelper::isPng(png), 'The image should be a PNG.');
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(png), 'The width should be the declared ^PW.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The height should be the declared ^LL.');
+        this.assertTrue(AAXWHSLabelTestHelper::pngLength(png) > 100, 'The image should not be empty.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_ThreeBlocks_RendersOneImagePerBlock</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// ZPL with three ^XA..^XZ blocks renders three PNGs, in order.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_ThreeBlocks_RendersOneImagePerBlock()
+    {
+        // Given
+        str zpl = AAXWHSLabelTestHelper::zplBlock('ONE')
+            + '\n' + AAXWHSLabelTestHelper::zplBlock('TWO')
+            + '\n' + AAXWHSLabelTestHelper::zplBlock('THREE');
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl, 8);
+
+        // Then
+        this.assertEquals(3, pngs.elements(), 'Each label block should give its own image.');
+
+        for (int i = 1; i <= 3; i++)
+        {
+            this.assertTrue(AAXWHSLabelTestHelper::isPng(AAXWHSLabelTestHelper::pngAt(pngs, i)), strFmt('Image %1 should be a PNG.', i));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_ExplicitSize_OverridesDeclaredSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An explicit width, height and density win over the size the label declares.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_ExplicitSize_OverridesDeclaredSize()
+    {
+        // Given
+        str zpl = AAXWHSLabelTestHelper::zplBlock('OVERRIDE', 400, 200);
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl, 12, 50, 25);
+
+        // Then
+        container png = AAXWHSLabelTestHelper::pngAt(pngs, 1);
+        this.assertEquals(600, AAXWHSLabelTestHelper::pngWidth(png), '50 mm at 12 dots/mm should be 600 dots wide.');
+        this.assertEquals(300, AAXWHSLabelTestHelper::pngHeight(png), '25 mm at 12 dots/mm should be 300 dots high.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_NoDensity_UsesParameterDensity</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a density the parameter density is used, converted from DPI to dots per millimeter, so an
+    /// explicit size in millimeters renders at that density.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_NoDensity_UsesParameterDensity()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderDefaults(254, 4, 6);
+        str zpl = AAXWHSLabelTestHelper::zplBlock('DENSITY', 400, 200);
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl, 0, 50, 25);
+
+        // Then
+        container png = AAXWHSLabelTestHelper::pngAt(pngs, 1);
+        this.assertEquals(500, AAXWHSLabelTestHelper::pngWidth(png), '254 DPI is 10 dots/mm, so 50 mm should be 500 dots.');
+        this.assertEquals(250, AAXWHSLabelTestHelper::pngHeight(png), '254 DPI is 10 dots/mm, so 25 mm should be 250 dots.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_NoDeclaredSize_FallsBackToParameterSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label without ^PW and ^LL is rendered again with the parameter width, height and density.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_NoDeclaredSize_FallsBackToParameterSize()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderDefaults(254, 2, 1);
+        str zpl = AAXWHSLabelTestHelper::zplBlockWithoutSize('FALLBACK');
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl);
+
+        // Then
+        this.assertEquals(1, pngs.elements(), 'The label should render with the fallback size.');
+        container png = AAXWHSLabelTestHelper::pngAt(pngs, 1);
+        this.assertEquals(508, AAXWHSLabelTestHelper::pngWidth(png), '2 in at 254 DPI should be 508 dots wide.');
+        this.assertEquals(254, AAXWHSLabelTestHelper::pngHeight(png), '1 in at 254 DPI should be 254 dots high.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_NoDeclaredSizeWithWidthOnly_FallsBackForHeight</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the caller supplies only a width for a label without ^PW and ^LL, the fallback keeps that
+    /// width and takes the height from the parameters.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_NoDeclaredSizeWithWidthOnly_FallsBackForHeight()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderDefaults(254, 2, 1);
+        str zpl = AAXWHSLabelTestHelper::zplBlockWithoutSize('WIDTHONLY');
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl, 10, 30, 0);
+
+        // Then
+        container png = AAXWHSLabelTestHelper::pngAt(pngs, 1);
+        this.assertEquals(300, AAXWHSLabelTestHelper::pngWidth(png), 'The supplied 30 mm should be kept.');
+        this.assertEquals(254, AAXWHSLabelTestHelper::pngHeight(png), 'The parameter height of 1 in should be used.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_TwoBlocksOfDifferentSize_EachUsesItsOwnSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Each block renders at the size it declares, so a second block with a different ^PW/^LL renders at
+    /// its own size.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_TwoBlocksOfDifferentSize_EachUsesItsOwnSize()
+    {
+        // Given
+        str zpl = AAXWHSLabelTestHelper::zplBlock('SMALL', 400, 200)
+            + AAXWHSLabelTestHelper::zplBlock('LARGE', 800, 400);
+
+        // When
+        List pngs = AAXZplRenderService::renderToPngList(zpl, 8);
+
+        // Then
+        this.assertEquals(2, pngs.elements(), 'Both blocks should render.');
+        container first  = AAXWHSLabelTestHelper::pngAt(pngs, 1);
+        container second = AAXWHSLabelTestHelper::pngAt(pngs, 2);
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(first), 'The first block should render at its width.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(first), 'The first block should render at its length.');
+        this.assertEquals(800, AAXWHSLabelTestHelper::pngWidth(second), 'The second block should render at its own width.');
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngHeight(second), 'The second block should render at its own length.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_FallbackSize_UsedWhenLabelDeclaresNone</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A fallback size passed by the caller, such as the size stored at staging, wins over the parameter
+    /// defaults for a label that declares no size, and is ignored for a label that declares one.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_FallbackSize_UsedWhenLabelDeclaresNone()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderDefaults(254, 2, 1);
+
+        // When
+        List undeclared = AAXZplRenderService::renderToPngList(AAXWHSLabelTestHelper::zplBlockWithoutSize('FALLBACK'), 10, 0, 0, 30, 20);
+        List declared   = AAXZplRenderService::renderToPngList(AAXWHSLabelTestHelper::zplBlock('DECLARED', 400, 200), 10, 0, 0, 30, 20);
+
+        // Then
+        container png = AAXWHSLabelTestHelper::pngAt(undeclared, 1);
+        this.assertEquals(300, AAXWHSLabelTestHelper::pngWidth(png), 'The fallback width of 30 mm should be used.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The fallback height of 20 mm should be used.');
+
+        png = AAXWHSLabelTestHelper::pngAt(declared, 1);
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(png), 'The declared width should win.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The declared length should win.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_WhitespaceZpl_RaisesReadableError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A renderer failure surfaces as an X++ error that carries the renderer's message.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_WhitespaceZpl_RaisesReadableError()
+    {
+        // Given
+        int     infologStart = infologLine();
+        boolean failed;
+
+        // When
+        try
+        {
+            AAXZplRenderService::renderToPngList('   ', 8);
+        }
+        catch (Exception::Error)
+        {
+            failed = true;
+        }
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertTrue(failed, 'Whitespace ZPL should fail to render.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, strFmt("@AAXWarehouseTools:RenderFailed", '')), 'The error should say the label could not be rendered: ' + text);
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, 'empty or whitespace'), 'The error should carry the renderer message: ' + text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderToPngList_NoLabelBlock_ReturnsNoImage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Text without any ^XA..^XZ block renders no image rather than failing, which leaves the caller to
+    /// decide; the capture render turns this into an error.
+    /// </summary>
+    [SysTestMethod]
+    public void renderToPngList_NoLabelBlock_ReturnsNoImage()
+    {
+        // When
+        List pngs = AAXZplRenderService::renderToPngList('NOT A LABEL', 8, 50, 25);
+
+        // Then
+        this.assertEquals(0, pngs.elements(), 'Text without a label block should give no image.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>rotatePng_QuarterTurn_SwapsWidthAndHeight</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// One clockwise quarter turn swaps the image width and height.
+    /// </summary>
+    [SysTestMethod]
+    public void rotatePng_QuarterTurn_SwapsWidthAndHeight()
+    {
+        // Given
+        container png = AAXWHSLabelTestHelper::pngAt(AAXZplRenderService::renderToPngList(AAXWHSLabelTestHelper::zplBlock('ROTATE', 400, 200), 8), 1);
+
+        // When
+        container rotated = AAXZplRenderService::rotatePng(png, 1);
+
+        // Then
+        this.assertTrue(AAXWHSLabelTestHelper::isPng(rotated), 'The rotated image should be a PNG.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngWidth(rotated), 'The rotated width should be the original height.');
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngHeight(rotated), 'The rotated height should be the original width.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>rotatePng_HalfTurnAndNoTurn_KeepSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A half turn keeps the size, and no turn returns the image unchanged.
+    /// </summary>
+    [SysTestMethod]
+    public void rotatePng_HalfTurnAndNoTurn_KeepSize()
+    {
+        // Given
+        container png = AAXWHSLabelTestHelper::pngAt(AAXZplRenderService::renderToPngList(AAXWHSLabelTestHelper::zplBlock('HALF', 400, 200), 8), 1);
+
+        // When
+        container halfTurn = AAXZplRenderService::rotatePng(png, 2);
+        container noTurn   = AAXZplRenderService::rotatePng(png, 0);
+
+        // Then
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(halfTurn), 'A half turn should keep the width.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(halfTurn), 'A half turn should keep the height.');
+        this.assertEquals(AAXWHSLabelTestHelper::pngLength(png), AAXWHSLabelTestHelper::pngLength(noTurn), 'No turn should return the same image.');
+        this.assertTrue(png == noTurn, 'No turn should return the same bytes.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>rotatePng_NotAnImage_RaisesReadableError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Rotating bytes that are not an image fails with the readable render error.
+    /// </summary>
+    [SysTestMethod]
+    public void rotatePng_NotAnImage_RaisesReadableError()
+    {
+        // Given
+        int       infologStart = infologLine();
+        boolean   failed;
+        System.Text.Encoding utf8 = System.Text.Encoding::get_UTF8();
+        container notPng = Binary::constructFromMemoryStream(new System.IO.MemoryStream(utf8.GetBytes('not an image'))).getContainer();
+
+        // When
+        try
+        {
+            AAXZplRenderService::rotatePng(notPng, 1);
+        }
+        catch (Exception::Error)
+        {
+            failed = true;
+        }
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertTrue(failed, 'Bytes that are not an image should not rotate.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, strFmt("@AAXWarehouseTools:RenderFailed", '')), 'The error should say the label could not be rendered: ' + text);
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

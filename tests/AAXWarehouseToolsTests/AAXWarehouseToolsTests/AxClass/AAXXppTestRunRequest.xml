@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunRequest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// The request of the <c>AAXXppTestRunService</c> operations. startXppTests and listXppTests read ClassNames;
+/// runXppTests reads ClassName, MethodName and ListOnly; getXppTestRun and cancelXppTestRun read RunId and
+/// AfterSequence. Company is where a class with no data dependency runs. Test-only, never shipped.
+/// </summary>
+[DataContract]
+public final class AAXXppTestRunRequest
+{
+    private str     company;
+    private str     className;
+    private str     methodName;
+    private boolean listOnly;
+    private str     classNames;
+    private str     runId;
+    private int     afterSequence;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>parmCompany</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the company a class with no data dependency runs in; blank means DAT.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Company')]
+    public str parmCompany(str _value = company)
+    {
+        company = _value;
+        return company;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmClassName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the one test class runXppTests runs.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ClassName')]
+    public str parmClassName(str _value = className)
+    {
+        className = _value;
+        return className;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMethodName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the one test method runXppTests runs; blank runs the whole class.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('MethodName')]
+    public str parmMethodName(str _value = methodName)
+    {
+        methodName = _value;
+        return methodName;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmListOnly</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets whether runXppTests lists the test methods instead of running them.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ListOnly')]
+    public boolean parmListOnly(boolean _value = listOnly)
+    {
+        listOnly = _value;
+        return listOnly;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmClassNames</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the test classes, in run order and separated by commas; an entry with * or ? is a name pattern.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ClassNames')]
+    public str parmClassNames(str _value = classNames)
+    {
+        classNames = _value;
+        return classNames;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmRunId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the run that getXppTestRun reports or cancelXppTestRun stops.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('RunId')]
+    public str parmRunId(str _value = runId)
+    {
+        runId = _value;
+        return runId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmAfterSequence</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the last class whose result the caller already has; results come only for later classes.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('AfterSequence')]
+    public int parmAfterSequence(int _value = afterSequence)
+    {
+        afterSequence = _value;
+        return afterSequence;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

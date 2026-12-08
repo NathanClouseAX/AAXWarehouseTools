@@ -1,0 +1,408 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptItemRuleCheck</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Applies the item rule of a blind receipt profile: decides which items a mobile worker may put on a
+/// purchase order for a vendor, and finds the allowed items that match what the worker typed.
+/// </summary>
+/// <remarks>
+/// Every rule also requires an item that uses warehouse management processes and isn't stopped for
+/// purchasing, and refuses catch weight items when the profile says so. The rule itself is one of:
+/// the vendor is on the item's approved vendor list today (whatever the item's own approved vendor
+/// check setting), the vendor is the item's primary vendor, or any item.
+/// The approved vendor list rule needs the PdsAVL configuration key; with the key off a profile using
+/// the rule is a setup error rather than a refusal of every item. An instance also serves as the
+/// disposable test override of that key, see <c>overrideApprovedVendorListKey</c>.
+/// </remarks>
+public final class AAXBlindReceiptItemRuleCheck implements System.IDisposable
+{
+    // Test override of the PdsAVL configuration key, per session like other X++ static fields
+    private static boolean  keyOverridden;
+    private static boolean  keyOverrideEnabled;
+
+    AAXBlindReceiptProfile  profile;
+    VendAccount             vendAccount;
+    int                     maxCount;
+    Set                     itemIds;
+    container               items;
+
+    boolean                 previousKeyOverridden;
+    boolean                 previousKeyOverrideEnabled;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes a new instance of the <c>AAXBlindReceiptItemRuleCheck</c> class.
+    /// </summary>
+    private void new()
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>initSearch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes a search for the items a profile allows for a vendor.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <param name = "_maxCount">The most items to return.</param>
+    private void initSearch(AAXBlindReceiptProfile _profile, VendAccount _vendAccount, int _maxCount)
+    {
+        profile     = _profile;
+        vendAccount = _vendAccount;
+        maxCount    = _maxCount;
+        itemIds     = new Set(Types::String);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isRuleAvailable</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether an item rule can be used in this environment: the approved vendor list rule
+    /// needs the approved vendor list (PdsAVL) configuration key.
+    /// </summary>
+    /// <param name = "_itemRule">The item rule.</param>
+    /// <returns>True if the rule can be used; otherwise, false.</returns>
+    public static boolean isRuleAvailable(AAXBlindReceiptItemRule _itemRule)
+    {
+        if (_itemRule != AAXBlindReceiptItemRule::ApprovedVendorList)
+        {
+            return true;
+        }
+
+        return keyOverridden ? keyOverrideEnabled : isConfigurationkeyEnabled(configurationKeyNum(PdsAVL));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setupError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds why a profile's item rule can't be used at all, so the device shows one setup error
+    /// instead of refusing every item.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <returns>The message to show the worker, or an empty string when the rule can be used.</returns>
+    public static str setupError(AAXBlindReceiptProfile _profile)
+    {
+        if (!AAXBlindReceiptItemRuleCheck::isRuleAvailable(_profile.ItemRule))
+        {
+            return strFmt("@AAXBlindReceiving:ErrApprovedVendorListOff", _profile.ProfileId);
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>overrideApprovedVendorListKey</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Makes the item rules treat the approved vendor list configuration key as on or off in this
+    /// session, for tests, which can't switch configuration keys. Use it in a <c>using</c> block.
+    /// </summary>
+    /// <param name = "_enabled">True to treat the key as on; false to treat it as off.</param>
+    /// <returns>The override; dispose it to restore the previous state.</returns>
+    public static AAXBlindReceiptItemRuleCheck overrideApprovedVendorListKey(boolean _enabled)
+    {
+        AAXBlindReceiptItemRuleCheck keyOverride = new AAXBlindReceiptItemRuleCheck();
+
+        keyOverride.previousKeyOverridden      = keyOverridden;
+        keyOverride.previousKeyOverrideEnabled = keyOverrideEnabled;
+
+        keyOverridden      = true;
+        keyOverrideEnabled = _enabled;
+
+        return keyOverride;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dispose</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ends a configuration key override and restores the previous one.
+    /// </summary>
+    public void dispose()
+    {
+        keyOverridden      = previousKeyOverridden;
+        keyOverrideEnabled = previousKeyOverrideEnabled;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds why an item cannot go on a purchase order for a vendor under a profile's item rule.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <param name = "_itemId">The item the worker scanned or picked.</param>
+    /// <returns>The message to show the worker, or an empty string when the item is allowed.</returns>
+    public static str itemError(AAXBlindReceiptProfile _profile, VendAccount _vendAccount, ItemId _itemId)
+    {
+        if (!_itemId)
+        {
+            return '';
+        }
+
+        str setupError = AAXBlindReceiptItemRuleCheck::setupError(_profile);
+
+        if (setupError)
+        {
+            return setupError;
+        }
+
+        InventTable inventTable = InventTable::find(_itemId);
+
+        if (!inventTable)
+        {
+            return strFmt("@AAXBlindReceiving:ErrItemNotFound", _itemId);
+        }
+
+        if (_profile.RefuseCatchWeight && PdsGlobal::pdsIsCWItem(_itemId))
+        {
+            return strFmt("@AAXBlindReceiving:ErrCatchWeightItem", _itemId);
+        }
+
+        switch (_profile.ItemRule)
+        {
+            case AAXBlindReceiptItemRule::ApprovedVendorList:
+                // Regardless of the item's approved vendor check method: the profile asks for the list
+                if (!PdsApprovedVendorList::existValid(_itemId, _vendAccount, AAXBlindReceiptItemRuleCheck::today()))
+                {
+                    return strFmt("@AAXBlindReceiving:ErrItemNotApproved", _itemId, _vendAccount);
+                }
+                break;
+
+            case AAXBlindReceiptItemRule::PrimaryVendor:
+                if (inventTable.PrimaryVendorId != _vendAccount)
+                {
+                    return strFmt("@AAXBlindReceiving:ErrItemOtherVendor", _itemId, _vendAccount);
+                }
+                break;
+        }
+
+        if (InventItemPurchSetup::findDefault(_itemId).Stopped)
+        {
+            return strFmt("@AAXBlindReceiving:ErrItemStoppedForPurchase", _itemId);
+        }
+
+        // Receiving and put-away work need a warehouse-managed item
+        if (!WHSInventEnabled::exist(_itemId))
+        {
+            return strFmt("@AAXBlindReceiving:ErrItemNotWarehouseManaged", _itemId);
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the items a profile allows for a vendor whose item number or product name contains a
+    /// search text, ignoring case, in item number order.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <param name = "_searchText">The text the worker typed; empty matches every allowed item.</param>
+    /// <param name = "_maxCount">The most items to return.</param>
+    /// <returns>A container of [item number, item name] containers.</returns>
+    public static container matchingItems(
+        AAXBlindReceiptProfile  _profile,
+        VendAccount             _vendAccount,
+        str                     _searchText,
+        int                     _maxCount = 20)
+    {
+        // A rule that can't be used allows nothing; itemError and vendorError name the setup error
+        if (!_vendAccount
+            || _maxCount <= 0
+            || AAXBlindReceiptItemRuleCheck::setupError(_profile))
+        {
+            return conNull();
+        }
+
+        AAXBlindReceiptItemRuleCheck search = new AAXBlindReceiptItemRuleCheck();
+        search.initSearch(_profile, _vendAccount, _maxCount);
+        search.find(strFmt('*%1*', strLTrim(strRTrim(_searchText))));
+
+        return search.items;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorHasItems</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a profile's item rule allows any item for a vendor, so that a worker can
+    /// start an order for the vendor.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <param name = "_vendAccount">The vendor the worker picked.</param>
+    /// <returns>True if at least one item is allowed; otherwise, false.</returns>
+    public static boolean vendorHasItems(AAXBlindReceiptProfile _profile, VendAccount _vendAccount)
+    {
+        if (_profile.ItemRule == AAXBlindReceiptItemRule::AnyItem)
+        {
+            return true;
+        }
+
+        return conLen(AAXBlindReceiptItemRuleCheck::matchingItems(_profile, _vendAccount, '', 1)) > 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>find</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Collects the allowed items whose item number or product name matches a pattern.
+    /// </summary>
+    /// <param name = "_pattern">The like pattern, with * wildcards.</param>
+    private void find(str _pattern)
+    {
+        InventTable                 inventTable;
+        EcoResProductTranslation    translation;
+        PdsApprovedVendorList       approvedVendorList;
+        WHSInventEnabled            whsInventEnabled;
+        InventItemPurchSetup        purchSetup;
+
+        InventDimId blankDimId          = InventDim::inventDimIdBlank();
+        NoYes       refuseCatchWeight   = profile.RefuseCatchWeight;
+        NoYes       primaryVendorOnly   = profile.ItemRule == AAXBlindReceiptItemRule::PrimaryVendor ? NoYes::Yes : NoYes::No;
+        date        today               = AAXBlindReceiptItemRuleCheck::today();
+
+        // Names in the worker's, the company's and the system language: the device shows any of them
+        LanguageId  userLanguage        = currentUserLanguage();
+        LanguageId  companyLanguage     = CompanyInfo::languageId();
+        LanguageId  systemLanguage      = SystemParameters::getSystemLanguageId();
+
+        if (profile.ItemRule == AAXBlindReceiptItemRule::ApprovedVendorList)
+        {
+            // Driven by the vendor's approved entries effective today, usually a short list
+            while select validTimeState(today) ItemId from approvedVendorList
+                order by approvedVendorList.ItemId
+                where approvedVendorList.PdsApprovedVendor == vendAccount
+                join ItemId from inventTable
+                    where inventTable.ItemId == approvedVendorList.ItemId
+                join Name from translation
+                    where translation.Product == inventTable.Product
+                       && (translation.LanguageId == userLanguage
+                        || translation.LanguageId == companyLanguage
+                        || translation.LanguageId == systemLanguage)
+                       && (inventTable.ItemId like _pattern
+                        || translation.Name like _pattern)
+                exists join whsInventEnabled
+                    where whsInventEnabled.ItemId == inventTable.ItemId
+                notexists join purchSetup
+                    where purchSetup.ItemId      == inventTable.ItemId
+                       && purchSetup.InventDimId == blankDimId
+                       && purchSetup.Stopped     == NoYes::Yes
+            {
+                // Not a notexists join: chained after the purchase setup join it would only apply inside it
+                if (refuseCatchWeight && PdsGlobal::pdsIsCWItem(inventTable.ItemId))
+                {
+                    continue;
+                }
+
+                if (!this.addItem(inventTable.ItemId, translation.Name))
+                {
+                    break;
+                }
+            }
+        }
+        else
+        {
+            while select firstfast ItemId from inventTable
+                order by inventTable.ItemId
+                where primaryVendorOnly == NoYes::No
+                   || inventTable.PrimaryVendorId == vendAccount
+                join Name from translation
+                    where translation.Product == inventTable.Product
+                       && (translation.LanguageId == userLanguage
+                        || translation.LanguageId == companyLanguage
+                        || translation.LanguageId == systemLanguage)
+                       && (inventTable.ItemId like _pattern
+                        || translation.Name like _pattern)
+                exists join whsInventEnabled
+                    where whsInventEnabled.ItemId == inventTable.ItemId
+                notexists join purchSetup
+                    where purchSetup.ItemId      == inventTable.ItemId
+                       && purchSetup.InventDimId == blankDimId
+                       && purchSetup.Stopped     == NoYes::Yes
+            {
+                // Not a notexists join: chained after the purchase setup join it would only apply inside it
+                if (refuseCatchWeight && PdsGlobal::pdsIsCWItem(inventTable.ItemId))
+                {
+                    continue;
+                }
+
+                if (!this.addItem(inventTable.ItemId, translation.Name))
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds an item to the result once, whatever the number of its matching translations.
+    /// </summary>
+    /// <param name = "_itemId">The item number.</param>
+    /// <param name = "_name">The item's product name.</param>
+    /// <returns>True while the result has room for more items; otherwise, false.</returns>
+    private boolean addItem(ItemId _itemId, EcoResProductName _name)
+    {
+        if (!itemIds.in(_itemId))
+        {
+            itemIds.add(_itemId);
+            items += [[_itemId, _name]];
+        }
+
+        return itemIds.elements() < maxCount;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>today</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets today's date in the company's time zone, the date approved vendor entries must be
+    /// effective on.
+    /// </summary>
+    /// <returns>Today's company date.</returns>
+    private static date today()
+    {
+        return DateTimeUtil::getSystemDate(DateTimeUtil::getCompanyTimeZone());
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

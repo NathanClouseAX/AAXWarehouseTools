@@ -1,0 +1,957 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelCaptureRenderTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of <c>AAXWHSLabelCaptureRenderService</c>, which renders staged labels and attaches them to
+/// their Work as Label preview documents, both as the scheduled batch and right after the step that
+/// staged them: attachments, file names, stored sizes, the duplicate check, row statuses, retries, the
+/// processing time-out and the capture gate.
+/// </summary>
+public final class AAXWHSLabelCaptureRenderTest extends SysTestCase
+{
+    private WHSWorkTable work;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns capture on, forgets rows staged by earlier tests in the session, and creates a Work record.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        AAXWHSLabelTestHelper::enableCapture();
+        AAXWHSLabelCaptureScope::takeSessionStaged();
+        work = AAXWHSLabelTestHelper::createWork();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_PendingRow_AttachesPngAndCompletesRow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The batch renders a pending row, attaches the PNG to its Work as a Label preview document named
+    /// after the Work with the ZPL hash in the notes, and completes the row.
+    /// </summary>
+    [SysTestMethod]
+    public void process_PendingRow_AttachesPngAndCompletesRow()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('BATCH', 400, 200));
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, staging.Status, 'The row should be done: ' + staging.ErrorMessage);
+        this.assertEquals('', staging.ErrorMessage, 'The row should carry no note.');
+        this.assertNotEqual(utcDateTimeNull(), staging.ProcessedDateTime, 'The processing time should be stored.');
+
+        List attachments = AAXWHSLabelTestHelper::labelPreviewAttachments(work);
+        this.assertEquals(1, attachments.elements(), 'One image should be attached.');
+
+        DocuRef docuRef = this.attachmentAt(attachments, 1);
+        this.assertEquals('ZplHash:' + staging.ZplHash, docuRef.Notes, 'The notes should carry the ZPL hash.');
+        this.assertTrue(this.nameWithoutExtension(docuRef.Name) like work.WorkId + '_*_1', 'The name should be the Work id, the time and the sequence: ' + docuRef.Name);
+        this.assertEquals(strLen(work.WorkId) + 1 + 15 + 2, strLen(this.nameWithoutExtension(docuRef.Name)), 'A row without a layout id should have no layout segment: ' + docuRef.Name);
+        this.assertEquals("@AAXWarehouseTools:DocuTypeLabelPreview", DocuType::find(AAXWHSLabelTestHelper::LabelPreviewDocuTypeId).Name, 'The document type should be Label preview.');
+
+        container png = AAXWHSLabelTestHelper::attachmentPng(docuRef);
+        this.assertTrue(AAXWHSLabelTestHelper::isPng(png), 'The stored file should be a PNG.');
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(png), 'The stored image should have the label width.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The stored image should have the label height.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_MultiBlockLabel_AttachesOneImagePerBlock</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A captured label with three blocks attaches three images numbered 1 to 3.
+    /// </summary>
+    [SysTestMethod]
+    public void process_MultiBlockLabel_AttachesOneImagePerBlock()
+    {
+        // Given
+        AAXWHSLabelTestHelper::createStaging(work.WorkId,
+            AAXWHSLabelTestHelper::zplBlock('ONE') + AAXWHSLabelTestHelper::zplBlock('TWO') + AAXWHSLabelTestHelper::zplBlock('THREE'));
+
+        // When
+        this.runBatch();
+
+        // Then
+        List attachments = AAXWHSLabelTestHelper::labelPreviewAttachments(work);
+        this.assertEquals(3, attachments.elements(), 'Each block should be attached.');
+
+        for (int i = 1; i <= 3; i++)
+        {
+            str name = this.nameWithoutExtension(this.attachmentAt(attachments, i).Name);
+            this.assertEquals(int2Str(i), subStr(name, strLen(name), 1), strFmt('Image %1 should be numbered %1: %2', i, name));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_SameLabelStagedTwice_AttachesOnce</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A reprint of the same label to the same Work is attached once; the second row completes without a
+    /// duplicate.
+    /// </summary>
+    [SysTestMethod]
+    public void process_SameLabelStagedTwice_AttachesOnce()
+    {
+        // Given
+        str zpl = AAXWHSLabelTestHelper::zplBlock('REPRINT');
+        AAXWHSLabelCaptureStaging first  = AAXWHSLabelTestHelper::createStaging(work.WorkId, zpl);
+        AAXWHSLabelCaptureStaging second = AAXWHSLabelTestHelper::createStaging(work.WorkId, zpl);
+
+        // When
+        this.runBatch();
+
+        // Then
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label should be attached once.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(first.RecId).Status, 'The first row should be done.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(second.RecId).Status, 'The reprint row should be done.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_LaterPassForAttachedLabel_AttachesNothingMore</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label already attached by an earlier pass is not attached again when it is reprinted later.
+    /// </summary>
+    [SysTestMethod]
+    public void process_LaterPassForAttachedLabel_AttachesNothingMore()
+    {
+        // Given
+        str zpl = AAXWHSLabelTestHelper::zplBlock('LATER');
+        AAXWHSLabelTestHelper::createStaging(work.WorkId, zpl);
+        this.runBatch();
+
+        AAXWHSLabelCaptureStaging reprint = AAXWHSLabelTestHelper::createStaging(work.WorkId, zpl);
+
+        // When
+        this.runBatch();
+
+        // Then
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label should stay attached once.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(reprint.RecId).Status, 'The reprint row should be done.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_WorkNoLongerExists_CompletesWithNote</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row whose Work was deleted completes with a note instead of failing.
+    /// </summary>
+    [SysTestMethod]
+    public void process_WorkNoLongerExists_CompletesWithNote()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(AAXWHSLabelTestHelper::uniqueId('AAXGONE'), AAXWHSLabelTestHelper::zplBlock('GONE'));
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, staging.Status, 'The row should be done.');
+        this.assertEquals("@AAXWarehouseTools:WorkNoLongerExists", staging.ErrorMessage, 'The row should say the Work is gone.');
+        this.assertEquals(0, staging.RetryCount, 'The row should not count as a failure.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_OneRowFails_OtherRowsStillComplete</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row that fails to render is marked Error with its message and attaches nothing, and the other
+    /// rows of the same pass still complete.
+    /// </summary>
+    [SysTestMethod]
+    public void process_OneRowFails_OtherRowsStillComplete()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging failing = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'NOT A LABEL');
+        WHSWorkTable              otherWork = AAXWHSLabelTestHelper::createWork();
+        AAXWHSLabelCaptureStaging good    = AAXWHSLabelTestHelper::createStaging(otherWork.WorkId, AAXWHSLabelTestHelper::zplBlock('GOOD'));
+
+        // When
+        this.runBatch();
+
+        // Then
+        failing = AAXWHSLabelCaptureStaging::find(failing.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Error, failing.Status, 'The failing row should be in error.');
+        this.assertEquals(1, failing.RetryCount, 'The failure should be counted.');
+        this.assertEquals("@AAXWarehouseTools:RenderProducedNoImage", failing.ErrorMessage, 'The failure message should be stored.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached for the failing row.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(good.RecId).Status, 'The other row should still be done.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(otherWork), 'The other row should still be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ChunkSize_LimitsRowsPerPass</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// One pass takes at most the chunk size, oldest rows first; the rest wait for the next pass.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ChunkSize_LimitsRowsPerPass()
+    {
+        // Given: rows already waiting in this database come first, so the chunk leaves room for them
+        AAXWHSLabelCaptureStaging waiting;
+        select crosscompany count(RecId) from waiting
+            where waiting.Status == AAXWHSLabelCaptureStatus::Pending
+               || waiting.Status == AAXWHSLabelCaptureStatus::Error;
+        int alreadyWaiting = any2Int(waiting.RecId);
+
+        AAXWHSLabelCaptureStaging first  = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('CHUNK1'));
+        AAXWHSLabelCaptureStaging second = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('CHUNK2'));
+        AAXWHSLabelCaptureStaging third  = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('CHUNK3'));
+
+        // When
+        this.runBatch(3, alreadyWaiting + 2);
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(first.RecId).Status, 'The oldest row should be in the pass.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(second.RecId).Status, 'The second row should be in the pass.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, AAXWHSLabelCaptureStaging::find(third.RecId).Status, 'The row past the chunk should wait.');
+
+        // When: the next pass
+        this.runBatch(3, alreadyWaiting + 2);
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(third.RecId).Status, 'The next pass should take the rest.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_BlankZpl_CompletesWithEmptyNote</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Capture never stages a blank label; a blank row that exists anyway, such as one staged by an older
+    /// version, completes as Done with a note saying it was empty, and nothing is attached.
+    /// </summary>
+    [SysTestMethod]
+    public void process_BlankZpl_CompletesWithEmptyNote()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, '   ');
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, staging.Status, 'The blank row completes.');
+        this.assertEquals("@AAXWarehouseTools:CaptureEmptyZpl", staging.ErrorMessage, 'The blank row should say it was empty.');
+        this.assertEquals(0, staging.RetryCount, 'The blank row should not count as a failure.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing is attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_NoLabelBlock_MarksErrorNoImage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Captured text without a label block renders no image, which marks the row Error with the
+    /// no-image message.
+    /// </summary>
+    [SysTestMethod]
+    public void process_NoLabelBlock_MarksErrorNoImage()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'NOT A LABEL');
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Error, staging.Status, 'The row should be in error.');
+        this.assertEquals("@AAXWarehouseTools:RenderProducedNoImage", staging.ErrorMessage, 'The no-image message should be stored.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_RetryLimitOfOne_MarksPoison</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a retry limit of one, the first failure marks the row Poison.
+    /// </summary>
+    [SysTestMethod]
+    public void process_RetryLimitOfOne_MarksPoison()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'NOT A LABEL');
+
+        // When
+        this.runBatch(1);
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Poison, staging.Status, 'The row should be poison.');
+        this.assertEquals(1, staging.RetryCount, 'The failure should be counted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ErrorRow_IsRetriedUntilPoison</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row in Error is retried on later passes until it reaches the retry limit, then it is Poison and
+    /// no longer picked up.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ErrorRow_IsRetriedUntilPoison()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'NOT A LABEL');
+
+        // When
+        this.runBatch(3);
+        AAXWHSLabelCaptureStatus afterFirst = AAXWHSLabelCaptureStaging::find(staging.RecId).Status;
+        this.runBatch(3);
+        AAXWHSLabelCaptureStatus afterSecond = AAXWHSLabelCaptureStaging::find(staging.RecId).Status;
+        this.runBatch(3);
+        this.runBatch(3);
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Error, afterFirst, 'The first failure should leave the row in error.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Error, afterSecond, 'The second failure should leave the row in error.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Poison, staging.Status, 'The third failure should make the row poison.');
+        this.assertEquals(3, staging.RetryCount, 'A poison row should not be tried again.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ErrorRowThatNowRenders_IsAttached</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row in Error that renders on a later pass is attached and completed.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ErrorRowThatNowRenders_IsAttached()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('RECOVERED'), AAXWHSLabelCaptureStatus::Error);
+
+        ttsbegin;
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId, true);
+        staging.RetryCount = 1;
+        staging.update();
+        ttscommit;
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, staging.Status, 'The row should be done: ' + staging.ErrorMessage);
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ProcessingRowWithinTimeout_IsLeftAlone</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row in Processing that started within the processing time-out may still be rendering in another
+    /// pass, so it is left alone.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ProcessingRowWithinTimeout_IsLeftAlone()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setProcessingTimeout(30);
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('BUSY'));
+        AAXWHSLabelTestHelper::updateStaging(staging.RecId, AAXWHSLabelCaptureStatus::Processing, 0, DateTimeUtil::addMinutes(DateTimeUtil::utcNow(), -5));
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Processing, staging.Status, 'The row stays in Processing.');
+        this.assertEquals(0, staging.RetryCount, 'The row should not count as a failure.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ProcessingRowPastTimeout_IsResetAndRetried</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row left in Processing past the time-out, as by a pass that stopped, is reset with a note, counted
+    /// as a failed attempt, and retried in the same pass.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ProcessingRowPastTimeout_IsResetAndRetried()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setProcessingTimeout(30);
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('STUCK'));
+        AAXWHSLabelTestHelper::updateStaging(staging.RecId, AAXWHSLabelCaptureStatus::Processing, 0, DateTimeUtil::addMinutes(DateTimeUtil::utcNow(), -45));
+
+        // When
+        this.runBatch();
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, staging.Status, 'The reset row should be rendered: ' + staging.ErrorMessage);
+        this.assertEquals(1, staging.RetryCount, 'The stopped attempt should be counted.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ProcessingRowPastTimeoutAtRetryLimit_BecomesPoison</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A stopped row whose reset reaches the retry limit becomes Poison with the time-out note, and is not
+    /// rendered again.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ProcessingRowPastTimeoutAtRetryLimit_BecomesPoison()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setProcessingTimeout(30);
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('STUCKAGAIN'));
+        AAXWHSLabelTestHelper::updateStaging(staging.RecId, AAXWHSLabelCaptureStatus::Processing, 2, DateTimeUtil::addMinutes(DateTimeUtil::utcNow(), -45));
+
+        // When
+        this.runBatch(3);
+
+        // Then
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId);
+        this.assertEquals(AAXWHSLabelCaptureStatus::Poison, staging.Status, 'The row should be poison.');
+        this.assertEquals(3, staging.RetryCount, 'The stopped attempt should be counted.');
+        this.assertEquals("@AAXWarehouseTools:CaptureProcessingTimedOut", staging.ErrorMessage, 'The row should say it timed out.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_ProcessingRowWithoutStartTime_UsesCreationTime</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A row in Processing without a start time, as staged by an older version, is measured from its
+    /// creation time.
+    /// </summary>
+    [SysTestMethod]
+    public void process_ProcessingRowWithoutStartTime_UsesCreationTime()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setProcessingTimeout(30);
+        AAXWHSLabelCaptureStaging oldRow   = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('OLD'),
+            AAXWHSLabelCaptureStatus::Processing, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -2));
+        AAXWHSLabelCaptureStaging freshRow = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('FRESH'),
+            AAXWHSLabelCaptureStatus::Processing);
+
+        // When
+        this.runBatch();
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(oldRow.RecId).Status, 'The old row should be reset and rendered.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Processing, AAXWHSLabelCaptureStaging::find(freshRow.RecId).Status, 'The fresh row should be left alone.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_StagedLayoutAndSize_NameFileAndSizeLabelWithoutOwnSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The layout id, density and size stored at staging reach the render: the file is named after the
+    /// layout, and a label that declares no size renders at the stored size.
+    /// </summary>
+    [SysTestMethod]
+    public void process_StagedLayoutAndSize_NameFileAndSizeLabelWithoutOwnSize()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlockWithoutSize('STORED'));
+
+        ttsbegin;
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId, true);
+        staging.LayoutId = 'AAXLAYOUT';
+        staging.Dpmm     = 10;
+        staging.WidthMm  = 50;
+        staging.HeightMm = 25;
+        staging.update();
+        ttscommit;
+
+        // When
+        this.runBatch();
+
+        // Then
+        DocuRef docuRef = this.attachmentAt(AAXWHSLabelTestHelper::labelPreviewAttachments(work), 1);
+        container png   = AAXWHSLabelTestHelper::attachmentPng(docuRef);
+
+        this.assertTrue(this.nameWithoutExtension(docuRef.Name) like work.WorkId + '_AAXLAYOUT_*_1', 'The name should carry the layout id: ' + docuRef.Name);
+        this.assertEquals(500, AAXWHSLabelTestHelper::pngWidth(png), '50 mm at 10 dots/mm should be 500 dots wide.');
+        this.assertEquals(250, AAXWHSLabelTestHelper::pngHeight(png), '25 mm at 10 dots/mm should be 250 dots high.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_StagedSize_DoesNotOverrideDeclaredSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The stored size is a fallback only: a label that declares its size renders at that size.
+    /// </summary>
+    [SysTestMethod]
+    public void process_StagedSize_DoesNotOverrideDeclaredSize()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('DECLARED', 400, 200));
+
+        ttsbegin;
+        staging = AAXWHSLabelCaptureStaging::find(staging.RecId, true);
+        staging.Dpmm     = 8;
+        staging.WidthMm  = 100;
+        staging.HeightMm = 150;
+        staging.update();
+        ttscommit;
+
+        // When
+        this.runBatch();
+
+        // Then
+        container png = AAXWHSLabelTestHelper::attachmentPng(this.attachmentAt(AAXWHSLabelTestHelper::labelPreviewAttachments(work), 1));
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(png), 'The declared width should be used.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The declared height should be used.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_CaptureOff_LeavesRowsPending</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With capture off the batch renders nothing and leaves the rows pending.
+    /// </summary>
+    [SysTestMethod]
+    public void process_CaptureOff_LeavesRowsPending()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('OFF'));
+        AAXWHSLabelTestHelper::disableCapture();
+
+        // When
+        this.runBatch();
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The row should stay pending.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_CaptureExpired_TurnsCaptureOffAndLeavesRowsPending</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A batch pass after the auto-off time switches capture off and renders nothing.
+    /// </summary>
+    [SysTestMethod]
+    public void process_CaptureExpired_TurnsCaptureOffAndLeavesRowsPending()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('EXPIRED'));
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -1), 14);
+
+        // When
+        this.runBatch();
+
+        // Then
+        this.assertEquals(NoYes::No, WHSParameters::find().AAXPreviewToWorkAttachment, 'Capture should be switched off.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The row should stay pending.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>process_DocumentTypeMissing_CreatesLabelPreviewType</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The batch creates the Label preview document type in the company when it is missing.
+    /// </summary>
+    [SysTestMethod]
+    public void process_DocumentTypeMissing_CreatesLabelPreviewType()
+    {
+        // Given
+        ttsbegin;
+        DocuType existing;
+        delete_from existing
+            where existing.TypeId == AAXWHSLabelTestHelper::LabelPreviewDocuTypeId;
+        ttscommit;
+
+        AAXWHSLabelTestHelper::createStaging(work.WorkId, AAXWHSLabelTestHelper::zplBlock('DOCUTYPE'));
+
+        // When
+        this.runBatch();
+
+        // Then
+        DocuType docuType = DocuType::find(AAXWHSLabelTestHelper::LabelPreviewDocuTypeId);
+        this.assertTrue(docuType.RecId != 0, 'The document type should be created.');
+        this.assertEquals("@AAXWarehouseTools:DocuTypeLabelPreview", docuType.Name, 'The document type should be named Label preview.');
+        this.assertEquals(DocuTypeGroup::File, docuType.TypeGroup, 'The document type should hold files.');
+        this.assertEquals(DocuFilePlace::Archive, docuType.FilePlace, 'The files should be stored in the archive.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderSessionStaged_StagedRow_Attaches</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The render after a step attaches the rows the session staged, like the batch, and leaves the
+    /// backlog it did not stage to the batch.
+    /// </summary>
+    [SysTestMethod]
+    public void renderSessionStaged_StagedRow_Attaches()
+    {
+        // Given
+        WHSLicensePlateLabel      label    = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+        WHSWorkTable              backlogWork = AAXWHSLabelTestHelper::createWork();
+        AAXWHSLabelCaptureStaging backlog  = AAXWHSLabelTestHelper::createStaging(backlogWork.WorkId, AAXWHSLabelTestHelper::zplBlock('BACKLOG'));
+        AAXWHSLabelCaptureStaging staging  = AAXWHSLabelTestHelper::stageThroughScope(label, AAXWHSLabelTestHelper::zplBlock('INLINE'));
+
+        // When
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The staged row should be done.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label should be attached.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, AAXWHSLabelCaptureStaging::find(backlog.RecId).Status, 'The backlog should be left to the batch.');
+        this.assertFalse(AAXWHSLabelCaptureScope::hasSessionStaged(), 'The session rows should be taken.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderSessionStaged_RenderFails_DoesNotThrow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A render failure after a step never reaches the warehouse flow; the row is left for the batch in
+    /// Error.
+    /// </summary>
+    [SysTestMethod]
+    public void renderSessionStaged_RenderFails_DoesNotThrow()
+    {
+        // Given
+        WHSLicensePlateLabel      label   = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::stageThroughScope(label, 'NOT A LABEL');
+        boolean                   thrown;
+
+        // When
+        try
+        {
+            AAXWHSLabelCaptureRenderService::renderSessionStaged();
+        }
+        catch
+        {
+            thrown = true;
+        }
+
+        // Then
+        this.assertFalse(thrown, 'The render after the step should not throw.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Error, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The row should be in error.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderSessionStaged_InsideTransaction_RendersNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Inside a transaction nothing is rendered and the session keeps its rows for the render after the
+    /// transaction.
+    /// </summary>
+    [SysTestMethod]
+    public void renderSessionStaged_InsideTransaction_RendersNothing()
+    {
+        // Given
+        WHSLicensePlateLabel      label   = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::stageThroughScope(label, AAXWHSLabelTestHelper::zplBlock('INTTS'));
+
+        // When
+        ttsbegin;
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
+        ttscommit;
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The row should stay pending.');
+        this.assertTrue(AAXWHSLabelCaptureScope::hasSessionStaged(), 'The session should keep its rows.');
+
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The row should render after the transaction.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderSessionStaged_RenderInBatchOnly_LeavesRowsPending</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When captured labels are rendered in batch only, the render after a step leaves the rows pending for
+    /// the batch.
+    /// </summary>
+    [SysTestMethod]
+    public void renderSessionStaged_RenderInBatchOnly_LeavesRowsPending()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderInBatchOnly(true);
+        WHSLicensePlateLabel      label   = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::stageThroughScope(label, AAXWHSLabelTestHelper::zplBlock('BATCHONLY'));
+
+        // When
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The row should wait for the batch.');
+
+        this.runBatch();
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The batch should render the row.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderAndAttach_LayoutId_NamesFileWithLayout</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A layout id is added to the file name between the Work id and the time.
+    /// </summary>
+    [SysTestMethod]
+    public void renderAndAttach_LayoutId_NamesFileWithLayout()
+    {
+        // When
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('LAYOUT'), 'AAXHASHLAYOUT', work.WorkId, 'AAXLAYOUT');
+
+        // Then
+        DocuRef docuRef = this.attachmentAt(AAXWHSLabelTestHelper::labelPreviewAttachments(work), 1);
+        this.assertTrue(this.nameWithoutExtension(docuRef.Name) like work.WorkId + '_AAXLAYOUT_*_1', 'The name should carry the layout id: ' + docuRef.Name);
+        this.assertEquals('ZplHash:AAXHASHLAYOUT', docuRef.Notes, 'The notes should carry the given hash.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderAndAttach_ExplicitSize_RendersAtThatSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A stored density and size reach the renderer.
+    /// </summary>
+    [SysTestMethod]
+    public void renderAndAttach_ExplicitSize_RendersAtThatSize()
+    {
+        // When
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('SIZED'), 'AAXHASHSIZE', work.WorkId, '', 10, 50, 25);
+
+        // Then
+        container png = AAXWHSLabelTestHelper::attachmentPng(this.attachmentAt(AAXWHSLabelTestHelper::labelPreviewAttachments(work), 1));
+        this.assertEquals(500, AAXWHSLabelTestHelper::pngWidth(png), '50 mm at 10 dots/mm should be 500 dots wide.');
+        this.assertEquals(250, AAXWHSLabelTestHelper::pngHeight(png), '25 mm at 10 dots/mm should be 250 dots high.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderAndAttach_SameHashTwice_AttachesOnce</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A second attach with a hash already on the Work attaches nothing; a different hash attaches.
+    /// </summary>
+    [SysTestMethod]
+    public void renderAndAttach_SameHashTwice_AttachesOnce()
+    {
+        // When
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('A'), 'AAXHASHA', work.WorkId);
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('A'), 'AAXHASHA', work.WorkId);
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('A'), 'AAXHASHB', work.WorkId);
+
+        // Then
+        this.assertEquals(2, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Each hash should be attached once.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderAndAttach_SameHashOnOtherWork_AttachesToEach</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The duplicate check is per Work: the same label attaches to two Work records.
+    /// </summary>
+    [SysTestMethod]
+    public void renderAndAttach_SameHashOnOtherWork_AttachesToEach()
+    {
+        // Given
+        WHSWorkTable otherWork = AAXWHSLabelTestHelper::createWork();
+
+        // When
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('SHARED'), 'AAXHASHSHARED', work.WorkId);
+        AAXWHSLabelCaptureRenderService::renderAndAttach(otherWork, AAXWHSLabelTestHelper::zplBlock('SHARED'), 'AAXHASHSHARED', otherWork.WorkId);
+
+        // Then
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The first Work should have the label.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(otherWork), 'The second Work should have the label.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderAndAttach_NoWork_DoesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a Work record or ZPL there is nothing to attach and no error.
+    /// </summary>
+    [SysTestMethod]
+    public void renderAndAttach_NoWork_DoesNothing()
+    {
+        // Given
+        WHSWorkTable noWork;
+
+        // When
+        AAXWHSLabelCaptureRenderService::renderAndAttach(noWork, AAXWHSLabelTestHelper::zplBlock('NOWORK'), 'AAXHASHNOWORK', '');
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, '', 'AAXHASHEMPTY', work.WorkId);
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>controller_Construct_RunsProcessInBatchFriendlyWay</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The batch controller runs the service's process method, is retryable, and its contract defaults to
+    /// chunks of 50 and three retries.
+    /// </summary>
+    [SysTestMethod]
+    public void controller_Construct_RunsProcessInBatchFriendlyWay()
+    {
+        // Given
+        AAXWHSLabelCaptureRenderController controller = AAXWHSLabelCaptureRenderController::construct();
+        AAXWHSLabelCaptureRenderContract   contract   = new AAXWHSLabelCaptureRenderContract();
+
+        // Then
+        this.assertEquals(classStr(AAXWHSLabelCaptureRenderService), controller.parmClassName(), 'The controller should run the render service.');
+        this.assertEquals(methodStr(AAXWHSLabelCaptureRenderService, process), controller.parmMethodName(), 'The controller should run process.');
+        this.assertTrue(controller.isRetryable(), 'The batch should be retryable.');
+        this.assertEquals("@AAXWarehouseTools:CaptureRenderBatch", controller.caption(), 'The caption should name the batch.');
+        this.assertEquals(50, contract.parmChunkSize(), 'The chunk size should default to 50.');
+        this.assertEquals(3, contract.parmMaxRetries(), 'The retry limit should default to 3.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>runBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs one pass of the render batch.
+    /// </summary>
+    /// <param name = "_maxRetries">The retry limit of the pass.</param>
+    /// <param name = "_chunkSize">The chunk size of the pass; 0 keeps the contract default.</param>
+    private void runBatch(int _maxRetries = 3, int _chunkSize = 0)
+    {
+        AAXWHSLabelCaptureRenderContract contract = new AAXWHSLabelCaptureRenderContract();
+        contract.parmMaxRetries(_maxRetries);
+
+        if (_chunkSize)
+        {
+            contract.parmChunkSize(_chunkSize);
+        }
+
+        new AAXWHSLabelCaptureRenderService().process(contract);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>attachmentAt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets one attachment of a list.
+    /// </summary>
+    /// <param name = "_attachments">The list of <c>DocuRef</c> records.</param>
+    /// <param name = "_position">The 1-based position.</param>
+    /// <returns>The attachment, or an empty buffer when the list is shorter.</returns>
+    private DocuRef attachmentAt(List _attachments, int _position)
+    {
+        ListEnumerator enumerator = _attachments.getEnumerator();
+        int            position;
+        DocuRef        docuRef;
+
+        while (enumerator.moveNext())
+        {
+            position++;
+            if (position == _position)
+            {
+                docuRef = enumerator.current();
+                break;
+            }
+        }
+
+        return docuRef;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>nameWithoutExtension</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes a trailing .png extension from an attachment name.
+    /// </summary>
+    /// <param name = "_name">The attachment name.</param>
+    /// <returns>The name without the extension.</returns>
+    private str nameWithoutExtension(str _name)
+    {
+        int length = strLen(_name);
+
+        if (length > 4 && strLwr(subStr(_name, length - 3, 4)) == '.png')
+        {
+            return subStr(_name, 1, length - 4);
+        }
+
+        return _name;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

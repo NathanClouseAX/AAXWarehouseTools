@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunListener</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Keeps every test method's outcome of a SysTest run in memory, so <c>AAXXppTestRunService</c> can return it as JSON
+/// instead of writing a listener file on the AOS. Test-only, never shipped.
+/// </summary>
+/// <remarks>
+/// A failure raised outside a test method, such as a setUp that throws, is kept as a row named (class) so the counts
+/// never lose it.
+/// </remarks>
+public final class AAXXppTestRunListener implements SysTestListener
+{
+    List tests;  // AAXXppTestRunTestInfo in run order
+    Map  byKey;  // 'class.method' -> AAXXppTestRunTestInfo
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates an empty listener.
+    /// </summary>
+    public void new()
+    {
+        tests = new List(Types::Class);
+        byKey = new Map(Types::String, Types::Class);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>tests</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The test methods seen, in run order.
+    /// </summary>
+    /// <returns>A list of <c>AAXXppTestRunTestInfo</c>.</returns>
+    public List tests()
+    {
+        return tests;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infoFor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The row for a listener event's test, created on first sight.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    /// <returns>The row.</returns>
+    private AAXXppTestRunTestInfo infoFor(SysTestListenerData _data)
+    {
+        str methodName = _data.getMethodName();
+        str className  = _data.getClassName();
+
+        if (!methodName)
+        {
+            methodName = '(class)';
+        }
+
+        str key = className + '.' + methodName;
+
+        if (byKey.exists(key))
+        {
+            return byKey.lookup(key);
+        }
+
+        AAXXppTestRunTestInfo info = new AAXXppTestRunTestInfo();
+        info.parmClassName(className);
+        info.parmMethodName(methodName);
+        info.parmStatus(enum2Symbol(enumNum(SysTestStatus), SysTestStatus::Running));
+        info.parmMessage('');
+        info.parmInfolog('');
+        info.parmDurationMs(0);
+
+        byKey.insert(key, info);
+        tests.addEnd(info);
+
+        return info;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>startTest</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers a test method as running.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void startTest(SysTestListenerData _data)
+    {
+        this.infoFor(_data);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>endTest</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Records a test method's outcome, duration and infolog.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void endTest(SysTestListenerData _data)
+    {
+        AAXXppTestRunTestInfo info = this.infoFor(_data);
+
+        if (_data.parmIsSkipped())
+        {
+            info.parmStatus('Skipped');
+        }
+        else
+        {
+            info.parmStatus(enum2Symbol(enumNum(SysTestStatus), _data.parmResult()));
+        }
+
+        info.parmDurationMs(_data.parmTime());
+        info.parmInfolog(_data.getInfologMessages());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addFailure</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Appends a failure message to its test; a failure outside any method marks the class row failed.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void addFailure(SysTestListenerData _data)
+    {
+        AAXXppTestRunTestInfo info    = this.infoFor(_data);
+        str                   message = info.parmMessage();
+
+        info.parmMessage(message ? message + '\n' + _data.parmMessage() : _data.parmMessage());
+
+        if (info.parmMethodName() == '(class)')
+        {
+            info.parmStatus(enum2Symbol(enumNum(SysTestStatus), SysTestStatus::Failed));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addInformation</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ignored: a test's infolog arrives with endTest.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void addInformation(SysTestListenerData _data)
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>open</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Nothing to open: results stay in memory.
+    /// </summary>
+    public void open()
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>close</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Nothing to close.
+    /// </summary>
+    public void close()
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>startSuite</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ignored: suites are not rows.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void startSuite(SysTestListenerData _data)
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>endSuite</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ignored: suites are not rows.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void endSuite(SysTestListenerData _data)
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerTest</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ignored: a test becomes a row when it starts.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void registerTest(SysTestListenerData _data)
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerStartSuite</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ignored.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void registerStartSuite(SysTestListenerData _data)
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerEndSuite</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Ignored.
+    /// </summary>
+    /// <param name = "_data">The listener data.</param>
+    public void registerEndSuite(SysTestListenerData _data)
+    {
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

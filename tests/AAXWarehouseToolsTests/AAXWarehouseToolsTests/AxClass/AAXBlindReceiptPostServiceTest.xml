@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptPostServiceTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests which blind receipt orders the nightly posting picks up: orders the lead created, and orders
+/// created on the device only once the worker confirmed them, with or without the vendor's change
+/// management.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXBlindReceiptPostServiceTest extends AAXBlindReceiptTestBase
+{
+    private AAXBlindReceiptProfile leadProfile;
+    private AAXBlindReceiptProfile deviceProfile;
+    private WHSMenuItemName        menuItemName;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a lead-created profile and a device-created profile, each with its own pool.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        leadProfile   = this.createProfile('AAXLEAD', AAXBlindReceiptOrderStart::LeadCreated, AAXBlindReceiptTestBase::BlindPool);
+        deviceProfile = this.createProfile('AAXDEVICE', AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool);
+        menuItemName  = this.perLineMenuItem(deviceProfile.ProfileId).MenuItemName;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>post_ConfirmedLeadCreatedOrder_PostsReceipt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A confirmed lead-created order with registered quantity gets its product receipt.
+    /// </summary>
+    [SysTestMethod]
+    public void post_ConfirmedLeadCreatedOrder_PostsReceipt()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        PurchLine  purchLine  = this.addLine(purchTable, item.ItemId, 4);
+
+        this.assertEquals('', AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId), 'The order should be confirmed.');
+        this.register(purchLine);
+
+        // When
+        new AAXBlindReceiptPostService().post();
+
+        // Then
+        this.assertTrue(this.receiptPosted(purchTable.PurchId), 'A product receipt should be posted.');
+        this.assertEquals(0.0, PurchLine::findInventTransId(purchLine.InventTransId).RemainPurchPhysical, 'The line should be fully received.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>post_UnconfirmedDeviceCreatedOrder_IsSkipped</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order created on the device that the worker hasn't confirmed is left alone, even with
+    /// registered quantity, and is picked up once confirmed.
+    /// </summary>
+    [SysTestMethod]
+    public void post_UnconfirmedDeviceCreatedOrder_IsSkipped()
+    {
+        // Given
+        PurchTable purchTable = this.createDeviceOrder(deviceProfile);
+        PurchLine  purchLine  = this.addLine(purchTable, item.ItemId, 4);
+        this.register(purchLine);
+
+        // When
+        boolean listedUnconfirmed = this.isListed(purchTable.PurchId);
+        new AAXBlindReceiptPostService().post();
+
+        // Then
+        this.assertFalse(listedUnconfirmed, 'The unconfirmed order should not be picked up.');
+        this.assertFalse(this.receiptPosted(purchTable.PurchId), 'No product receipt should be posted.');
+        this.assertEquals(VersioningDocumentState::Approved, PurchTable::find(purchTable.PurchId).DocumentState, 'The batch should not confirm the order.');
+        this.assertEquals(1, this.lineCount(purchTable.PurchId), 'The line should stay on the order.');
+
+        this.assertEquals('', AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId), 'The order should be confirmed.');
+        this.assertTrue(this.isListed(purchTable.PurchId), 'The confirmed order should be picked up.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>post_UnconfirmedLeadCreatedOrder_IsConfirmedAndPosted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An unconfirmed lead-created order with registered quantity is confirmed and posted by the batch.
+    /// </summary>
+    [SysTestMethod]
+    public void post_UnconfirmedLeadCreatedOrder_IsConfirmedAndPosted()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        PurchLine  purchLine  = this.addLine(purchTable, item.ItemId, 4);
+        this.register(purchLine);
+
+        // When
+        new AAXBlindReceiptPostService().post();
+
+        // Then
+        this.assertTrue(this.receiptPosted(purchTable.PurchId), 'A product receipt should be posted.');
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The order should be confirmed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>post_DeviceOrderVendorChangeManagement_IsPosted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order created on the device for a vendor with change management on skips it, so the worker
+    /// confirms it right away and the batch posts its registered quantity.
+    /// </summary>
+    [SysTestMethod]
+    public void post_DeviceOrderVendorChangeManagement_IsPosted()
+    {
+        // Given
+        VendAccount vendAccount = this.newVendor();
+        this.turnOnVendorChangeManagement(vendAccount);
+
+        PurchTable purchTable = this.createDeviceOrder(deviceProfile, vendAccount);
+        PurchLine  purchLine  = this.addLine(purchTable, item.ItemId, 4);
+
+        this.assertEquals('', AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId), 'The order should be confirmed.');
+        this.register(purchLine);
+
+        // When
+        new AAXBlindReceiptPostService().post();
+
+        // Then
+        this.assertTrue(this.receiptPosted(purchTable.PurchId), 'A product receipt should be posted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>post_ApprovedLeadOrderUnderChangeManagement_PostsLeadLines</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The device refuses a lead's order under change management, but the lead can still enter the
+    /// lines while it is a draft and have it received with standard receiving once approved. Being in
+    /// the blind receipt pool, the batch confirms it and posts the registered quantity.
+    /// </summary>
+    [SysTestMethod]
+    public void post_ApprovedLeadOrderUnderChangeManagement_PostsLeadLines()
+    {
+        // Given
+        VendAccount vendAccount = this.newVendor();
+        this.turnOnVendorChangeManagement(vendAccount);
+
+        PurchTable purchTable = this.createLeadOrderInPool(AAXBlindReceiptTestBase::BlindPool, vendAccount);
+        PurchLine  purchLine  = AtlEntityPurchaseOrder::find(purchTable.PurchId).addLine()
+            .setItem(item).setQuantity(4).setInventDims([warehouse]).save().record();
+
+        this.assertEquals(VersioningDocumentState::Draft, PurchTable::find(purchTable.PurchId).DocumentState, 'The lead order should wait for approval.');
+
+        this.approveChangeRequest(purchTable.PurchId);
+        this.register(purchLine);
+
+        // When
+        new AAXBlindReceiptPostService().post();
+
+        // Then
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The batch should confirm the approved order.');
+        this.assertTrue(this.receiptPosted(purchTable.PurchId), 'A product receipt should be posted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addLine_ApprovedLeadOrderUnderChangeManagement_IsRefusedByStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Standard change management refuses a new line on an approved order, which is why the device
+    /// refuses a lead's order under change management before the worker receives anything.
+    /// </summary>
+    [SysTestMethod]
+    public void addLine_ApprovedLeadOrderUnderChangeManagement_IsRefusedByStandard()
+    {
+        // Given
+        VendAccount vendAccount = this.newVendor();
+        this.turnOnVendorChangeManagement(vendAccount);
+
+        PurchTable purchTable = this.createLeadOrderInPool(AAXBlindReceiptTestBase::BlindPool, vendAccount);
+        this.approveChangeRequest(purchTable.PurchId);
+
+        VersioningDocumentState approvedState = PurchTable::find(purchTable.PurchId).DocumentState;
+        boolean                 refused;
+        int                     infologStart  = infologLine();
+
+        // When
+        try
+        {
+            this.addLine(purchTable, item.ItemId, 4);
+        }
+        catch (Exception::Error)
+        {
+            refused = true;
+        }
+
+        // Then
+        str text = this.infologText(infologStart);
+
+        this.assertEquals(VersioningDocumentState::Approved, approvedState, 'The order should be approved.');
+        this.assertTrue(refused, strFmt('Adding a line should be refused. Lines %1, infolog: %2', this.lineCount(purchTable.PurchId), text));
+        this.assertTrue(strScan(text, "@SYS183991", 1, strLen(text)) > 0, 'Change management should give the reason: ' + text);
+        this.assertEquals(0, this.lineCount(purchTable.PurchId), 'No line should be added.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>register</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers a line onto its own license plate.
+    /// </summary>
+    /// <param name = "_purchLine">The line.</param>
+    private void register(PurchLine _purchLine)
+    {
+        InventDim noTrackingDim;
+
+        AAXBlindReceiptLineRegistration::registerLine(_purchLine, noTrackingDim, this.userId(), menuItemName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isListed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the posting picks up an order.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    /// <returns>True if the order is posted on the next run; otherwise, false.</returns>
+    private boolean isListed(PurchId _purchId)
+    {
+        ListEnumerator orders = AAXBlindReceiptPostService::ordersToPost().getEnumerator();
+
+        while (orders.moveNext())
+        {
+            if (orders.current() == _purchId)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiptPosted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether an order has a product receipt.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    /// <returns>True if a product receipt is posted; otherwise, false.</returns>
+    private boolean receiptPosted(PurchId _purchId)
+    {
+        return (select firstonly RecId from VendPackingSlipJour
+            where VendPackingSlipJour.PurchId == _purchId).RecId != 0;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

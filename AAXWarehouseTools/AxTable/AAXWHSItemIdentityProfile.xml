@@ -90,14 +90,39 @@ public class AAXWHSItemIdentityProfile extends common
 				<Name>initValue</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Initializes a new profile with version 1.
+    /// Initializes a new profile with version 1, the shipped separator, and the separator padded with
+    /// one space on each side.
     /// </summary>
     public void initValue()
     {
         super();
 
-        this.ProfileVersion = 1;
-        this.Separator      = ' | ';
+        this.ProfileVersion   = 1;
+        this.Separator        = '|';
+        this.SeparatorAsTyped = NoYes::No;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>effectiveSeparator</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Returns the text that joins concatenated values. Unless the separator is used as typed, the
+    /// stored separator is trimmed and padded with one space on each side, because the kernel stores
+    /// strings right-trimmed and would otherwise drop the trailing space of ' | '.
+    /// </summary>
+    /// <returns>The joining text; a single space for a blank separator that is not used as typed.</returns>
+    public str effectiveSeparator()
+    {
+        if (this.SeparatorAsTyped)
+        {
+            return this.Separator;
+        }
+
+        str trimmed = strLRTrim(this.Separator);
+
+        return trimmed ? ' ' + trimmed + ' ' : ' ';
     }
 
 ]]></Source>
@@ -216,8 +241,18 @@ public class AAXWHSItemIdentityProfile extends common
 			i:type="AxTableFieldString">
 			<Name>Separator</Name>
 			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXWarehouseTools:IdentitySeparatorHelp</HelpText>
 			<Label>@AAXWarehouseTools:IdentitySeparator</Label>
 			<StringSize>10</StringSize>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>SeparatorAsTyped</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>NoYesId</ExtendedDataType>
+			<HelpText>@AAXWarehouseTools:IdentitySeparatorAsTypedHelp</HelpText>
+			<Label>@AAXWarehouseTools:IdentitySeparatorAsTyped</Label>
+			<EnumType>NoYes</EnumType>
 		</AxTableField>
 	</Fields>
 	<FullTextIndexes />

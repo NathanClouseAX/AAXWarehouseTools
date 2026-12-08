@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptBillToResolver</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Resolves the bill-to customer of a purchase order created on the mobile device, by the bill-to
+/// method of the blind receipt profile.
+/// </summary>
+/// <remarks>
+/// Each method is a class that extends this class and carries
+/// <c>[AAXBlindReceiptBillToMethodAttribute(AAXBlindReceiptBillToMethod::...)]</c>; <c>newMethod</c>
+/// finds it through the extension framework. This package implements None and FixedPerVendor. To add
+/// a method such as LineOfBusiness, an extension model adds a class with that attribute that extends
+/// this class and implements <c>candidates</c> and <c>applyToOrder</c> (and overrides
+/// <c>noCandidateError</c> when the generic message doesn't fit); the method then becomes available
+/// on the device without changes here. Resolvers hold no state, one instance serves every call.
+/// </remarks>
+public abstract class AAXBlindReceiptBillToResolver
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>newMethod</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the resolver that implements a bill-to method.
+    /// </summary>
+    /// <param name = "_method">The bill-to method of the profile.</param>
+    /// <returns>The resolver, or null when no class implements the method.</returns>
+    public static AAXBlindReceiptBillToResolver newMethod(AAXBlindReceiptBillToMethod _method)
+    {
+        AAXBlindReceiptBillToMethodAttribute attribute = new AAXBlindReceiptBillToMethodAttribute(_method);
+
+        return SysExtensionAppClassFactory::getClassFromSysAttribute(classStr(AAXBlindReceiptBillToResolver), attribute) as AAXBlindReceiptBillToResolver;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isAvailable</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a class implements a bill-to method, so a profile can use it.
+    /// </summary>
+    /// <param name = "_method">The bill-to method.</param>
+    /// <returns>True if the method is implemented; otherwise, false.</returns>
+    public static boolean isAvailable(AAXBlindReceiptBillToMethod _method)
+    {
+        return AAXBlindReceiptBillToResolver::newMethod(_method) != null;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isRequired</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the order needs a bill-to customer; when not, the device skips the customer step.
+    /// </summary>
+    /// <returns>True if a customer must be resolved; otherwise, false.</returns>
+    public boolean isRequired()
+    {
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>candidates</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the customers an order for a vendor can be billed to. With one candidate the device uses
+    /// it without asking, with several the worker picks one, with none the order can't be created.
+    /// </summary>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <returns>A container of customer accounts.</returns>
+    public abstract container candidates(VendAccount _vendAccount)
+    {
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>noCandidateError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the message to show the worker when no customer can be billed for a vendor.
+    /// </summary>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <returns>The message to show the worker.</returns>
+    public str noCandidateError(VendAccount _vendAccount)
+    {
+        return strFmt("@AAXBlindReceiving:ErrNoBillToCustomer", _vendAccount);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applyToOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the bill-to customer on a purchase order before it is inserted or updated; the caller saves it.
+    /// </summary>
+    /// <param name = "_purchTable">The purchase order.</param>
+    /// <param name = "_custAccount">The customer resolved or picked for the order.</param>
+    public abstract void applyToOrder(PurchTable _purchTable, CustAccount _custAccount)
+    {
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

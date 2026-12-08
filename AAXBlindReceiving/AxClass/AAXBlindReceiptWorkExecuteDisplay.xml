@@ -5,12 +5,27 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Executes the Blind PO receiving flow: mixed license plate receiving against a blind receipt order
-/// that starts with no lines. Each confirmed item adds a $0 line to the order, which the standard
-/// flow then stages onto the license plate and registers when the plate is completed.
+/// that starts with no lines. The menu item's blind receipt profile decides whether the worker enters
+/// the lead's order number or picks a vendor and bill-to customer so the device creates the order, which
+/// items are allowed and how lines are priced. Each confirmed item adds a line to the order, which the
+/// standard flow then stages onto the license plate and registers when the plate is completed. A scanned
+/// serial number that is already in inventory or on a line, staged or not, is refused when scanned. Purchase
+/// order complete shows the order summary, where the worker confirms or cancels the order. When the
+/// completed plate held only an unconfirmed order created on the device, the flow returns to that order.
 /// </summary>
 [WHSMixedLPReceivingMode(WHSMixedLPReceivingMode::AAXBlindPOItemReceiving)]
 public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixedLPPOItemReceiving
 {
+    // The standard step that completes the license plate
+    private const int CompletePlateStep = 6;
+    // Carries the order to return to through the put-away of the completed plate
+    private const str ReturnOrderKey    = 'AAXBlindReturnOrder';
+
+    private AAXBlindReceiptProfile blindProfile;
+    private container              standardCon;
+    private str                    standardButton;
+    private str                    standardMessage;
+    private WHSRFColorText         standardMessageColor;
 }
 ]]></Declaration>
 		<Methods>
@@ -18,23 +33,950 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
 				<Name>displayForm</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Builds the next screen of the flow inside a Blind PO receiving context, then keeps the
-    /// device-added lines on the license plate sized to what is staged on it.
+    /// Runs the blind receipt steps and actions, or builds the next screen of the standard flow inside a
+    /// Blind PO receiving context. The device-added lines on the license plate are then kept sized to
+    /// what is staged on it, and for orders created on the device the standard order number prompt is
+    /// replaced by the vendor step. Once a completed plate's put-away no longer comes first, the flow
+    /// returns to the order the plate held, when there is one to return to.
     /// </summary>
     /// <param name = "_con">Container holding the current screen.</param>
     /// <param name = "_buttonClicked">The button the worker pressed.</param>
     /// <returns>Container holding the next screen.</returns>
     public container displayForm(container _con, str _buttonClicked = '')
     {
-        container ret;
+        WHSRFPassthrough conPass = WHSRFPassthrough::create(conPeek(_con, 2));
+        container        ret;
+
+        pass    = pass ? this.combineMaps(pass, conPass) : conPass;
+        blindProfile = AAXBlindReceiptProfile::findForMenuItem(pass.lookupStr(#MenuItem));
+
+        if (!blindProfile.RecId)
+        {
+            step = 0;
+            return this.finishScreen(this.screens().buildProfileError(this.title()));
+        }
+
+        ret = this.displayBlindStep(_con, _buttonClicked);
+
+        if (conLen(ret))
+        {
+            return ret;
+        }
+
+        // Read before the standard flow completes the plate and forgets its order
+        WHSLicensePlateId completingPlate = step == CompletePlateStep ? pass.lookupStr(#LicensePlateId) : '';
+        PurchId           returnPurchId   = completingPlate ? this.orderToReturnTo(completingPlate) : pass.lookupStr(ReturnOrderKey);
 
         // A blind receipt order stays open after its lines are posted
         using (AAXBlindReceiptReceivingContext context = AAXBlindReceiptReceivingContext::construct())
         {
-            ret = super(_con, _buttonClicked);
+            ret = super(standardCon, standardButton);
         }
 
-        AAXBlindReceiptLineCreator::syncLicensePlateLines(pass.lookupStr(#LicensePlateId));
+        AAXBlindReceiptLineCreator::syncLicensePlateLines(pass.lookupStr(#LicensePlateId), blindProfile.Pricing);
+
+        // A plate still open, such as one waiting for its disposition code, isn't complete yet
+        if (returnPurchId && !(completingPlate && WHSMixedLicensePlateReceipt::hasOpenRecord(completingPlate)))
+        {
+            ret = this.returnToOrder(ret, returnPurchId);
+        }
+
+        return this.afterStandardScreen(ret);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>orderToReturnTo</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the order the flow returns to after a license plate is completed: the plate's only order,
+    /// when the profile creates orders on the device and the order isn't confirmed yet. Whether it is
+    /// an order created on the device, in the profile's pool, is checked as Resume order checks it.
+    /// </summary>
+    /// <param name = "_licensePlateId">The open license plate being completed.</param>
+    /// <returns>The order, or an empty value when the worker picks the next order.</returns>
+    private PurchId orderToReturnTo(WHSLicensePlateId _licensePlateId)
+    {
+        WHSMixedLicensePlateReceiptLine receiptLine;
+        PurchLine                       purchLine;
+        PurchId                         purchId;
+
+        if (!this.isDeviceCreated())
+        {
+            return '';
+        }
+
+        RefRecId receiptRecId = WHSMixedLicensePlateReceipt::findOpenByLicensePlateId(_licensePlateId).RecId;
+
+        while select PurchId from purchLine
+            group by PurchId
+            exists join receiptLine
+                where receiptLine.InventTransId         == purchLine.InventTransId
+                   && receiptLine.MixedLPReceivingTable == receiptRecId
+        {
+            // A plate of several orders leaves the choice of the next order to the worker
+            if (purchId)
+            {
+                return '';
+            }
+
+            purchId = purchLine.PurchId;
+        }
+
+        if (!purchId || AAXBlindReceiptOrderService::isConfirmed(purchId))
+        {
+            return '';
+        }
+
+        return purchId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>returnToOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Returns to an order after its license plate is completed. On the standard prompt for the next
+    /// license plate, the order is resumed as Resume order resumes it, so the next plate receives
+    /// onto it. While the plate's put-away work runs, the order is kept for the request that ends it.
+    /// </summary>
+    /// <param name = "_ret">The screen the standard flow built.</param>
+    /// <param name = "_purchId">The order to return to.</param>
+    /// <returns>The screen with the order in its pass.</returns>
+    private container returnToOrder(container _ret, PurchId _purchId)
+    {
+        pass = WHSRFPassthrough::create(conPeek(_ret, 2));
+
+        if (pass.hasValue(#WorkId))
+        {
+            pass.insert(ReturnOrderKey, _purchId);
+            return conPoke(_ret, 2, pass.pack());
+        }
+
+        pass.remove(ReturnOrderKey);
+
+        if (!this.isNewPlatePrompt(_ret) || pass.hasValue(#PONum))
+        {
+            return conPoke(_ret, 2, pass.pack());
+        }
+
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+
+        // An order that can no longer be received is left, and the next plate starts with the vendor.
+        // Only the title for the unused failure screen: the license plate header needs a plate.
+        if (conLen(screens.processOrderNumber(this.orderNumberEntered(_purchId), this.title(), true)))
+        {
+            return conPoke(_ret, 2, pass.pack());
+        }
+
+        // The standard flow takes a second message line on the plate prompt for an error, so one line
+        // replaces its work completed message
+        standardMessage = strFmt("@AAXBlindReceiving:MobilePlateCompleteOrderResumed", _purchId);
+
+        return conPoke(this.withoutMessages(_ret), 2, pass.pack());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>withoutMessages</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes the message lines of a screen.
+    /// </summary>
+    /// <param name = "_con">The screen.</param>
+    /// <returns>The screen without message lines.</returns>
+    private container withoutMessages(container _con)
+    {
+        container ret = [conPeek(_con, 1), conPeek(_con, 2)];
+
+        for (int i = #FieldControlStartLoc; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            if (!(conPeek(control, #controlType) == #RFLabel && conPeek(control, #name) == #RFError))
+            {
+                ret += [control];
+            }
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>orderNumberEntered</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the order number step of Resume order as submitted with an order number.
+    /// </summary>
+    /// <param name = "_purchId">The order number.</param>
+    /// <returns>Container holding the submitted screen.</returns>
+    private container orderNumberEntered(PurchId _purchId)
+    {
+        return [[mode, step], pass.pack(),
+            this.buildControl(#RFText, AAXBlindReceiptScreenBuilder::PurchIdControl, "@AAXBlindReceiving:MobileOrder", 1, _purchId, extendedTypeNum(PurchId), '', 0)];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isNewPlatePrompt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a screen is the standard prompt for the next license plate of this flow, not a
+    /// screen of put-away work.
+    /// </summary>
+    /// <param name = "_con">The screen.</param>
+    /// <returns>True if the screen asks for a new license plate; otherwise, false.</returns>
+    private boolean isNewPlatePrompt(container _con)
+    {
+        container        state   = conPeek(_con, 1);
+        WHSRFPassthrough conPass = WHSRFPassthrough::create(conPeek(_con, 2));
+
+        return conPeek(state, 1) == mode
+            && conPeek(state, 2) <= 1
+            && !conPass.hasValue(#LicensePlateId)
+            && !conPass.hasValue(#WorkId)
+            && this.asksFor(_con, #LicensePlateId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>displayBlindStep</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the blind receipt actions and steps: vendor, customer and order number to start an order,
+    /// the item choice for typed text, change vendor, the order summary and the checks of a lead's order
+    /// number and of a scanned serial number. Anything else, and a step
+    /// that hands back to the standard flow, leaves the request for the standard flow.
+    /// </summary>
+    /// <param name = "_con">Container holding the current screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>The finished next screen, or an empty container when the standard flow builds it.</returns>
+    private container displayBlindStep(container _con, str _buttonClicked)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        boolean                      back    = _buttonClicked == AAXBlindReceiptScreenBuilder::BackButton;
+        container                    ret;
+
+        standardCon          = _con;
+        standardButton       = _buttonClicked;
+        standardMessage      = '';
+        standardMessageColor = WHSRFColorText::Success;
+
+        switch (_buttonClicked)
+        {
+            case AAXBlindReceiptScreenBuilder::ChangeVendorButton:
+                if (screens.changeVendor())
+                {
+                    return this.finishScreen(this.buildVendorScreen(screens));
+                }
+                // The order stays; say why it couldn't be dropped
+                return this.restartStandard(screens.parmMessage(), WHSRFColorText::Error);
+
+            case AAXBlindReceiptScreenBuilder::OrderCompleteButton:
+                ret  = screens.buildSummary(this.title());
+                step = screens.parmNextStep();
+                return this.finishScreen(ret);
+
+            // The vendor step keeps the plate buttons of the order number prompt; the standard flow runs them
+            case #RFLPComplete, #RFList:
+                return conNull();
+        }
+
+        switch (step)
+        {
+            case AAXBlindReceiptScreenBuilder::VendorStep:
+                if (_buttonClicked == AAXBlindReceiptScreenBuilder::ResumeOrderButton)
+                {
+                    return this.fromScreens(screens, screens.buildResume(this.header()));
+                }
+                return this.fromScreens(screens, screens.processVendor(_con, this.header()));
+
+            case AAXBlindReceiptScreenBuilder::CustomerStep:
+                if (back)
+                {
+                    return this.finishScreen(this.buildVendorScreen(screens));
+                }
+                return this.fromScreens(screens, screens.processCustomer(_con, this.header()));
+
+            case AAXBlindReceiptScreenBuilder::OrderStep:
+                if (back)
+                {
+                    return this.finishScreen(this.buildVendorScreen(screens));
+                }
+                return this.fromScreens(screens, screens.processOrderNumber(_con, this.header(), true));
+
+            case AAXBlindReceiptScreenBuilder::ItemChoiceStep:
+                if (back)
+                {
+                    return this.restartStandard();
+                }
+
+                ret = screens.processItemChoice(_con, this.header());
+
+                if (conLen(ret))
+                {
+                    step = screens.parmNextStep();
+                    return this.finishScreen(ret);
+                }
+
+                // The standard flow receives the picked item as if it had been scanned
+                step           = 1;
+                standardButton = '';
+                standardCon    = [[mode, step], pass.pack()]
+                    + this.buildLPContainerControls(false)
+                    + [this.buildControl(#RFText, #PONum, "@WAX1235", 1, pass.lookupStr(#PONum), extendedTypeNum(PurchId), '', 0, false)]
+                    + [this.buildControl(#RFText, #ItemId, "@SYS14428", 1, screens.parmPickedItemId(), extendedTypeNum(InventInventItemSearchItem), '', 0)];
+                return conNull();
+
+            case AAXBlindReceiptScreenBuilder::SummaryStep:
+                return this.processSummary(screens, _con, _buttonClicked);
+
+            case 1:
+                if (this.refuseLeadOrder(_con, _buttonClicked))
+                {
+                    return conNull();
+                }
+
+                return this.buildItemChoiceForText(screens, _con, _buttonClicked);
+
+            case #TrackingDimDetailsStep:
+                return this.refuseSerialInUse(screens, _con, _buttonClicked);
+        }
+
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildItemChoiceForText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the allowed items that match a typed item text that isn't an item number or barcode.
+    /// </summary>
+    /// <param name = "_screens">The screen builder.</param>
+    /// <param name = "_con">Container holding the current screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>The item choice screen, or an empty container when the standard flow handles the item.</returns>
+    private container buildItemChoiceForText(AAXBlindReceiptScreenBuilder _screens, container _con, str _buttonClicked)
+    {
+        if ((_buttonClicked && _buttonClicked != #RFOK)
+            || !pass.hasValue(#PONum)
+            || pass.hasValue(#ItemId))
+        {
+            return conNull();
+        }
+
+        str text = AAXBlindReceiptScreenBuilder::controlValue(_con, #ItemId);
+
+        if (!text || InventInventItemSearch::construct().search(text))
+        {
+            return conNull();
+        }
+
+        container choice = _screens.buildItemChoiceForText(text, this.header());
+
+        if (!conLen(choice))
+        {
+            // The standard flow reports the unknown item
+            return conNull();
+        }
+
+        step = _screens.parmNextStep();
+
+        return this.finishScreen(choice);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>refuseSerialInUse</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Refuses a serial number the worker scanned on the standard tracking dimension screen when it is
+    /// in inventory, on another line of the order or on an open license plate, such as the one being
+    /// received, before the standard flow stages it on the plate. The standard flow's own inventory
+    /// check needs a work line, so it doesn't run while a plate is received, and a duplicate would only
+    /// fail when the plate is completed.
+    /// </summary>
+    /// <param name = "_screens">The screen builder.</param>
+    /// <param name = "_con">Container holding the submitted tracking dimension screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>The screen again with the reason, or an empty container when the standard flow processes the screen.</returns>
+    private container refuseSerialInUse(AAXBlindReceiptScreenBuilder _screens, container _con, str _buttonClicked)
+    {
+        ItemId itemId = pass.lookupStr(#ItemId);
+
+        if ((_buttonClicked && _buttonClicked != #RFOK)
+            || !itemId
+            || pass.hasValue(#WorkId))
+        {
+            return conNull();
+        }
+
+        int serialIndex = this.indexOfBuildControlFromContainer(_con, #SerialId);
+
+        // A serial number the order line already holds is shown read-only and isn't the worker's to check
+        if (!serialIndex || conPeek(conPeek(_con, serialIndex), #enabled) != 1)
+        {
+            return conNull();
+        }
+
+        InventSerialId serialId = strLRTrim(this.getControlDataFromContainer(_con, #SerialId));
+
+        if (!serialId)
+        {
+            return conNull();
+        }
+
+        str error = AAXBlindReceiptLineRegistration::serialInUseError(itemId, serialId, pass.lookupStr(#PONum), true);
+
+        if (!error)
+        {
+            return conNull();
+        }
+
+        // Shown as the standard flow shows a refused value: the message first and the field cleared
+        container ret = this.hasError(_con) ? conDel(_con, #FieldControlStartLoc, 1) : _con;
+
+        serialIndex = this.indexOfBuildControlFromContainer(ret, #SerialId);
+
+        container serialControl = conPeek(ret, serialIndex);
+        serialControl = conPoke(serialControl, #data, '');
+        serialControl = conPoke(serialControl, #error, '1');
+
+        ret = conPoke(ret, serialIndex, serialControl);
+        ret = conIns(ret, #FieldControlStartLoc, conPeek(_screens.buildMessage(error), 1));
+        ret = this.rebuildDimUOM(ret, false);
+        ret = this.rebuildBatchDisposition(ret);
+
+        return this.finishScreen(ret);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processSummary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the order summary. Confirm and Cancel order hand back to the standard flow for the next
+    /// order with the result; Back returns to entering lines. An order with items on an open
+    /// license plate isn't cancelled.
+    /// </summary>
+    /// <param name = "_screens">The screen builder.</param>
+    /// <param name = "_con">Container holding the current screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>The summary again, or an empty container when the standard flow builds the next screen.</returns>
+    private container processSummary(AAXBlindReceiptScreenBuilder _screens, container _con, str _buttonClicked)
+    {
+        PurchId purchId = pass.lookupStr(#PONum);
+
+        if (_buttonClicked == AAXBlindReceiptScreenBuilder::CancelOrderButton)
+        {
+            WHSLicensePlateId licensePlateId = this.openLicensePlateOfOrder(purchId);
+
+            if (licensePlateId)
+            {
+                step = AAXBlindReceiptScreenBuilder::SummaryStep;
+                return this.finishScreen(_screens.buildSummary(this.title(), strFmt("@AAXBlindReceiving:MobileOrderOnPlate", purchId, licensePlateId)));
+            }
+        }
+
+        container ret = _screens.processSummary(_buttonClicked, this.title());
+
+        if (conLen(ret))
+        {
+            step = _screens.parmNextStep();
+            return this.finishScreen(ret);
+        }
+
+        if (_buttonClicked == AAXBlindReceiptScreenBuilder::ConfirmButton)
+        {
+            // The worker continues with the next order on the same license plate
+            _screens.clearOrder();
+        }
+
+        return this.restartStandard(_screens.parmMessage());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>openLicensePlateOfOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds an open license plate that holds items of an order.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order.</param>
+    /// <returns>The license plate, or an empty value when no open plate holds the order's items.</returns>
+    private WHSLicensePlateId openLicensePlateOfOrder(PurchId _purchId)
+    {
+        WHSMixedLicensePlateReceipt     receipt;
+        WHSMixedLicensePlateReceiptLine receiptLine;
+        PurchLine                       purchLine;
+
+        select firstonly LicensePlateId from receipt
+            where receipt.MixedLPComplete == NoYes::No
+            exists join receiptLine
+                where receiptLine.MixedLPReceivingTable == receipt.RecId
+            exists join purchLine
+                where purchLine.InventTransId == receiptLine.InventTransId
+                   && purchLine.PurchId       == _purchId;
+
+        return receipt.LicensePlateId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fromScreens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Continues after a shared order start step: shows its next screen, or hands back to the standard
+    /// flow once the order is in the pass.
+    /// </summary>
+    /// <param name = "_screens">The screen builder that ran the step.</param>
+    /// <param name = "_screen">The screen it built; empty when the order is ready.</param>
+    /// <returns>The finished screen, or an empty container when the standard flow builds the next screen.</returns>
+    private container fromScreens(AAXBlindReceiptScreenBuilder _screens, container _screen)
+    {
+        if (conLen(_screen))
+        {
+            step = _screens.parmNextStep();
+            return this.finishScreen(_screen);
+        }
+
+        return this.restartStandard(_screens.parmMessage());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>restartStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Hands the request to the first step of the standard flow, which shows the license plate and the
+    /// order with the item prompt, or asks for the next order.
+    /// </summary>
+    /// <param name = "_message">The message to show on that screen; optional.</param>
+    /// <param name = "_color">The color of the message; a success by default.</param>
+    /// <returns>An empty container, so the standard flow builds the screen.</returns>
+    private container restartStandard(str _message = '', WHSRFColorText _color = WHSRFColorText::Success)
+    {
+        step                 = 0;
+        standardCon          = [[mode, step], pass.pack()];
+        standardButton       = '';
+        standardMessage      = _message;
+        standardMessageColor = _color;
+
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>refuseLeadOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Checks a lead's order number the worker enters on the standard prompt before the standard flow
+    /// does, so the blind receipt reason, such as an order under change management, is shown instead of
+    /// the standard refusal of a draft order. A refused order is asked for again.
+    /// </summary>
+    /// <param name = "_con">Container holding the submitted screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>True if the order is refused and the standard flow asks for it again; otherwise, false.</returns>
+    private boolean refuseLeadOrder(container _con, str _buttonClicked)
+    {
+        if (this.isDeviceCreated()
+            || (_buttonClicked && _buttonClicked != #RFOK)
+            || pass.hasValue(#PONum)
+            || !this.asksFor(_con, #PONum))
+        {
+            return false;
+        }
+
+        PurchId purchId = AAXBlindReceiptScreenBuilder::controlValue(_con, #PONum);
+
+        if (!purchId)
+        {
+            return false;
+        }
+
+        str error = AAXBlindReceiptOrder::receivingError(
+            purchId,
+            WHSWorkUserSession::find(pass.lookupStr(#UserId)).InventLocationId,
+            this.profile());
+
+        if (!error)
+        {
+            return false;
+        }
+
+        // The standard flow asks for the order number again on the plate's next item prompt
+        this.restartStandard(error, WHSRFColorText::Error);
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>afterStandardScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds the pending message to a screen of the standard flow, and replaces the standard order number
+    /// prompt by the vendor step when the profile creates orders on the device. The prompt for a new
+    /// license plate while an order is open shows the order and lets the worker complete it.
+    /// </summary>
+    /// <param name = "_ret">The screen the standard flow built.</param>
+    /// <returns>The screen to show.</returns>
+    private container afterStandardScreen(container _ret)
+    {
+        container ret = _ret;
+
+        if (standardMessage)
+        {
+            ret = conIns(ret, #FieldControlStartLoc, conPeek(this.screens().buildMessage(standardMessage, standardMessageColor), 1));
+        }
+
+        container state = conPeek(ret, 1);
+
+        if (this.isDeviceCreated()
+            && conPeek(state, 1) == mode
+            && this.asksFor(ret, #PONum))
+        {
+            pass = WHSRFPassthrough::create(conPeek(ret, 2));
+
+            AAXBlindReceiptScreenBuilder screens = this.screens();
+
+            // An open plate stays completable, as on the standard order number prompt
+            ret = this.finishScreen(this.messagesOf(ret) + this.buildVendorScreen(screens) + this.plateButtonsOf(ret));
+        }
+        else if (this.isNewPlatePrompt(ret)
+            && WHSRFPassthrough::create(conPeek(ret, 2)).hasValue(#PONum))
+        {
+            pass = WHSRFPassthrough::create(conPeek(ret, 2));
+
+            ret = this.addOrderToPlatePrompt(ret);
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addOrderToPlatePrompt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds the open order to the prompt for a new license plate, with Purchase order complete once the
+    /// order has lines, so the worker doesn't need another plate to complete the order.
+    /// </summary>
+    /// <param name = "_con">The license plate prompt.</param>
+    /// <returns>The prompt with the order.</returns>
+    private container addOrderToPlatePrompt(container _con)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        container                    ret     = [conPeek(_con, 1), conPeek(_con, 2)];
+
+        for (int i = #FieldControlStartLoc; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            // The order shows under the license plate, above the buttons
+            if (conPeek(control, #controlType) == #RFButton && conPeek(control, #name) == #RFOK)
+            {
+                ret += screens.buildOrderHeader();
+            }
+
+            ret += [control];
+        }
+
+        if (AAXBlindReceiptScreenBuilder::orderHasLines(pass.lookupStr(#PONum)))
+        {
+            ret += screens.buildButton(AAXBlindReceiptScreenBuilder::OrderCompleteButton, "@AAXBlindReceiving:BtnOrderComplete");
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>plateButtonsOf</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Copies the license plate complete and show list buttons of a screen.
+    /// </summary>
+    /// <param name = "_con">The screen.</param>
+    /// <returns>Container holding the plate buttons.</returns>
+    private container plateButtonsOf(container _con)
+    {
+        container ret;
+
+        for (int i = #FieldControlStartLoc; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            if (conPeek(control, #controlType) == #RFButton
+                && (conPeek(control, #name) == #RFLPComplete || conPeek(control, #name) == #RFList))
+            {
+                ret += [control];
+            }
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>asksFor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a screen prompts for a value, such as the purchase order number or the license plate.
+    /// </summary>
+    /// <param name = "_con">The screen.</param>
+    /// <param name = "_controlName">The name of the text control.</param>
+    /// <returns>True if the screen has the control and it is editable; otherwise, false.</returns>
+    private boolean asksFor(container _con, str _controlName)
+    {
+        for (int i = #FieldControlStartLoc; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            if (conPeek(control, #controlType) == #RFText
+                && conPeek(control, #name) == _controlName
+                && conPeek(control, #enabled) == 1)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>messagesOf</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Copies the message lines of a screen.
+    /// </summary>
+    /// <param name = "_con">The screen.</param>
+    /// <returns>Container holding the message controls.</returns>
+    private container messagesOf(container _con)
+    {
+        container ret;
+
+        for (int i = #FieldControlStartLoc; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            if (conPeek(control, #controlType) == #RFLabel && conPeek(control, #name) == #RFError)
+            {
+                ret += [control];
+            }
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>finishScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finishes a screen the blind receipt steps built with the Cancel button, the mode, the step and the pass.
+    /// </summary>
+    /// <param name = "_con">The screen controls.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container finishScreen(container _con)
+    {
+        container ret = this.addCancelButton(_con, 1, true);
+
+        return this.updateModeStepPass(ret, mode, step, pass);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildVendorScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the vendor step that starts an order created on the device.
+    /// </summary>
+    /// <param name = "_screens">The screen builder.</param>
+    /// <returns>Container holding the screen controls.</returns>
+    private container buildVendorScreen(AAXBlindReceiptScreenBuilder _screens)
+    {
+        container ret = _screens.buildVendor(this.header());
+
+        step = _screens.parmNextStep();
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>useSingleTransactionMode</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the steps that create, cancel or confirm an order outside the framework's transaction, so a
+    /// failure is shown on the device and the order stays as it was.
+    /// </summary>
+    /// <returns>True if the framework runs the step in one transaction; otherwise, false.</returns>
+    protected boolean useSingleTransactionMode()
+    {
+        return !AAXBlindReceiptScreenBuilder::isOwnTransactionStep(step);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>screens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the builder of the shared screens for the current pass.
+    /// </summary>
+    /// <returns>The screen builder.</returns>
+    private AAXBlindReceiptScreenBuilder screens()
+    {
+        return AAXBlindReceiptScreenBuilder::construct(this, pass, this.profile());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>profile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the blind receipt profile of the menu item.
+    /// </summary>
+    /// <returns>The profile.</returns>
+    private AAXBlindReceiptProfile profile()
+    {
+        if (!blindProfile.RecId)
+        {
+            blindProfile = AAXBlindReceiptProfile::findForMenuItem(pass.lookupStr(#MenuItem));
+        }
+
+        return blindProfile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isDeviceCreated</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the profile creates orders on the device.
+    /// </summary>
+    /// <returns>True for orders created on the device; otherwise, false.</returns>
+    private boolean isDeviceCreated()
+    {
+        return this.profile().OrderStart == AAXBlindReceiptOrderStart::DeviceCreated;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>title</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the title of the menu item.
+    /// </summary>
+    /// <returns>Container holding the title control.</returns>
+    private container title()
+    {
+        return [this.buildControl(#RFLabel, #MixedLPReceiving, WHSRFMenuItemTable::find(pass.lookupStr(#MenuItem)).rfTitle, 1, '', #WHSRFUndefinedDataType, '', 0)];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>header</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the title, the license plate and the order being entered.
+    /// </summary>
+    /// <returns>Container holding the header controls.</returns>
+    private container header()
+    {
+        return this.title() + this.buildLPContainerControls(false) + this.screens().buildOrderHeader();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildNextRegistration</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the screen for the next item on the license plate with the order's actions.
+    /// </summary>
+    /// <param name = "_con">Container containing the screen built so far.</param>
+    /// <param name = "_extraText">Extra text to show.</param>
+    /// <returns>Container containing the screen.</returns>
+    protected container buildNextRegistration(container _con, str _extraText = '')
+    {
+        return this.addOrderButtons(super(_con, _extraText));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addOrderButtons</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds Purchase order complete once the order has lines. For orders created on the device, Change
+    /// vendor replaces the standard order change until the first line exists.
+    /// </summary>
+    /// <param name = "_con">The screen.</param>
+    /// <returns>The screen with the order's actions.</returns>
+    private container addOrderButtons(container _con)
+    {
+        PurchId purchId = pass.lookupStr(#PONum);
+
+        if (!purchId)
+        {
+            return _con;
+        }
+
+        AAXBlindReceiptScreenBuilder screens  = this.screens();
+        boolean                      hasLines = AAXBlindReceiptScreenBuilder::orderHasLines(purchId);
+        container                    ret;
+
+        for (int i = 1; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            // A device-created order is left with Change vendor, never kept open by changing the order
+            if (!(this.isDeviceCreated()
+                && conPeek(control, #controlType) == #RFButton
+                && conPeek(control, #name) == #RFChangePO))
+            {
+                ret += [control];
+            }
+        }
+
+        if (hasLines)
+        {
+            ret += screens.buildButton(AAXBlindReceiptScreenBuilder::OrderCompleteButton, "@AAXBlindReceiving:BtnOrderComplete");
+        }
+        else if (this.isDeviceCreated())
+        {
+            ret += screens.buildButton(AAXBlindReceiptScreenBuilder::ChangeVendorButton, "@AAXBlindReceiving:BtnChangeVendor");
+        }
 
         return ret;
     }
@@ -45,9 +987,9 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
 				<Name>processControl</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Validates the order number and the item before the standard processing. The order must be an
-    /// open blind receipt order for the worker's warehouse and the only order on the license plate,
-    /// and the item must belong to the order's vendor. A barcode that carries a quantity fills it in.
+    /// Validates the order number and the item before the standard processing. The order must be one the
+    /// profile and the worker's warehouse can receive, and the item one the profile's item rule allows
+    /// for the order's vendor. A barcode that carries a quantity fills it in.
     /// </summary>
     /// <param name = "_control">The control to process.</param>
     /// <param name = "_value">The value of the control.</param>
@@ -59,20 +1001,16 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
 
         if (_control.parmName() == #PONum && _control.parmData())
         {
-            PurchId purchId = _control.parmData();
-
-            error = AAXBlindReceiptOrder::receivingError(purchId, WHSWorkUserSession::find(pass.lookupStr(#UserId)).InventLocationId);
-
-            if (!error)
-            {
-                error = AAXBlindReceiptOrder::licensePlateError(pass.lookupStr(#LicensePlateId), purchId);
-            }
+            error = AAXBlindReceiptOrder::receivingError(
+                _control.parmData(),
+                WHSWorkUserSession::find(pass.lookupStr(#UserId)).InventLocationId,
+                this.profile());
         }
         else if (_control is WhsControlItemId && !workLine)
         {
             PurchId purchId = pass.hasValue(#PONum) ? pass.lookupStr(#PONum) : fieldValues.lookupStr(#PONum);
 
-            error = AAXBlindReceiptOrder::itemError(purchId, fieldValues.lookupStr(#ItemId));
+            error = AAXBlindReceiptItemRuleCheck::itemError(this.profile(), PurchTable::find(purchId).OrderAccount, fieldValues.lookupStr(#ItemId));
 
             if (error)
             {
@@ -106,7 +1044,8 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
 				<Source><![CDATA[
     /// <summary>
     /// Builds the registering screen. Once the item is known, the product dimensions and then the
-    /// quantity are asked for, without looking for an existing line on the order.
+    /// quantity are asked for, without looking for an existing line on the order. Before that, the
+    /// standard screen gets the order's actions.
     /// </summary>
     /// <param name = "_con">Container containing the screen built so far.</param>
     /// <param name = "_extraText">Extra text to show.</param>
@@ -126,7 +1065,7 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
             return this.buildQuantity(_con, _enableContainerType);
         }
 
-        return super(_con, _extraText, _enableContainerType);
+        return this.addOrderButtons(super(_con, _extraText, _enableContainerType));
     }
 
 ]]></Source>
@@ -182,7 +1121,9 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
 				<Name>buildQuantity</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Builds the quantity screen for an item and product variant.
+    /// Builds the quantity screen for an item and product variant, with the weight of a catch weight
+    /// item when the profile accepts them. The quantity shows the scanned or entered quantity, else the
+    /// item's default quantity.
     /// </summary>
     /// <param name = "_con">Container containing the screen built so far.</param>
     /// <param name = "_enableContainerType">Determines whether the container type can be changed.</param>
@@ -200,10 +1141,19 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
             pass.insert(#SelectedValueUOM, WHSUOMSeqGroupTable::getDefaultPurchUOM(itemId));
         }
 
+        str        qty        = pass.lookupStr(#Qty);
         WHSProdQty defaultQty = WHSInventTable::find(itemId).ProdQty;
 
-        ret += [this.buildControl(#RFText, #Qty, "@SYS105177", 1, defaultQty ? WHSWorkExecuteDisplay::num2StrDisplay(defaultQty) : pass.lookupStr(#Qty), extendedTypeNum(Qty), '', 0)];
+        // A quantity scanned with the item's barcode or entered before wins over the item's default, as it
+        // does on the standard screen that asks for it in the same request as the item
+        if (!qty && defaultQty)
+        {
+            qty = WHSWorkExecuteDisplay::num2StrDisplay(defaultQty);
+        }
+
+        ret += [this.buildControl(#RFText, #Qty, "@SYS105177", 1, qty, extendedTypeNum(Qty), '', 0)];
         ret = this.buildUOM(ret, '', false, false, false, pass.lookupStr(#SelectedValueUOM));
+        ret = this.buildCatchWeight(ret, itemId);
         ret = this.buildConversion(ret);
         ret += [this.buildControl(#RFButton, #RFOK, "@SYS5473", 1, '', #WHSRFUndefinedDataType, '', 1)];
 
@@ -245,9 +1195,9 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
 				<Name>canGetOrderLine</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Adds the $0 line for the confirmed item and quantity to the order, then lets the standard
-    /// flow continue with that line. A line this worker added for the item in an earlier attempt that
-    /// didn't reach the license plate is reused and resized instead.
+    /// Adds the line for the confirmed item and quantity to the order, priced as the profile sets, then
+    /// lets the standard flow continue with that line. A line this worker added for the item in an
+    /// earlier attempt that didn't reach the license plate is reused and resized instead.
     /// </summary>
     /// <returns>True if the order line can be read; otherwise, false.</returns>
     protected boolean canGetOrderLine()
@@ -262,7 +1212,8 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
                 AAXBlindReceiptLineCreator::setQuantity(
                     this.getPurchLine().InventTransId,
                     pass.lookupNum(#Qty),
-                    pass.lookupStr(#SelectedValueUOM));
+                    pass.lookupStr(#SelectedValueUOM),
+                    this.profile().Pricing);
             }
             else
             {
@@ -272,7 +1223,8 @@ public class AAXBlindReceiptWorkExecuteDisplay extends WHSWorkExecuteDisplayMixe
                     this.productDimFromPass(),
                     pass.lookupNum(#Qty),
                     pass.lookupStr(#SelectedValueUOM),
-                    pass.lookupStr(#UserId));
+                    pass.lookupStr(#UserId),
+                    this.profile().Pricing);
 
                 pass.insert(#POLineNum, purchLine.LineNumber);
             }

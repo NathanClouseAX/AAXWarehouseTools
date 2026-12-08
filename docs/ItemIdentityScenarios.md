@@ -122,7 +122,7 @@ c. Create a setting with `EXTONLY` for **Purchase Put-away**; save.
 **Setup**: any working scenario, e.g. scenario 1.
 
 **Steps**:
-a. Open **Warehouse app field priority** once; confirm the **Item identity** field is listed.
+a. Open **Warehouse app field priority** once; confirm the **Item identity** field is listed, and that **Warehouse app field names** shows it with input mode *Manual*.
 b. With no priority assigned to it, render the screen and note where the line lands.
 c. Assign it to the priority group right below the Item field; re-render.
 d. Promote the field for the pick step via step instructions/promoted fields; re-render.
@@ -158,16 +158,17 @@ c. Inspect the four AAX tables and confirm no standard table carries AAX data.
 
 ## 11. Caching and invalidation
 
-**Purpose**: values are cached for the configured duration; profile edits invalidate immediately.
+**Purpose**: values are cached for the configured duration; profile edits and parameter changes that shape the value invalidate immediately.
 
 **Setup**: scenario 2's data; **Cache duration** 30.
 
 **Steps**:
 a. Pick D6 to render `CR-4471-BL` once. Change D1's external item number to `CR-4471-BLK`; re-render within the cache window.
 b. Edit the profile (any change); re-render.
-c. Set **Cache duration** to 0; change the number back to `CR-4471-BL`; re-render.
+c. Set the parameter **External item content** to *Identifier and description*; re-render. Set it back to *Identifier*.
+d. Set **Cache duration** to 0; change the number back to `CR-4471-BL`; re-render.
 
-**Expected**: (a) `CR-4471-BL` still shows (cached); (b) `CR-4471-BLK` shows immediately (version bump); (c) with caching off, `CR-4471-BL` shows on the next render. The cache is per AOS: on a multi-AOS environment another AOS may still serve its own copy until it expires.
+**Expected**: (a) `CR-4471-BL` still shows (cached); (b) `CR-4471-BLK` shows immediately (version bump); (c) `CR-4471-BLK - Contoso Retail headset black L` shows immediately (the parameter keys the cached values), then `CR-4471-BLK` again; (d) with caching off, `CR-4471-BL` shows on the next render. The cache is per AOS: on a multi-AOS environment another AOS may still serve its own copy until it expires.
 
 **Result**: ☐ Pass ☐ Fail — notes:
 
@@ -177,9 +178,9 @@ c. Set **Cache duration** to 0; change the number back to `CR-4471-BL`; re-rende
 
 **Setup**: scenario 2's data.
 
-**Steps**: run **Test resolution** from profile `MAIN` with item `W0001`, the Black/Large variant's product dimension number, partner context *Customer*, account `US-001`. Compare with the device for D6. Repeat with account `US-003`.
+**Steps**: run **Test resolution** from profile `MAIN` with item `W0001`, the Black/Large variant's product dimension number, partner context *Customer*, account `US-001`. Compare with the device for D6. Repeat with account `US-003`. Finally open **Test resolution** from another profile, then once more from `MAIN`.
 
-**Expected**: US-001: `External item number - resolved: CR-4471-BL`, winning source External item number. US-003: the external source reports *no external item record* and `Variant product name - resolved: Wired Headset - Large / Black` wins — matching the device in both cases.
+**Expected**: US-001: `External item number - resolved: CR-4471-BL`, winning source External item number. US-003: the external source reports *no external item record* and `Variant product name - resolved: Wired Headset - Large / Black` wins — matching the device in both cases. The dialog reopens with the last item, dimensions, context and account; the **Profile** is always the profile it was opened from.
 
 **Result**: ☐ Pass ☐ Fail — notes:
 
@@ -191,7 +192,7 @@ c. Set **Cache duration** to 0; change the number back to `CR-4471-BL`; re-rende
 
 **Steps**: run repeated picking against varied variants; compare step response times with the menu item's setting row disabled versus enabled (toggling the row is a zero-deployment A/B switch).
 
-**Expected**: no worker-perceptible difference; the first resolution per variant is a handful of indexed lookups, warm renders hit the cache. Cached values are keyed per item, product dimensions (variant), partner, profile version and language, so the same variant picked from different warehouses, locations or license plates resolves once and is then served from the cache.
+**Expected**: no worker-perceptible difference; the first resolution per variant is a handful of indexed lookups, warm renders hit the cache. Cached values are keyed per item, product dimensions (variant), partner, profile version, the *External item content* parameter and language, so the same variant picked from different warehouses, locations or license plates resolves once and is then served from the cache.
 
 **Result**: ☐ Pass ☐ Fail — notes:
 
@@ -222,16 +223,17 @@ c. Grant the duty to the first user; retry (a).
 
 **Purpose**: a concatenating profile shows every resolving source, joined by the separator.
 
-**Setup**: profile `MAIN` with **Resolution mode** = *Concatenate* and the shipped separator ` | `.
+**Setup**: profile `MAIN` with **Resolution mode** = *Concatenate*, the shipped separator `|` and **Use separator as typed** cleared.
 
 **Steps**:
 a. Pick D6 (US-001, W0001 Black/Large); observe the line.
-b. Change the separator to ` / ` and re-render (the profile edit refreshes the cache).
+b. Change the separator to `/` and re-render (the profile edit refreshes the cache).
+b2. Change the separator to `#`, select **Use separator as typed**, and re-render. Then restore `|` and clear the option.
 c. Pick D8 (US-003, W0001 Red/Small).
 d. Pick the A0001 line of D6.
 e. Run **Test resolution** for the inputs of (a).
 
-**Expected**: (a) `CR-4471-BL | Wired Headset - Large / Black | W0001`; (b) `CR-4471-BL / Wired Headset - Large / Black / W0001` — note that ` / ` collides with the dimension summary's own separator, so pick a separator that does not; (c) `Wired Headset - Small / Red | W0001`; (d) `A0001`; (e) one *resolved* trace line per contributing source, the first contributor reported as the winning source, with the full concatenated value.
+**Expected**: (a) `CR-4471-BL | Wired Headset - Large / Black | W0001`; (b) `CR-4471-BL / Wired Headset - Large / Black / W0001` — the separator is padded with one space on each side, and ` / ` collides with the dimension summary's own separator, so pick a separator that does not; (b2) `CR-4471-BL#Wired Headset - Large / Black#W0001` — used as typed, no padding; (c) `Wired Headset - Small / Red | W0001`; (d) `A0001`; (e) one *resolved* trace line per contributing source, the first contributor reported as the winning source, with the full concatenated value.
 
 **Result**: ☐ Pass ☐ Fail — notes:
 
@@ -309,11 +311,11 @@ c. Put away the license plate received from D9 in scenario 3 with **Purchase Put
 
 ## 22. Unsupported flows stay standard
 
-**Purpose**: menu items outside the supported flows never show the line, even when configured.
+**Purpose**: menu items outside the supported flows never show the line, even when configured — including flows that build pick and put screens internally.
 
-**Setup**: profile `SMOKE` (10 Item number — always resolves) assigned to **Movement**, **Transfer receive**, **RMA Receive** and **Spot Counting**.
+**Setup**: profile `SMOKE` (10 Item number — always resolves) assigned to **Movement**, **Transfer receive**, **RMA Receive** and **Spot Counting**, and to a movement by template menu item and a transfer order item receiving *and locate* menu item (create them if the company has none; both reach the same pick and put screens as work execution).
 
-**Steps**: run each flow on a W0001 or A0001 item in warehouse 24.
+**Steps**: run each flow on a W0001 or A0001 item in warehouse 24, through to the put step where the flow has one.
 
 **Expected**: no identity line on any screen, and no behavior change. Delete the setting rows afterwards.
 

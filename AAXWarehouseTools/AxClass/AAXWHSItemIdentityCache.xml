@@ -5,8 +5,8 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Process-wide cache of resolved item identity values, keyed by company, item, product
-/// dimensions, partner, profile version, and language. Entries expire after the parameter TTL, and a TTL of
-/// zero bypasses the cache.
+/// dimensions, partner, profile and its version, the parameter values that shape the value, and
+/// language. Entries expire after the parameter TTL, and a TTL of zero bypasses the cache.
 /// </summary>
 internal final class AAXWHSItemIdentityCache
 {
@@ -20,14 +20,22 @@ internal final class AAXWHSItemIdentityCache
     /// <summary>
     /// Builds the cache key for one request. Only the product dimensions key the entry, so the
     /// same variant shares one entry across sites, warehouses, locations, and license plates. The
-    /// profile version keys every entry so a configuration edit invalidates without an explicit flush.
+    /// profile record and its version key every entry so a configuration edit, or a profile deleted and
+    /// created again under the same id, invalidates without an explicit flush. The parameter values the
+    /// resolver reads key it too, so a parameter change takes effect at once.
     /// </summary>
     /// <param name = "_request">The resolution request.</param>
     /// <param name = "_inventDim">The inventory dimensions of the request.</param>
-    /// <param name = "_profileVersion">The version stamp of the requested profile.</param>
+    /// <param name = "_profile">The requested profile; its record id and version stamp key the entry.</param>
+    /// <param name = "_parameters">The identity parameters; the values that shape the resolved value key the entry.</param>
     /// <returns>The cache key container.</returns>
-    private static container cacheKey(AAXWHSItemIdentityRequest _request, InventDim _inventDim, int _profileVersion)
+    private static container cacheKey(
+        AAXWHSItemIdentityRequest    _request,
+        InventDim                    _inventDim,
+        AAXWHSItemIdentityProfile    _profile,
+        AAXWHSItemIdentityParameters _parameters)
     {
+        // Keep in step with the parameter fields AAXWHSItemIdentityResolver reads
         return [curExt(),
                 curExt2dataareaid(tableNum(AAXWHSItemIdentityProfile)),
                 _request.parmItemId(),
@@ -39,7 +47,9 @@ internal final class AAXWHSItemIdentityCache
                 _request.parmPartnerContext(),
                 _request.parmPartnerAccount(),
                 _request.parmProfileId(),
-                _profileVersion,
+                _profile.RecId,
+                _profile.ProfileVersion,
+                _parameters.ExtContentDefault,
                 _request.parmLanguageId()];
     }
 
@@ -54,18 +64,24 @@ internal final class AAXWHSItemIdentityCache
     /// </summary>
     /// <param name = "_request">The resolution request.</param>
     /// <param name = "_inventDim">The inventory dimensions of the request.</param>
-    /// <param name = "_profileVersion">The version stamp of the requested profile.</param>
-    /// <param name = "_ttlMinutes">The cache time to live in minutes; zero or less bypasses.</param>
+    /// <param name = "_profile">The requested profile; its record id and version stamp key the entry.</param>
+    /// <param name = "_parameters">The identity parameters; supply the TTL and key values. A TTL of zero or less bypasses.</param>
     /// <returns>A [found, source, value, storedUtcDateTime] container, or <c>conNull</c> on a miss.</returns>
-    internal static container get(AAXWHSItemIdentityRequest _request, InventDim _inventDim, int _profileVersion, int _ttlMinutes)
+    internal static container get(
+        AAXWHSItemIdentityRequest    _request,
+        InventDim                    _inventDim,
+        AAXWHSItemIdentityProfile    _profile,
+        AAXWHSItemIdentityParameters _parameters)
     {
-        if (_ttlMinutes <= 0)
+        int ttlMinutes = _parameters.CacheTtlMinutes;
+
+        if (ttlMinutes <= 0)
         {
             return conNull();
         }
 
         SysGlobalObjectCache cache = new SysGlobalObjectCache();
-        container value = cache.find(CacheScope, AAXWHSItemIdentityCache::cacheKey(_request, _inventDim, _profileVersion));
+        container value = cache.find(CacheScope, AAXWHSItemIdentityCache::cacheKey(_request, _inventDim, _profile, _parameters));
 
         if (value == conNull())
         {
@@ -75,7 +91,7 @@ internal final class AAXWHSItemIdentityCache
         // A stale entry reads as a miss
         utcdatetime storedUtc = conPeek(value, 4);
 
-        if (DateTimeUtil::getDifference(DateTimeUtil::utcNow(), storedUtc) > _ttlMinutes * 60)
+        if (DateTimeUtil::getDifference(DateTimeUtil::utcNow(), storedUtc) > ttlMinutes * 60)
         {
             return conNull();
         }
@@ -94,12 +110,17 @@ internal final class AAXWHSItemIdentityCache
     /// </summary>
     /// <param name = "_request">The resolution request.</param>
     /// <param name = "_inventDim">The inventory dimensions of the request.</param>
-    /// <param name = "_profileVersion">The version stamp of the requested profile.</param>
-    /// <param name = "_ttlMinutes">The cache time to live in minutes; zero or less bypasses.</param>
+    /// <param name = "_profile">The requested profile; its record id and version stamp key the entry.</param>
+    /// <param name = "_parameters">The identity parameters; supply the TTL and key values. A TTL of zero or less bypasses.</param>
     /// <param name = "_result">The resolution outcome to store.</param>
-    internal static void set(AAXWHSItemIdentityRequest _request, InventDim _inventDim, int _profileVersion, int _ttlMinutes, AAXWHSItemIdentityResult _result)
+    internal static void set(
+        AAXWHSItemIdentityRequest    _request,
+        InventDim                    _inventDim,
+        AAXWHSItemIdentityProfile    _profile,
+        AAXWHSItemIdentityParameters _parameters,
+        AAXWHSItemIdentityResult     _result)
     {
-        if (_ttlMinutes <= 0)
+        if (_parameters.CacheTtlMinutes <= 0)
         {
             return;
         }
@@ -108,7 +129,7 @@ internal final class AAXWHSItemIdentityCache
 
         cache.insert(
             CacheScope,
-            AAXWHSItemIdentityCache::cacheKey(_request, _inventDim, _profileVersion),
+            AAXWHSItemIdentityCache::cacheKey(_request, _inventDim, _profile, _parameters),
             [_result.parmFound(), _result.parmSource(), _result.parmValue(), DateTimeUtil::utcNow()]);
     }
 

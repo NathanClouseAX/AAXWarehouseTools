@@ -5,7 +5,8 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Diagnostic dialog that runs one item identity resolution with tracing and without the cache,
-/// then lists each source outcome in the infolog. The profile defaults from the calling record.
+/// then lists each source outcome in the infolog. The dialog remembers the last inputs; the profile
+/// defaults from the calling record, otherwise from the last run.
 /// </summary>
 internal final class AAXWHSItemIdentityTestResolution extends RunBase
 {
@@ -22,8 +23,17 @@ internal final class AAXWHSItemIdentityTestResolution extends RunBase
     private AAXWHSItemIdentityProfileId      profileId;
     private AAXWHSItemIdentityProfileId      argsProfileId;
 
-    #DEFINE.CurrentVersion(1)
+    #DEFINE.CurrentVersion(2)
     #LOCALMACRO.CurrentList
+        itemId,
+        inventDimId,
+        partnerContext,
+        partnerAccount,
+        profileId
+    #ENDMACRO
+
+    // Version 1 did not remember the profile
+    #LOCALMACRO.Version1List
         itemId,
         inventDimId,
         partnerContext,
@@ -271,7 +281,8 @@ internal final class AAXWHSItemIdentityTestResolution extends RunBase
 				<Name>pack</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Serializes the dialog state into a container.
+    /// Serializes the dialog state, including the profile, into a container so the dialog remembers
+    /// the last inputs.
     /// </summary>
     /// <returns>A container holding the serialized state.</returns>
     public container pack()
@@ -285,7 +296,8 @@ internal final class AAXWHSItemIdentityTestResolution extends RunBase
 				<Name>unpack</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Deserializes the dialog state from a container.
+    /// Deserializes the dialog state from a container. A version 1 container, saved before the profile
+    /// was remembered, restores the other inputs and leaves the profile blank.
     /// </summary>
     /// <param name = "_packedClass">A container holding the serialized state.</param>
     /// <returns>True if the container version is supported.</returns>
@@ -298,6 +310,12 @@ internal final class AAXWHSItemIdentityTestResolution extends RunBase
         {
             case #CurrentVersion:
                 [version, #CurrentList] = _packedClass;
+                ret = true;
+                break;
+
+            case 1:
+                [version, #Version1List] = _packedClass;
+                profileId = '';
                 ret = true;
                 break;
 

@@ -53,24 +53,29 @@ public class AAXBlindReceiptPostService extends SysOperationServiceBase
 				<Name>ordersToPost</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Finds the blind receipt orders in the current company that have registered quantity to post.
+    /// Finds the blind receipt orders in the current company that have registered quantity to post. An
+    /// unconfirmed order in the pool of a profile whose workers create orders on the device is skipped:
+    /// the worker confirms it with Purchase order complete, and until then lines are still being entered.
     /// </summary>
     /// <returns>A list of purchase order numbers.</returns>
     public static List ordersToPost()
     {
-        List              orders = new List(Types::String);
-        PurchTable        purchTable;
-        InventLocation    inventLocation;
-        PurchLine         purchLine;
-        InventTransOrigin inventTransOrigin;
-        InventTrans       inventTrans;
+        List                   orders = new List(Types::String);
+        PurchTable             purchTable;
+        InventLocation         inventLocation;
+        AAXBlindReceiptProfile profile;
+        PurchLine              purchLine;
+        InventTransOrigin      inventTransOrigin;
+        InventTrans            inventTrans;
 
-        while select PurchId from purchTable
+        // Blind receipt orders are the orders in the pool of a blind receipt profile
+        while select PurchId, PurchPoolId, DocumentState from purchTable
             where purchTable.PurchStatus != PurchStatus::Canceled
             exists join inventLocation
-                where inventLocation.InventLocationId           == purchTable.InventLocationId
-                   && inventLocation.AAXBlindReceiptEnabled     == NoYes::Yes
-                   && inventLocation.AAXBlindReceiptPurchPoolId == purchTable.PurchPoolId
+                where inventLocation.InventLocationId       == purchTable.InventLocationId
+                   && inventLocation.AAXBlindReceiptEnabled == NoYes::Yes
+            exists join profile
+                where profile.PurchPoolId == purchTable.PurchPoolId
             exists join purchLine
                 where purchLine.PurchId   == purchTable.PurchId
                    && purchLine.IsDeleted == NoYes::No
@@ -80,10 +85,37 @@ public class AAXBlindReceiptPostService extends SysOperationServiceBase
                 where inventTrans.InventTransOrigin == inventTransOrigin.RecId
                    && inventTrans.StatusReceipt     == StatusReceipt::Registered
         {
+            if (purchTable.DocumentState != VersioningDocumentState::Confirmed
+                && AAXBlindReceiptPostService::isDeviceCreatedPool(purchTable.PurchPoolId))
+            {
+                continue;
+            }
+
             orders.addEnd(purchTable.PurchId);
         }
 
         return orders;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isDeviceCreatedPool</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a profile whose workers create orders on the device uses the purchase pool.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool of the order.</param>
+    /// <returns>True if a device-created profile uses the pool; otherwise, false.</returns>
+    private static boolean isDeviceCreatedPool(PurchPoolId _purchPoolId)
+    {
+        AAXBlindReceiptProfile profile;
+
+        select firstonly RecId from profile
+            where profile.PurchPoolId == _purchPoolId
+               && profile.OrderStart  == AAXBlindReceiptOrderStart::DeviceCreated;
+
+        return profile.RecId != 0;
     }
 
 ]]></Source>
@@ -186,18 +218,7 @@ public class AAXBlindReceiptPostService extends SysOperationServiceBase
     /// <param name = "_purchTable">The blind receipt order.</param>
     protected void confirmOrder(PurchTable _purchTable)
     {
-        PurchFormLetter confirmation = PurchFormLetter_PurchOrder::newPurchOrder();
-        confirmation.parmLoadFromSysLastValue(false);
-        confirmation.parmCallerTable(_purchTable);
-        confirmation.purchTable(_purchTable);
-        confirmation.transDate(DateTimeUtil::getSystemDate(DateTimeUtil::getUserPreferredTimeZone()));
-        confirmation.specQty(PurchUpdate::All);
-        confirmation.proforma(NoYes::No);
-        confirmation.printFormLetter(NoYes::No);
-        confirmation.usePrintManagement(false);
-        confirmation.printout(Printout::Current);
-        confirmation.chooseLines(true);
-        confirmation.runOperation();
+        AAXBlindReceiptOrderService::runConfirmation(_purchTable);
     }
 
 ]]></Source>

@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelPreviewSampleDataTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of the preview's sample data, <c>AAXWHSLabelPreviewSampleData</c>, and of the token handling the
+/// controller uses to fill sample values only where printing fills a value, and to list what stays unresolved.
+/// </summary>
+public final class AAXWHSLabelPreviewSampleDataTest extends SysTestCase
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>sampleParameterMap_Always_HoldsIdentifiersAndToday</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The map for tokens without a record holds realistic identifiers and today's date.
+    /// </summary>
+    [SysTestMethod]
+    public void sampleParameterMap_Always_HoldsIdentifiersAndToday()
+    {
+        // When
+        Map sampleMap = AAXWHSLabelPreviewSampleData::sampleParameterMap();
+
+        // Then
+        this.assertEquals('PO123456', sampleMap.lookup('OrderNum'), 'The order should be a sample order.');
+        this.assertEquals('LP000123', sampleMap.lookup('LicensePlateId'), 'The license plate should be a sample plate.');
+        this.assertEquals('A0001', sampleMap.lookup('ItemId'), 'The item should be a sample item.');
+        this.assertEquals('WK000123', sampleMap.lookup('WorkId'), 'The work should be a sample work.');
+        this.assertEquals('12', sampleMap.lookup('Qty'), 'The quantity should be a sample quantity.');
+        this.assertEquals(this.todayText(), sampleMap.lookup('TransDate'), 'Dates should be today.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sampleDateString_Always_IsTodayAsIsoDate</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The sample date is today as yyyy-MM-dd.
+    /// </summary>
+    [SysTestMethod]
+    public void sampleDateString_Always_IsTodayAsIsoDate()
+    {
+        this.assertEquals(this.todayText(), AAXWHSLabelPreviewSampleData::sampleDateString(), 'The date should be today as yyyy-MM-dd.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sampleValueForField_TableFields_FollowFieldType</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// For a field of a real table the sample value follows the field type: dates are today, reals are
+    /// 12.00, enums are a readable value, and strings follow the field name.
+    /// </summary>
+    [SysTestMethod]
+    public void sampleValueForField_TableFields_FollowFieldType()
+    {
+        // Then
+        this.assertEquals(this.todayText(), AAXWHSLabelPreviewSampleData::sampleValueForField(tableStr(PurchTable), fieldStr(PurchTable, DeliveryDate)), 'A date field should be today.');
+        this.assertEquals('12.00', AAXWHSLabelPreviewSampleData::sampleValueForField(tableStr(PurchLine), fieldStr(PurchLine, PurchQty)), 'A real field should be 12.00.');
+        this.assertEquals('WK000123', AAXWHSLabelPreviewSampleData::sampleValueForField(tableStr(WHSLicensePlateLabel), fieldStr(WHSLicensePlateLabel, WorkId)), 'A work field should be a sample work.');
+
+        str enumValue = AAXWHSLabelPreviewSampleData::sampleValueForField(tableStr(WHSLicensePlateLabel), fieldStr(WHSLicensePlateLabel, WorkTransType));
+        this.assertEquals(this.firstNonZeroLabel(enumNum(WHSWorkTransType)), enumValue, 'An enum field should be its first non-zero value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sampleValueForField_DataSourceAlias_ResolvesTable</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A record name with a data source alias suffix, such as PurchTable_1, resolves to its table.
+    /// </summary>
+    [SysTestMethod]
+    public void sampleValueForField_DataSourceAlias_ResolvesTable()
+    {
+        this.assertEquals(this.todayText(), AAXWHSLabelPreviewSampleData::sampleValueForField('PurchTable_1', fieldStr(PurchTable, DeliveryDate)), 'The alias should resolve to the table and its date field.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sampleValueForField_UnknownTable_FollowsFieldName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// For a record name that is not a table, the sample value follows the field name, and it is never empty.
+    /// </summary>
+    [SysTestMethod]
+    public void sampleValueForField_UnknownTable_FollowsFieldName()
+    {
+        // Given
+        str recordName = 'AAXNoSuchTable';
+
+        // Then
+        this.assertEquals('LP000123', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'TargetLicensePlate'), 'A plate name should give a sample plate.');
+        this.assertEquals('PO123456', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'OrderNumber'), 'An order name should give a sample order.');
+        this.assertEquals('A0001', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'ItemNumber'), 'An item name should give a sample item.');
+        this.assertEquals(this.todayText(), AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'ShipDate'), 'A date name should give today.');
+        this.assertEquals('12', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'GrossWeight'), 'A weight name should give a quantity.');
+        this.assertEquals('SMP000123', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'CarrierCode'), 'A code name should give a sample id.');
+        this.assertEquals('Sample Description', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'Description'), 'A description should give sample text.');
+        this.assertEquals('SAMPLE', AAXWHSLabelPreviewSampleData::sampleValueForField(recordName, 'Zzz'), 'Any other name should give SAMPLE.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sampleValueForField_WellKnownName_UsesFixedValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A well-known field name takes its fixed sample value before the type-aware one, so the same
+    /// identifier or quantity reads the same in every token.
+    /// </summary>
+    [SysTestMethod]
+    public void sampleValueForField_WellKnownName_UsesFixedValue()
+    {
+        this.assertEquals('12', AAXWHSLabelPreviewSampleData::sampleValueForField(tableStr(WHSLicensePlateLabel), fieldStr(WHSLicensePlateLabel, Qty)), 'The fixed quantity should win over the real field type.');
+        this.assertEquals('PO123456', AAXWHSLabelPreviewSampleData::sampleValueForField('', 'PurchId'), 'A name without a table should take the fixed value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applySampleValues_PrintBindings_SamplesOnlyWhatPrintFills</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sample values replace the tokens of names printing binds that have no live record, for fields their
+    /// table has; tokens of live names, of names printing never binds, and of fields the table lacks stay.
+    /// </summary>
+    [SysTestMethod]
+    public void applySampleValues_PrintBindings_SamplesOnlyWhatPrintFills()
+    {
+        // Given
+        Map bindings = new Map(Types::String, Types::Integer);
+        bindings.insert('', tableNum(WHSLicensePlateLabel));
+        bindings.insert('routingLine', tableNum(WHSDocumentRoutingLine));
+        bindings.insert('WHSContainerTable', tableNum(WHSContainerTable));
+
+        Set liveNames = new Set(Types::String);
+        liveNames.add('WHSContainerTable');
+
+        str zpl = '^XA^FD$LicensePlateId$^FS^FD$PurchId$^FS^FD$routingLine.LayoutId$^FS'
+            + '^FD$WHSContainerTable.ContainerId$^FS^FD$InventTable.ItemId$^FS^XZ';
+
+        // When
+        str result = AAXWHSLabelPreviewController::applySampleValues(zpl, bindings, liveNames);
+
+        // Then
+        str expected = '^XA^FDLP000123^FS^FD$PurchId$^FS^FDSMP000123^FS'
+            + '^FD$WHSContainerTable.ContainerId$^FS^FD$InventTable.ItemId$^FS^XZ';
+        this.assertEquals(expected, result, 'Only the tokens printing fills without a live record should be sampled.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applySampleValues_MethodTokens_SampledOnlyWhenMethodExists</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A display method token of a bound name gets a sample value when the table has the method and stays
+    /// otherwise, and the text around tokens, including formats, is kept.
+    /// </summary>
+    [SysTestMethod]
+    public void applySampleValues_MethodTokens_SampledOnlyWhenMethodExists()
+    {
+        // Given
+        Map bindings = new Map(Types::String, Types::Integer);
+        bindings.insert('', tableNum(WHSLicensePlateLabel));
+
+        str zpl = 'A$aaxNoSuchMethod()$B$ItemId:..2$C';
+
+        // When
+        str result = AAXWHSLabelPreviewController::applySampleValues(zpl, bindings, new Set(Types::String));
+
+        // Then
+        this.assertEquals('A$aaxNoSuchMethod()$BA0001C', result, 'A missing method should stay and the formatted field should be sampled.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>unresolvedTokens_RepeatedTokens_ListsEachOnceInOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The unresolved token list holds each token left in the ZPL once, in order of first appearance.
+    /// </summary>
+    [SysTestMethod]
+    public void unresolvedTokens_RepeatedTokens_ListsEachOnceInOrder()
+    {
+        // When
+        List tokens = AAXWHSLabelPreviewController::unresolvedTokens('^XA^FD$B.X$^FS^FD$A$^FS^FD$B.X$^FS^FDplain^FS^XZ');
+
+        // Then
+        this.assertEquals(2, tokens.elements(), 'Each token should be listed once.');
+
+        ListEnumerator tokenEnum = tokens.getEnumerator();
+        tokenEnum.moveNext();
+        this.assertEquals('$B.X$', tokenEnum.current(), 'The first token should come first.');
+        tokenEnum.moveNext();
+        this.assertEquals('$A$', tokenEnum.current(), 'The second token should come second.');
+        this.assertTrue(AAXWHSLabelPreviewController::unresolvedTokens('^XA^FDplain^FS^XZ').empty(), 'ZPL without tokens should list none.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>todayText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Formats today's date as yyyy-MM-dd.
+    /// </summary>
+    /// <returns>Today's date.</returns>
+    private str todayText()
+    {
+        date currentDate = systemDateGet();
+
+        return strFmt('%1-%2-%3', year(currentDate), num2Str0(mthOfYr(currentDate), 2), num2Str0(dayOfMth(currentDate), 2));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstNonZeroLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the label of the first enum value that is not zero.
+    /// </summary>
+    /// <param name = "_enumId">The enum.</param>
+    /// <returns>The label of the value.</returns>
+    private str firstNonZeroLabel(EnumId _enumId)
+    {
+        DictEnum dictEnum = new DictEnum(_enumId);
+
+        for (int i = 0; i < dictEnum.values(); i++)
+        {
+            if (dictEnum.index2Value(i) != 0 && dictEnum.index2Label(i))
+            {
+                return dictEnum.index2Label(i);
+            }
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

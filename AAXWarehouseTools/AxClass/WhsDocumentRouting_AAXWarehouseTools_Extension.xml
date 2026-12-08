@@ -5,8 +5,9 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Extension of the <c>WhsDocumentRouting</c> class for the AAXWarehouseTools model. Opens a
-/// label capture scope around <c>printDocument</c> and stages each ZPL label passed to
-/// <c>printLabelToPrinter</c> while a scope is active.
+/// label capture scope around <c>printDocument</c>, names the staged labels after the layout of
+/// each document routing line, and stages each ZPL label passed to <c>printLabelToPrinter</c>
+/// while a scope is active.
 /// </summary>
 [ExtensionOf(classStr(WhsDocumentRouting))]
 public final class WhsDocumentRouting_AAXWarehouseTools_Extension
@@ -39,6 +40,30 @@ public final class WhsDocumentRouting_AAXWarehouseTools_Extension
 ]]></Source>
 			</Method>
 			<Method>
+				<Name>mustPrintLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>mustPrintLabel</c> to give the active capture scope the layout id of a document
+    /// routing line that is about to print, after the base implementation is called with <c>next</c>.
+    /// </summary>
+    /// <param name = "_routingLine">The document routing line.</param>
+    /// <returns>True if the label of the line must be printed.</returns>
+    protected boolean mustPrintLabel(WHSDocumentRoutingLine _routingLine)
+    {
+        boolean ret = next mustPrintLabel(_routingLine);
+
+        AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::current();
+        if (ret && scope && scope.isActive())
+        {
+            scope.parmLayoutId(_routingLine.LayoutId);
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
 				<Name>printLabelToPrinter</Name>
 				<Source><![CDATA[
     /// <summary>
@@ -53,9 +78,16 @@ public final class WhsDocumentRouting_AAXWarehouseTools_Extension
         // Stage the label when a capture scope is active
         AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::current();
 
-        if (scope && _label)
+        if (scope && scope.isActive())
         {
-            scope.stageLabel(_printerName, _label);
+            try
+            {
+                scope.stageLabel(_printerName, _label);
+            }
+            catch
+            {
+                // A capture failure must never disrupt the print
+            }
         }
 
         next printLabelToPrinter(_printerName, _label);

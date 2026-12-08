@@ -21,15 +21,6 @@
 						<DataField>AAXBlindReceiptEnabled</DataField>
 						<DataSource>InventLocation</DataSource>
 					</AxFormControl>
-					<AxFormControl xmlns=""
-						i:type="AxFormStringControl">
-						<Name>AAXBlindReceiptGroup_AAXBlindReceiptPurchPoolId</Name>
-						<Type>String</Type>
-						<FormControlExtension
-							i:nil="true" />
-						<DataField>AAXBlindReceiptPurchPoolId</DataField>
-						<DataSource>InventLocation</DataSource>
-					</AxFormControl>
 				</Controls>
 				<DataGroup>AAXBlindReceipt</DataGroup>
 				<DataSource>InventLocation</DataSource>

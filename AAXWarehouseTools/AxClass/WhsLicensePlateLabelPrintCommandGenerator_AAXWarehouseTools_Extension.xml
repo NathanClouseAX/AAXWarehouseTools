@@ -5,8 +5,8 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Extension of the <c>WhsLicensePlateLabelPrintCommandGenerator</c> class for the
-/// AAXWarehouseTools model. Stages labels printed through the label layout path, which produces
-/// no printable ZPL downstream when no printer is configured.
+/// AAXWarehouseTools model. Names the labels printed through a label layout routing line after
+/// their layout, and stages template labels that standard drops when no printer is selected.
 /// </summary>
 [ExtensionOf(classStr(WhsLicensePlateLabelPrintCommandGenerator))]
 final class WhsLicensePlateLabelPrintCommandGenerator_AAXWarehouseTools_Extension
@@ -18,9 +18,10 @@ final class WhsLicensePlateLabelPrintCommandGenerator_AAXWarehouseTools_Extensio
 				<Name>printLabelsForLicensePlate</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Extends <c>printLabelsForLicensePlate</c> to stage the label layout line in the active
-    /// capture scope after the base implementation is called with <c>next</c>. Capture is best
-    /// effort and never disrupts the print.
+    /// Extends <c>printLabelsForLicensePlate</c> to give the active capture scope the layout id of the
+    /// routing line before the base implementation is called with <c>next</c>. When the base
+    /// implementation offered no label for staging, as for a template layout without a printer, the
+    /// scope stages the template labels itself. Capture is best effort and never disrupts the print.
     /// </summary>
     /// <param name = "_licensePlateRoutingLine">The document routing label layout line.</param>
     /// <param name = "_licensePlateLabel">The license plate label being printed.</param>
@@ -31,15 +32,24 @@ final class WhsLicensePlateLabelPrintCommandGenerator_AAXWarehouseTools_Extensio
         WHSLicensePlateLabel               _licensePlateLabel,
         WHSLabelPrinterSelector            _labelPrinterSelector)
     {
+        // The capture scope is opened by printDocument and carries the capture gate
+        AAXWHSLabelCaptureScope scope   = AAXWHSLabelCaptureScope::current();
+        boolean                 capture = scope && scope.isActive();
+        int                     offeredBefore;
+
+        if (capture)
+        {
+            scope.parmLayoutId(WHSLabelLayout::findRecId(_licensePlateRoutingLine.LabelLayout).LabelLayoutId);
+            offeredBefore = scope.labelsOffered();
+        }
+
         int ret = next printLabelsForLicensePlate(_licensePlateRoutingLine, _licensePlateLabel, _labelPrinterSelector);
 
-        // The capture scope is opened by printDocument and carries the capture gate
-        AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::current();
-        if (scope && scope.isActive())
+        if (capture && scope.labelsOffered() == offeredBefore)
         {
             try
             {
-                scope.stageLabelLayoutLine(_licensePlateRoutingLine, _licensePlateLabel);
+                scope.stageTemplateLayoutLine(_licensePlateRoutingLine, _licensePlateLabel);
             }
             catch
             {

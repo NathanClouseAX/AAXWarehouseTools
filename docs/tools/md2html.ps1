@@ -136,7 +136,10 @@ $docs = @(
     @{ in = "$repo\docs\ItemIdentitySmokeTest.md";   out = "$repo\docs\ItemIdentitySmokeTest.html" },
     @{ in = "$repo\docs\BlindReceivingSetup.md";     out = "$repo\docs\BlindReceivingSetup.html" },
     @{ in = "$repo\docs\BlindReceivingUserGuide.md"; out = "$repo\docs\BlindReceivingUserGuide.html" },
-    @{ in = "$repo\docs\BuildPipeline.md";           out = "$repo\docs\BuildPipeline.html" }
+    @{ in = "$repo\docs\BlindReceivingSmokeTest.md"; out = "$repo\docs\BlindReceivingSmokeTest.html" },
+    @{ in = "$repo\docs\DeployPipeline.md";          out = "$repo\docs\DeployPipeline.html" },
+    @{ in = "$repo\docs\BuildPipeline.md";           out = "$repo\docs\BuildPipeline.html" },
+    @{ in = "$repo\docs\UdeTestPipeline.md";         out = "$repo\docs\UdeTestPipeline.html" }
 )
 
 foreach ($f in Get-ChildItem "$repo\docs\ItemIdentity" -Filter '*.md' | Sort-Object Name) {

@@ -45,7 +45,8 @@ label-layout setup forms that renders a layout's ZPL to an on-screen image so a 
 can check a label <em>before</em> it is ever printed.</li>
 <li><strong>Feature B — Mobile-flow capture.</strong> An opt-in parameter that automatically renders
 ZPL labels printed from mobile (RF) work flows to PNG images and attaches them to the
-related Work record, for audit/troubleshooting.</li>
+related Work record, for audit/troubleshooting, as soon as the device step has been
+saved.</li>
 </ul>
 <blockquote>
 <p><em>Screenshots are indicated as italic placeholder notes; insert the corresponding
@@ -88,11 +89,13 @@ are both <em>Generate label preview</em>.</p>
 that naturally drives that layout (a license-plate label, container, or the layout's
 own data-source root table).</li>
 <li>Substitutes the <code>$token$</code> placeholders in the ZPL using the standard warehouse
-document-routing translator. If a live seed record is found it is bound; any tokens
-it cannot fill (and any layout that found no live record at all) are filled with
-realistic sample values.</li>
-<li>Renders the resulting ZPL to one or more PNG images and opens the <strong>Label preview</strong>
-dialog.</li>
+document-routing translator, bound exactly as the print path binds it (see section
+1.7). If a live seed record is found it is bound under the names printing uses;
+tokens that printing would fill but the preview has no live record for are filled
+with realistic sample values; tokens that printing would leave unresolved stay as
+they are and are listed in the badge.</li>
+<li>Renders the resulting ZPL to one or more PNG images, each label block at its own
+declared size, and opens the <strong>Label preview</strong> dialog.</li>
 </ol>
 <p>If a gate stops the preview (non-ZPL layout, no active version, template with no data
 source), the dialog does <strong>not</strong> open; instead an information message is shown — see
@@ -148,11 +151,11 @@ text to copy it to the clipboard.</li>
 <tbody>
 <tr>
 <td><strong>Live record: %1</strong></td>
-<td>The preview bound a real seed record; <code>%1</code> is the record's title (or <code>RecId &lt;n&gt;</code> if the table has no title field).</td>
+<td>The preview bound a real seed record (for a layout with a data source, the row of its query); <code>%1</code> is the record's title (or <code>RecId &lt;n&gt;</code> if the table has no title field).</td>
 </tr>
 <tr>
 <td><strong>Sample data</strong></td>
-<td>No live seed record was available, so all tokens were filled with synthetic sample values.</td>
+<td>No live record was available, so the tokens printing would fill from the record were filled with synthetic sample values.</td>
 </tr>
 <tr>
 <td><strong>Template: %1 label(s)</strong></td>
@@ -160,6 +163,10 @@ text to copy it to the clipboard.</li>
 </tr>
 </tbody>
 </table>
+<p>When the translated ZPL still contains tokens, the badge continues with
+<strong>| Not filled when printed: %1</strong>, where <code>%1</code> lists each such token once, for example
+<em>Live record: LP0042 | Not filled when printed: <span class="math">\(WHSLicensePlateLabel.WorkId\)</span></em>. Printing
+leaves exactly these tokens unresolved too, so fix them in the layout.</p>
 <h3 id="layout-type-behavior-matrix">1.5 Layout-type behavior matrix</h3>
 <table>
 <thead>
@@ -171,7 +178,7 @@ text to copy it to the clipboard.</li>
 <tbody>
 <tr>
 <td><strong>Plain ZPL</strong> (<code>WHSLabelLayout</code> with definition type <em>ZPL</em>, or any <code>WHSDocumentRoutingLayout</code>)</td>
-<td>The active-version ZPL is read, tokens are substituted from the seed record + sample data, and the result is rendered. A single ZPL source may contain several <code>^XA…^XZ</code> blocks; each block becomes its own page in the pager.</td>
+<td>The active-version ZPL is read, tokens are substituted as printing substitutes them (seed record, or the first row of the layout's data source query, plus sample data where printing would have a record), and the result is rendered. A single ZPL source may contain several <code>^XA…^XZ</code> blocks; each block becomes its own page in the pager, rendered at the size that block declares.</td>
 </tr>
 <tr>
 <td><strong>Template-translator layout</strong> (<code>WHSLabelLayout</code> with <em>Enable template translator</em> = Yes — <strong>now supported</strong>)</td>
@@ -200,24 +207,64 @@ record stores its identity for the next refresh; clearing the field means
 <li><strong>Refresh preview</strong> — re-renders the preview using the record currently chosen in the
 selector.</li>
 </ul>
-<p>For <strong>plain ZPL</strong> layouts the chosen record is bound directly, so its field values
-appear in the rendered label. For <strong>template</strong> layouts the chosen record scopes the
-template's row expansion to that record; leaving the selector empty expands the full
-query result, exactly as printing would.</p>
+<p>For <strong>plain ZPL</strong> layouts without a data source the chosen record is bound as printing
+binds the label, so its field values appear in the rendered label. For a plain layout
+<strong>with</strong> a data source, the layout's query is run limited to the chosen record, as
+printing limits it to the printed label, and its first row is bound under the data
+source names; with the selector empty the first row of the query is used. For
+<strong>template</strong> layouts the chosen record scopes the template's row expansion to that
+record; leaving the selector empty expands the full query result, exactly as printing
+would.</p>
 <p>Pressing <strong>Refresh preview</strong> clears all per-page rotation and re-renders from page 1.</p>
-<h3 id="dynamic-sample-data-the-empty-system-story">1.7 Dynamic sample data — the empty-system story</h3>
-<p>Sample data fills tokens whenever no live data is available:</p>
+<h3 id="token-resolution-and-sample-data-the-preview-shows-what-prints">1.7 Token resolution and sample data — the preview shows what prints</h3>
+<p>The preview resolves every token exactly as printing would, so a token that prints
+empty-handed is visible before the label ever reaches a printer. Printing binds these
+record names:</p>
+<table>
+<thead>
+<tr>
+<th>Layout</th>
+<th>Names printing binds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Document routing layout</td>
+<td>the license plate label, unqualified (<code>$LicensePlateId$</code>), and the routing line (<code>$routingLine.PrinterName$</code>)</td>
+</tr>
+<tr>
+<td>Label layout without a data source</td>
+<td>license plate labels: the label unqualified and <code>routingLine</code>; container labels: <code>WHSContainerTable</code> and <code>WHSShipmentTable</code></td>
+</tr>
+<tr>
+<td>Label layout with a data source</td>
+<td>each enabled data source of the query under its name (<code>$WHSLicensePlateLabel_1.WorkId$</code>), plus <code>routingLine</code> for license plate labels and <code>dsparams</code> for custom labels</td>
+</tr>
+<tr>
+<td>Template layout</td>
+<td>the data source rows and the template's <code>position</code> values per row, plus the same extras as above</td>
+</tr>
+</tbody>
+</table>
+<p>Sample data fills a token only where printing would have a value but the preview has
+no live record:</p>
 <ul>
-<li>When <strong>no live seed record</strong> exists on the seed table, the whole preview is built from
-sample values and the badge reads <em>Sample data</em>.</li>
-<li>When a live record <strong>is</strong> bound but the ZPL references tokens the record cannot fill
-(e.g. qualified tokens for other tables), those individual tokens are filled with
-realistic, type-aware sample values so the label still renders fully populated.</li>
+<li>When <strong>no live record</strong> exists (or the query returns no row), the tokens of the
+record printing binds — for a document routing layout every unqualified token for a
+field of the license plate label — are filled with sample values and the badge reads
+<em>Sample data</em>.</li>
+<li>The routing line (<code>routingLine</code>) and the other records printing binds besides the
+label always get sample values, because the preview has no routing line to bind.</li>
+<li>A token printing never fills — a name printing doesn't bind, such as
+<code>$WHSLicensePlateLabel.WorkId$</code> on a document routing layout or
+<code>$parameters.OrderNum$</code>, or a field the record lacks, such as <code>$PurchId$</code> on a license
+plate label — stays unresolved and is listed in the badge (section 1.4).</li>
 </ul>
 <p>Sample values are realistic in length and shape — for example identifiers such as
 <code>PO123456</code>, <code>LP000123</code>, <code>A0001</code>, <code>WK000123</code>, a quantity such as <code>12</code>, and dates that
-default to today. This means a brand-new or empty environment can still produce a
-meaningful, fully-populated preview of any ZPL layout.</p>
+default to today; other fields get a value that follows their type. This means a
+brand-new or empty environment can still produce a meaningful preview of any ZPL
+layout.</p>
 <blockquote>
 <p><em>Note:</em> for a template layout that returns <strong>zero rows</strong>, the row-level tokens remain
 unresolved by design (there is no live row to bind, and substituting sample data there
@@ -257,27 +304,40 @@ under the field group captioned <strong>Label preview to attachment</strong>.</p
 <td>Number of days after enabling before capture turns itself off automatically. Default when unset: <strong>14</strong>.</td>
 </tr>
 <tr>
-<td><strong>Default print density (dots/mm)</strong></td>
+<td><strong>Default print density (DPI)</strong></td>
 <td>Integer</td>
-<td>Render-density fallback used when the ZPL does not declare its own dimensions. Default when unset: <strong>8</strong> dpmm (203 DPI).</td>
+<td>Render density of captured labels, and the density at which a label's <code>^PW</code> / <code>^LL</code> dots are read. Default when unset: <strong>203</strong> DPI (8 dots/mm). At most <strong>600</strong>.</td>
 </tr>
 <tr>
-<td><strong>Default label width (mm)</strong></td>
+<td><strong>Default label width (in)</strong></td>
 <td>Real</td>
-<td>Width fallback used when the ZPL does not declare dimensions. Default when unset: <strong>101.6</strong> mm (4 in).</td>
+<td>Width fallback used when the ZPL does not declare dimensions. Default when unset: <strong>4</strong> in. At most <strong>40</strong>.</td>
 </tr>
 <tr>
-<td><strong>Default label height (mm)</strong></td>
+<td><strong>Default label height (in)</strong></td>
 <td>Real</td>
-<td>Height fallback used when the ZPL does not declare dimensions. Default when unset: <strong>50.8</strong> mm (2 in).</td>
+<td>Height fallback used when the ZPL does not declare dimensions. Default when unset: <strong>6</strong> in. At most <strong>40</strong>.</td>
 </tr>
 <tr>
 <td><strong>Label preview retention days</strong></td>
 <td>Integer</td>
-<td>Age (in days) after which captured attachments and their staging rows are purged. Default when unset: <strong>30</strong>.</td>
+<td>Age (in days) after which captured attachments and their staging rows are purged. Default when unset: <strong>14</strong>.</td>
+</tr>
+<tr>
+<td><strong>Render captured labels in batch only</strong></td>
+<td>Yes/No</td>
+<td><strong>No</strong> (default): the labels a mobile device step captured are rendered and attached as soon as the step has been saved. <strong>Yes</strong>: only the render batch renders captured labels, which keeps each device step as short as possible.</td>
+</tr>
+<tr>
+<td><strong>Processing time-out (minutes)</strong></td>
+<td>Integer</td>
+<td>A captured label that stays in <strong>Processing</strong> longer than this — for example because the render stopped — is set back to <strong>Error</strong> and retried by the render batch; the reset counts as a failed attempt. Default when unset: <strong>30</strong>.</td>
 </tr>
 </tbody>
 </table>
+<p>None of these values can be negative; zero means &quot;use the default&quot;. Saving a negative
+value shows <em>&quot;%1 cannot be negative.&quot;</em>, and a density or size above its maximum shows
+<em>&quot;%1 cannot be greater than %2.&quot;</em>.</p>
 <blockquote>
 <p><em>Screenshot: the &quot;Label preview to attachment&quot; group on the Work tab of Warehouse
 management parameters.</em></p>
@@ -286,12 +346,13 @@ management parameters.</em></p>
 <ul>
 <li>Turning the toggle <strong>on</strong> sets <em>Label preview attachment turns off</em> to now plus the
 <em>Auto-off days</em> window.</li>
-<li>After that timestamp passes, capture stops. The flip-off is <strong>lazy</strong> and happens on
-first access after expiry: the next time either the print hot path or the render batch
-checks the toggle, an expired window flips the toggle back to <strong>No</strong> (under a lock) so
-it no longer captures. In other words, leaving the toggle on indefinitely is safe — it
-self-disables after the configured number of days, whether or not anyone reopens the
-parameters form.</li>
+<li>After that timestamp passes, capture stops at once. The flip-off is <strong>lazy</strong>: the
+first check outside a transaction after expiry — usually the render batch — flips the
+toggle back to <strong>No</strong> (under a lock). A print inside a mobile flow's transaction only
+reads the toggle and never writes the parameters, so the check cannot disturb the
+flow. In other words, leaving the toggle on indefinitely is safe — it self-disables
+after the configured number of days, whether or not anyone reopens the parameters
+form.</li>
 </ul>
 <h3 id="what-gets-captured-and-what-does-not">2.2 What gets captured — and what does not</h3>
 <p>Capture stages a label <strong>only</strong> when both conditions hold at print time:</p>
@@ -310,26 +371,40 @@ Work record, so there is no attachment target.</li>
 not raw ZPL, so there is nothing to render.</li>
 </ul>
 <p>Capture sits on the universal ZPL print chokepoint, which fires <em>before</em> any batch-print
-diversion — so a label sent to a batched printer is still captured.</p>
-<h3 id="the-staging-batch-attachment-flow">2.3 The staging → batch → attachment flow</h3>
-<p>Capture is asynchronous, so it never slows down the mobile operator:</p>
+diversion — so a label sent to a batched printer is still captured. Every label is
+captured once, exactly as it is printed: a label layout with a data source is captured
+with its query records bound, as printed. Labels of a <strong>template</strong> layout are captured
+even when no printer is selected, although standard printing drops them in that case:
+the capture expands the template for the printed label itself. Labels that are empty or
+only white space are not captured, as there is nothing to render.</p>
+<h3 id="the-staging-render-attachment-flow">2.3 The staging → render → attachment flow</h3>
+<p>Capture never renders inside the warehouse flow's transaction and cannot fail the print:</p>
 <ol>
 <li><strong>Stage.</strong> At print time, each qualifying final ZPL label is written to the
-<strong>Label preview capture staging</strong> buffer with status <strong>Pending</strong>. A per-print hash set
-prevents the same label being staged twice within one print operation. (If the print
-transaction rolls back, its staging row rolls back with it.)</li>
-<li><strong>Render (batch).</strong> The render batch picks up Pending rows, renders each to PNG(s) and
-attaches them to the Work record (see section 2.5).</li>
+<strong>Label preview capture staging</strong> buffer with status <strong>Pending</strong>, together with the
+layout id of the routing line, the print density, and the label size (the size the
+label declares, or the fallback size). A per-print hash set prevents the same label
+being staged twice within one print operation. (If the print transaction rolls back,
+its staging row rolls back with it.) Staging only inserts this row; it never calls
+the renderer, because inside the flow's transaction an error could not be caught.</li>
+<li><strong>Render.</strong> As soon as the mobile device step that printed the label has been saved
+and its transaction committed, the labels that step staged — and only those — are
+rendered and attached in the same request, so the image is on the Work record when
+the worker's next screen appears. Labels printed outside a transaction are rendered
+right after the print. The render batch picks up everything else (see section 2.5);
+with <strong>Render captured labels in batch only</strong> set, it renders all captured labels.</li>
 <li><strong>Attach.</strong> Each rendered PNG is attached to the Work record as a <em>Label preview</em>
 document (document type <code>LBLPREV</code>), which appears under the Work record's attachments
-(paperclip).</li>
+(paperclip). Each label block renders at the size it declares; a label that declares
+no size renders at the density and fallback size stored when it was captured.</li>
 </ol>
 <p><strong>Where the images land and how they are named.</strong> Attachments are reachable from the
 <strong>Work</strong> record's attachments/paperclip. File names follow the pattern:</p>
 <pre><code>{WorkId}_{LayoutId}_{yyyyMMdd_HHmmss}_{seq}.png
 </code></pre>
-<p>(the timestamp is UTC; the <code>{LayoutId}</code> segment is omitted if the layout id is empty, and
-<code>{seq}</code> is the 1-based label-block number when one ZPL produced several images).</p>
+<p>(the timestamp is UTC; <code>{LayoutId}</code> is the document routing layout or label layout of the
+routing line that printed the label, and the segment is omitted if the layout id is
+empty; <code>{seq}</code> is the 1-based label-block number when one ZPL produced several images).</p>
 <h3 id="dedup-on-reprints">2.4 Dedup on reprints</h3>
 <p>Each attachment records the SHA-256 hash of the captured ZPL. Before attaching, the
 render batch checks whether the Work record already carries a <em>Label preview</em> attachment
@@ -350,7 +425,7 @@ does <strong>not</strong> create duplicate images.</p>
 <tr>
 <td><strong>Render captured label previews</strong></td>
 <td><em>Warehouse management &gt; Periodic tasks</em></td>
-<td>Renders Pending staging rows and attaches the images.</td>
+<td>Resets rows stuck in Processing past the time-out, renders Pending and Error staging rows, and attaches the images. Schedule it with a recurrence, for example every 5 to 15 minutes.</td>
 </tr>
 <tr>
 <td><strong>Purge label preview attachments</strong></td>
@@ -372,7 +447,10 @@ menu items under Warehouse management.</em></p>
 </ul>
 <p>Each staging row is processed independently in its own short transaction, so one failing
 label never blocks the rest of the batch. The batch runs across all legal entities, and
-each company's labels are rendered and attached inside that company.</p>
+each company's labels are rendered and attached inside that company. Before it renders,
+the batch sets every row that has been in <strong>Processing</strong> longer than the company's
+<strong>Processing time-out (minutes)</strong> back to <strong>Error</strong> (or <strong>Poison</strong> at the retry limit),
+so a render that stopped — for example when the server restarted — is retried.</p>
 <p><strong>Purge batch.</strong> The purge job is parameter-driven (it has no dialog of its own for the
 window). It deletes only <em>Label preview</em> (<code>LBLPREV</code>) attachments on Work records and
 <em>Done</em> / <em>Poison</em> staging rows that are older than the <strong>Label preview retention days</strong>
@@ -389,19 +467,19 @@ parameter. It never touches Pending, Processing or Error rows.</p>
 <tbody>
 <tr>
 <td><strong>Pending</strong></td>
-<td>Staged label waiting for the render batch.</td>
+<td>Staged label waiting to be rendered after its step or by the render batch.</td>
 </tr>
 <tr>
 <td><strong>Processing</strong></td>
-<td>Staged label currently being rendered.</td>
+<td>Staged label currently being rendered. <em>Processed date and time</em> holds when the attempt started; past the processing time-out the batch resets the row.</td>
 </tr>
 <tr>
 <td><strong>Done</strong></td>
-<td>Staged label rendered and attached — or terminally skipped (e.g. the Work record no longer exists, or a duplicate was deduped).</td>
+<td>Staged label rendered and attached — or terminally skipped (e.g. the Work record no longer exists, a duplicate was deduped, or the label was empty).</td>
 </tr>
 <tr>
 <td><strong>Error</strong></td>
-<td>Render/attach failed; the row will be retried on a later pass.</td>
+<td>Render/attach failed, or the render stopped; the row will be retried on a later pass.</td>
 </tr>
 <tr>
 <td><strong>Poison</strong></td>
@@ -411,7 +489,10 @@ parameter. It never touches Pending, Processing or Error rows.</p>
 </table>
 <p>If the target Work record was deleted between capture and render, the row is completed as
 <strong>Done</strong> with the note <em>&quot;The work record no longer exists; the label image was not
-attached.&quot;</em> — it is never marked Error or Poison for this reason.</p>
+attached.&quot;</em> — it is never marked Error or Poison for this reason. A row whose label is
+empty or only white space (capture no longer stages such labels, but an older row may
+exist) is completed as <strong>Done</strong> with the note <em>&quot;The captured label was empty, so there
+was nothing to render.&quot;</em></p>
 <hr />
 <h2 id="security">3. Security</h2>
 <p>The solution ships one duty and two privileges. An administrator must assign the duty
@@ -492,14 +573,35 @@ verbatim from the application.</p>
 <td>(Capture/render batch) The Work record was completed, cancelled or purged between capture and rendering.</td>
 <td>Informational. The staging row is closed as <em>Done</em>; no action is needed.</td>
 </tr>
+<tr>
+<td><strong>&quot;Not filled when printed: %1&quot;</strong> (in the preview badge)</td>
+<td>The layout contains tokens that printing leaves unresolved; <code>%1</code> lists them.</td>
+<td>Change the tokens to names printing binds (section 1.7), for example <code>$WorkId$</code> instead of <code>$WHSLicensePlateLabel.WorkId$</code> on a document routing layout.</td>
+</tr>
+<tr>
+<td><strong>&quot;The render did not finish within the processing time-out, so the label is retried.&quot;</strong></td>
+<td>(Staging row note) A render stopped and the batch reset the row after the processing time-out.</td>
+<td>Informational; the batch retries the row. If it keeps happening, check the batch server and the renderer.</td>
+</tr>
+<tr>
+<td><strong>&quot;The captured label was empty, so there was nothing to render.&quot;</strong></td>
+<td>(Staging row note) The row's ZPL was empty or only white space.</td>
+<td>Informational; no image can be made from an empty label.</td>
+</tr>
+<tr>
+<td><strong>&quot;%1 cannot be negative.&quot;</strong> / <strong>&quot;%1 cannot be greater than %2.&quot;</strong></td>
+<td>Saving a label preview parameter with a negative value, a density above 600 DPI, or a size above 40 inches.</td>
+<td>Enter a value in range; zero uses the default.</td>
+</tr>
 </tbody>
 </table>
 <p>For captured labels that never appear on a Work record, an administrator should check, in
 order: the capture toggle is on and not expired (<em>Label preview attachment turns off</em>);
 the label actually had a WorkId (production LP labels and WorkId-less reprints are never
-captured); the <strong>Render captured label previews</strong> batch is scheduled and running; and the
-staging rows are not in <strong>Error</strong> or <strong>Poison</strong> status (which would carry an error
-message explaining the render failure).</p>
+captured); whether <strong>Render captured labels in batch only</strong> is set; the <strong>Render captured
+label previews</strong> batch is scheduled with a recurrence and running; and the staging rows
+are not in <strong>Error</strong> or <strong>Poison</strong> status (which would carry an error message explaining
+the render failure).</p>
 
 </body>
 </html>

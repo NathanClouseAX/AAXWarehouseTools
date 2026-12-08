@@ -90,6 +90,147 @@ public final class WHSParameters_AAXWarehouseTools_Extension
 ]]></Source>
 			</Method>
 			<Method>
+				<Name>aaxPreviewProcessingTimeoutMinutes</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the time in minutes after which a captured label left in Processing is reset for a retry,
+    /// defaulting to 30 when unset.
+    /// </summary>
+    /// <returns>The processing time-out in minutes.</returns>
+    public int aaxPreviewProcessingTimeoutMinutes()
+    {
+        return this.AAXPreviewProcessingTimeoutMinutes > 0 ? this.AAXPreviewProcessingTimeoutMinutes : 30;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>aaxValidatePreviewField</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Validates one label preview parameter: counts, sizes and the density cannot be negative, the
+    /// density cannot exceed 600 DPI, and the fallback size cannot exceed 40 inches. Other fields pass.
+    /// </summary>
+    /// <param name = "_fieldId">The id of the field to validate.</param>
+    /// <returns>True if the field value is valid; otherwise false.</returns>
+    public boolean aaxValidatePreviewField(FieldId _fieldId)
+    {
+        // Printers go up to 600 DPI, and 40 inches covers the longest labels
+        const int  MaxDpi    = 600;
+        const real MaxSizeIn = 40;
+
+        real value;
+        real maxValue;
+
+        switch (_fieldId)
+        {
+            case fieldNum(WHSParameters, AAXPreviewAutoOffDays):
+                value = this.AAXPreviewAutoOffDays;
+                break;
+
+            case fieldNum(WHSParameters, AAXPreviewRetentionDays):
+                value = this.AAXPreviewRetentionDays;
+                break;
+
+            case fieldNum(WHSParameters, AAXPreviewProcessingTimeoutMinutes):
+                value = this.AAXPreviewProcessingTimeoutMinutes;
+                break;
+
+            case fieldNum(WHSParameters, AAXPreviewDefaultDpi):
+                value    = this.AAXPreviewDefaultDpi;
+                maxValue = MaxDpi;
+                break;
+
+            case fieldNum(WHSParameters, AAXPreviewDefaultWidthIn):
+                value    = this.AAXPreviewDefaultWidthIn;
+                maxValue = MaxSizeIn;
+                break;
+
+            case fieldNum(WHSParameters, AAXPreviewDefaultHeightIn):
+                value    = this.AAXPreviewDefaultHeightIn;
+                maxValue = MaxSizeIn;
+                break;
+
+            default:
+                return true;
+        }
+
+        // Zero means unset and reads as the default
+        if (value < 0)
+        {
+            return checkFailed(strFmt("@AAXWarehouseTools:ParameterNotNegative", fieldId2PName(tableNum(WHSParameters), _fieldId)));
+        }
+
+        if (maxValue && value > maxValue)
+        {
+            return checkFailed(strFmt("@AAXWarehouseTools:ParameterTooLarge", fieldId2PName(tableNum(WHSParameters), _fieldId), maxValue));
+        }
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>aaxValidatePreviewParameters</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Validates all label preview parameters of the record.
+    /// </summary>
+    /// <returns>True if every label preview parameter is valid; otherwise false.</returns>
+    public boolean aaxValidatePreviewParameters()
+    {
+        boolean ret = true;
+
+        // Check every field so the user sees all problems at once
+        ret = this.aaxValidatePreviewField(fieldNum(WHSParameters, AAXPreviewAutoOffDays)) && ret;
+        ret = this.aaxValidatePreviewField(fieldNum(WHSParameters, AAXPreviewRetentionDays)) && ret;
+        ret = this.aaxValidatePreviewField(fieldNum(WHSParameters, AAXPreviewProcessingTimeoutMinutes)) && ret;
+        ret = this.aaxValidatePreviewField(fieldNum(WHSParameters, AAXPreviewDefaultDpi)) && ret;
+        ret = this.aaxValidatePreviewField(fieldNum(WHSParameters, AAXPreviewDefaultWidthIn)) && ret;
+        ret = this.aaxValidatePreviewField(fieldNum(WHSParameters, AAXPreviewDefaultHeightIn)) && ret;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateField</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>validateField</c> to validate the label preview parameters after the base
+    /// implementation is called with <c>next</c>.
+    /// </summary>
+    /// <param name = "_fieldIdToCheck">The id of the field to validate.</param>
+    /// <returns>True if the field value is valid; otherwise false.</returns>
+    public boolean validateField(FieldId _fieldIdToCheck)
+    {
+        boolean ret = next validateField(_fieldIdToCheck);
+
+        return this.aaxValidatePreviewField(_fieldIdToCheck) && ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateWrite</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>validateWrite</c> to validate the label preview parameters after the base
+    /// implementation is called with <c>next</c>.
+    /// </summary>
+    /// <returns>True if the record can be written; otherwise false.</returns>
+    public boolean validateWrite()
+    {
+        boolean ret = next validateWrite();
+
+        return this.aaxValidatePreviewParameters() && ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
 				<Name>aaxApplyPreviewDefaultsIfUnset</Name>
 				<Source><![CDATA[
     /// <summary>
@@ -116,6 +257,10 @@ public final class WHSParameters_AAXWarehouseTools_Extension
         if (!this.AAXPreviewDefaultHeightIn)
         {
             this.AAXPreviewDefaultHeightIn = 6; // inches
+        }
+        if (!this.AAXPreviewProcessingTimeoutMinutes)
+        {
+            this.AAXPreviewProcessingTimeoutMinutes = 30;
         }
     }
 
@@ -169,9 +314,10 @@ public final class WHSParameters_AAXWarehouseTools_Extension
 				<Name>aaxIsPreviewToWorkAttachmentEnabled</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Indicates whether label capture is enabled, honoring the auto-off window. An expired
-    /// toggle is switched off under a pessimistic lock, and a missing timestamp initializes the
-    /// window.
+    /// Indicates whether label capture is enabled, honoring the auto-off window. Outside a
+    /// transaction an expired toggle is switched off under a pessimistic lock, and a missing
+    /// timestamp initializes the window. Inside a transaction, such as a print in a mobile flow,
+    /// nothing is written, so the check cannot fail the caller's transaction.
     /// </summary>
     /// <returns>True if label capture is currently enabled.</returns>
     public boolean aaxIsPreviewToWorkAttachmentEnabled()
@@ -185,7 +331,8 @@ public final class WHSParameters_AAXWarehouseTools_Extension
 
             boolean mustEnable = this.AAXPreviewAttachmentTurnsOff == utcDateTimeNull();
 
-            if (this.aaxCanUpdateWHSParameters())
+            // The next check outside a transaction, such as the render batch, writes the change
+            if (this.aaxCanUpdateWHSParameters() && appl.ttsLevel() == 0)
             {
                 WHSParameters updateParameters;
                 updateParameters.readPast(true);

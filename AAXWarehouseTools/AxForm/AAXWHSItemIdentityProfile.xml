@@ -75,6 +75,9 @@ public class AAXWHSItemIdentityProfile extends FormRun
 					<DataField>Separator</DataField>
 				</AxFormDataSourceField>
 				<AxFormDataSourceField>
+					<DataField>SeparatorAsTyped</DataField>
+				</AxFormDataSourceField>
+				<AxFormDataSourceField>
 					<DataField>TableId</DataField>
 				</AxFormDataSourceField>
 			</Fields>
@@ -286,6 +289,15 @@ public class AAXWHSItemIdentityProfile extends FormRun
 						<FormControlExtension
 							i:nil="true" />
 						<DataField>Separator</DataField>
+						<DataSource>AAXWHSItemIdentityProfile</DataSource>
+					</AxFormControl>
+					<AxFormControl xmlns=""
+						i:type="AxFormCheckBoxControl">
+						<Name>AAXWHSItemIdentityProfile_SeparatorAsTyped</Name>
+						<Type>CheckBox</Type>
+						<FormControlExtension
+							i:nil="true" />
+						<DataField>SeparatorAsTyped</DataField>
 						<DataSource>AAXWHSItemIdentityProfile</DataSource>
 					</AxFormControl>
 				</Controls>

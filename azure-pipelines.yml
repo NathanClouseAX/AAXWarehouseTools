@@ -1,10 +1,17 @@
 # Azure DevOps build for the AAXWarehouseTools package and its models (AAXWarehouseTools and
-# AAXBlindReceiving).
+# AAXBlindReceiving), together with the other packages deployed beside it.
 #
 # Runs on a Microsoft-hosted agent with no Finance and Operations installation: the X++ build
 # packages are restored from the Azure Artifacts feed in pipeline/nuget.config, the ZPL renderer
-# is built into the package bin folder, the package is compiled, and the deployable packages are
-# published. Azure DevOps setup is described in docs/BuildPipeline.md.
+# is built into the package bin folder, each package is compiled, and one set of deployable
+# packages holding all of them is published. Applying a deployable package replaces an
+# environment's custom packages, so every package that belongs there is built here. Azure DevOps
+# setup is described in docs/BuildPipeline.md.
+#
+# After the drop is published, the X++ test package AAXWarehouseToolsTests is compiled and a second,
+# test-only package (every package of the drop plus the tests) is published as the test-package
+# artifact. pipeline/ude-tests.yml deploys it to the UDE and runs the X++ tests there
+# (docs/UdeTestPipeline.md); it never reaches UAT.
 
 name: $(Date:yy.MM.dd)$(Rev:.r)
 
@@ -28,14 +35,44 @@ pr:
       - '*.md'
       - '*.html'
 
+# The other packages. Each GitHub repository's root is a package folder, like this repository's.
+# Pushes to these repositories don't trigger this build; their changes ship with its next run.
+resources:
+  repositories:
+    - repository: AAXFOIndexSentinel
+      type: github
+      endpoint: github.com_NathanClouseAX
+      name: NathanClouseAX/AAXFOIndexSentinel
+      ref: refs/heads/main
+    - repository: AAXWarehouseDimensionLink
+      type: github
+      endpoint: github.com_NathanClouseAX
+      name: NathanClouseAX/AAXWarehouseDimensionLink
+      ref: refs/heads/master
+    - repository: AAXPOCloseHelper
+      type: github
+      endpoint: github.com_NathanClouseAX
+      name: NathanClouseAX/AAXPOCloseHelper
+      ref: refs/heads/master
+    - repository: AAXDataEntities
+      type: github
+      endpoint: github.com_NathanClouseAX
+      name: NathanClouseAX/AAXDataEntities
+      ref: refs/heads/master
+    # Holds the AAXParameterWorkflow package under src/xpp/models
+    - repository: MVPFO
+      type: git
+      name: MVP-FO
+      ref: refs/heads/main
+
 pool:
   vmImage: windows-2022
 
 variables:
-  PackageName: AAXWarehouseTools
-  # The repository root is the package folder, so it is checked out below a Metadata folder to give
-  # the X++ build its <Metadata>\<Package> layout. Paths derive from Pipeline.Workspace because a
-  # single checkout with a custom path repoints Build.SourcesDirectory at the checkout folder.
+  # Each repository root is a package folder, so it is checked out below a Metadata folder to give
+  # the X++ build its <Metadata>\<Package> layout. Paths derive from Pipeline.Workspace because
+  # Build.SourcesDirectory moves with the checkouts: a single checkout with a custom path repoints
+  # it at the checkout folder.
   MetadataPath: $(Pipeline.Workspace)\s\Metadata
   PackagePath: $(Pipeline.Workspace)\s\Metadata\AAXWarehouseTools
   NugetConfigsPath: $(Pipeline.Workspace)\s\Metadata\AAXWarehouseTools\pipeline
@@ -46,11 +83,37 @@ variables:
   App2Package: Microsoft.Dynamics.AX.Application2.DevALM.BuildXpp
   AppSuitePackage: Microsoft.Dynamics.AX.ApplicationSuite.DevALM.BuildXpp
   ArtifactName: drop
+  # The test-only package for pipeline/ude-tests.yml, and the packager's working folder
+  TestPackagePath: $(Pipeline.Workspace)\test-package
+  TestPackageWorkPath: $(Pipeline.Workspace)\test-package-work
 
 steps:
   - checkout: self
     path: s/Metadata/AAXWarehouseTools
     clean: true
+
+  - checkout: AAXFOIndexSentinel
+    path: s/Metadata/AAXFOIndexSentinel
+
+  - checkout: AAXWarehouseDimensionLink
+    path: s/Metadata/AAXWarehouseDimensionLink
+
+  - checkout: AAXPOCloseHelper
+    path: s/Metadata/AAXPOCloseHelper
+
+  - checkout: AAXDataEntities
+    path: s/Metadata/AAXDataEntities
+
+  - checkout: MVPFO
+    path: s/MVP-FO
+
+  # The X++ build reads every package from one metadata folder
+  - task: CopyFiles@2
+    displayName: Copy AAXParameterWorkflow from MVP-FO
+    inputs:
+      SourceFolder: $(Pipeline.Workspace)\s\MVP-FO\src\xpp\models\AAXParameterWorkflow
+      Contents: '**'
+      TargetFolder: $(MetadataPath)\AAXParameterWorkflow
 
   - task: Cache@2
     displayName: Cache build packages
@@ -103,56 +166,46 @@ steps:
       configuration: Release
       msbuildArgs: '-restore -p:TargetFramework=net472'
 
-  # The X++ build compiles the whole package, so this one project builds every model in it into
-  # Dynamics.AX.AAXWarehouseTools.dll. ReferencePath includes the compiled package bin folder so the
-  # compiler resolves the package's own assemblies (the renderer and the project's referenced
-  # assemblies). AddAdditionalExplicitAssemblyReferences=false keeps MSBuild's implicit System.Core
-  # reference assembly out of the package bin folder, where the build copies every resolved reference.
-  # BuildProjectReferences=false stops the project's renderer reference from rebuilding the renderer
-  # in Debug over the Release assembly built above.
-  - task: VSBuild@1
-    displayName: Build X++ package
-    inputs:
-      solution: $(PackagePath)\Projects\AAXWarehouseTools\AAXWarehouseTools\AAXWarehouseTools.rnrproj
-      vsVersion: '17.0'
-      msbuildArgs: >-
-        /p:BuildTasksDirectory="$(NugetsPath)\$(ToolsPackage)\DevAlm"
-        /p:MetadataDirectory="$(MetadataPath)"
-        /p:FrameworkDirectory="$(NugetsPath)\$(ToolsPackage)"
-        /p:ReferenceFolder="$(NugetsPath)\$(PlatPackage)\ref\net40;$(NugetsPath)\$(App1Package)\ref\net40;$(NugetsPath)\$(App2Package)\ref\net40;$(NugetsPath)\$(AppSuitePackage)\ref\net40;$(MetadataPath);$(Build.BinariesDirectory)"
-        /p:ReferencePath="$(NugetsPath)\$(ToolsPackage);$(Build.BinariesDirectory)\$(PackageName)\bin"
-        /p:OutputDirectory="$(Build.BinariesDirectory)"
-        /p:AddAdditionalExplicitAssemblyReferences=false
-        /p:BuildProjectReferences=false
+  # Each package's project, relative to its package folder. The packages don't reference one
+  # another, so their order doesn't matter.
+  - template: pipeline/build-packages.yml
+    parameters:
+      packages:
+        - name: AAXWarehouseTools
+          project: Projects\AAXWarehouseTools\AAXWarehouseTools\AAXWarehouseTools.rnrproj
+        - name: AAXFOIndexSentinel
+          project: projects\AAXFOIndexSentinel\AAXFOIndexSentinel.rnrproj
+        - name: AAXWarehouseDimensionLink
+          project: Projects\AAX_InventLocationDimLink\AAX_InventLocationDimLink\AAX_InventLocationDimLink.rnrproj
+        - name: AAXPOCloseHelper
+          project: Projects\AAXPOCloseHelper\AAXPOCloseHelper\AAXPOCloseHelper.rnrproj
+        - name: AAXDataEntities
+          project: Projects\AAXDataEntities\AAXDataEntities\AAXDataEntities.rnrproj
+        - name: AAXParameterWorkflow
+          project: Projects\AAXParameterWorkflow\AAXParameterWorkflow\AAXParameterWorkflow.rnrproj
 
-  - task: CopyFiles@2
-    displayName: Collect compile logs
-    condition: succeededOrFailed()
+  # Renderer unit tests, on .NET Framework 4.7.2 (the AOS runtime) and .NET 8. They run after the
+  # X++ builds because they build the renderer in Debug, the configuration the AAXWarehouseTools
+  # project resolves its renderer reference in; earlier, that unmerged assembly could reach the
+  # package. AAXSkipDeploy=true keeps the test build from copying a renderer into the package bin
+  # folder. A failing test stops the deployable packages from being created.
+  - task: DotNetCoreCLI@2
+    displayName: Test ZPL renderer
     inputs:
-      SourceFolder: $(PackagePath)
-      Contents: |
-        **\Dynamics.AX.*.xppc.*
-        **\Dynamics.AX.*.labelc.*
-        **\Dynamics.AX.*.reportsc.*
-      TargetFolder: $(Build.ArtifactStagingDirectory)\Logs
+      command: test
+      projects: $(PackagePath)\tests\AtomicAx.Zpl.Render.Tests\AtomicAx.Zpl.Render.Tests.csproj
+      arguments: -p:AAXSkipDeploy=true
+      publishTestResults: true
+      testRunTitle: ZPL renderer
 
-  # Fails when a model descriptor is missing from the compiled package
-  - task: PowerShell@2
-    displayName: Check package models
-    inputs:
-      filePath: $(NugetConfigsPath)\Test-PackageModels.ps1
-      arguments: >-
-        -DescriptorPath "$(PackagePath)\Descriptor"
-        -BinPath "$(Build.BinariesDirectory)\$(PackageName)\bin"
-        -PackageName "$(PackageName)"
-
+  # Packages every compiled package in the binaries folder
   - task: XppCreatePackage@2
     displayName: Create deployable packages
     inputs:
       XppToolsPath: $(NugetsPath)\$(ToolsPackage)
       XppBinariesPath: $(Build.BinariesDirectory)
       XppBinariesSearch: '*'
-      DeployablePackagePath: $(Build.ArtifactStagingDirectory)\AXDeployableRuntime_$(PackageName)_$(Build.BuildNumber).zip
+      DeployablePackagePath: $(Build.ArtifactStagingDirectory)\AXDeployableRuntime_$(Build.BuildNumber).zip
       CreateRegularPackage: true
       CreateCloudPackage: true
 
@@ -161,3 +214,68 @@ steps:
     inputs:
       targetPath: $(Build.ArtifactStagingDirectory)
       artifact: $(ArtifactName)
+
+  # The test package is compiled only after the drop is published, so the drop never sees it. Its
+  # folder in the repository holds the package's Descriptor and model folders and its X++ project.
+  - task: CopyFiles@2
+    displayName: Copy AAXWarehouseToolsTests to the metadata folder
+    inputs:
+      SourceFolder: $(PackagePath)\tests\AAXWarehouseToolsTests
+      Contents: '**'
+      TargetFolder: $(MetadataPath)\AAXWarehouseToolsTests
+
+  # Stamps the test package's descriptor; the other descriptors already carry this version
+  - task: XppUpdateModelVersion@0
+    displayName: Update test model version
+    inputs:
+      XppSourcePath: $(MetadataPath)
+      VersionNumber: $(Build.BuildNumber)
+
+  # Compiles against the packages built above (their output is on the reference folder list)
+  - template: pipeline/build-packages.yml
+    parameters:
+      packages:
+        - name: AAXWarehouseToolsTests
+          project: Projects\AAXWarehouseToolsTests\AAXWarehouseToolsTests.rnrproj
+
+  # Every compiled package, the test package included: deploying replaces the environment's custom
+  # packages, so the UDE needs all of them. Written outside the staging folder, apart from the drop.
+  - task: XppCreatePackage@2
+    displayName: Create test package
+    inputs:
+      XppToolsPath: $(NugetsPath)\$(ToolsPackage)
+      XppBinariesPath: $(Build.BinariesDirectory)
+      XppBinariesSearch: '*'
+      DeployablePackagePath: $(TestPackageWorkPath)\AXDeployableRuntime_$(Build.BuildNumber).zip
+      CreateRegularPackage: false
+      CreateCloudPackage: true
+      CloudPackageOutputLocation: $(TestPackagePath)\CloudDeployablePackage
+
+  # Fails when the test package doesn't hold exactly the compiled packages
+  - task: PowerShell@2
+    displayName: Check test package modules
+    inputs:
+      targetType: inline
+      script: |
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $expected = @(Get-ChildItem '$(Build.BinariesDirectory)' -Directory |
+          Where-Object { Test-Path (Join-Path $_.FullName "bin\Dynamics.AX.$($_.Name).dll") } |
+          ForEach-Object { $_.Name.ToLowerInvariant() } | Sort-Object)
+        $assets = Get-ChildItem '$(TestPackagePath)' -Recurse -Directory -Filter 'PackageAssets' | Select-Object -First 1
+        if (-not $assets) { throw 'The test package has no PackageAssets folder.' }
+        # The module is the folder that holds bin\Dynamics.AX.*.dll; the Dataverse shell solution has none
+        $found = @(foreach ($z in Get-ChildItem $assets.FullName -Filter '*_managed.zip') {
+          $zip = [IO.Compression.ZipFile]::OpenRead($z.FullName)
+          try { $zip.Entries | ForEach-Object { if ($_.FullName -match '(?i)^([^/\\]+)[/\\]bin[/\\]Dynamics\.AX\.[^/\\]+\.dll$') { $Matches[1].ToLowerInvariant() } } | Select-Object -First 1 }
+          finally { $zip.Dispose() }
+        }) | Sort-Object
+        if (($expected -join ',') -ne ($found -join ',')) { throw "The test package holds [$($found -join ', ')], expected [$($expected -join ', ')]." }
+        if ($found -notcontains 'aaxwarehousetoolstests') { throw 'The test package does not hold AAXWarehouseToolsTests.' }
+        Write-Host "The test package holds $($found -join ', ')."
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish artifact test-package
+    inputs:
+      targetPath: $(TestPackagePath)
+      artifact: test-package

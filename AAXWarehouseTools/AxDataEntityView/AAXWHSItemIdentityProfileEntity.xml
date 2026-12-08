@@ -76,6 +76,12 @@ public class AAXWHSItemIdentityProfileEntity extends common
 			<DataField>Separator</DataField>
 			<DataSource>AAXWHSItemIdentityProfile</DataSource>
 		</AxDataEntityViewField>
+		<AxDataEntityViewField xmlns=""
+			i:type="AxDataEntityViewMappedField">
+			<Name>SeparatorAsTyped</Name>
+			<DataField>SeparatorAsTyped</DataField>
+			<DataSource>AAXWHSItemIdentityProfile</DataSource>
+		</AxDataEntityViewField>
 	</Fields>
 	<Keys>
 		<AxDataEntityViewKey>

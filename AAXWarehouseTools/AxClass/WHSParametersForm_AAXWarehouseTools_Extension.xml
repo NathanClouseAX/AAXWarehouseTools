@@ -41,7 +41,8 @@ final class WHSParametersForm_AAXWarehouseTools_Extension
              || !parameters.AAXPreviewRetentionDays
              || !parameters.AAXPreviewDefaultDpi
              || !parameters.AAXPreviewDefaultWidthIn
-             || !parameters.AAXPreviewDefaultHeightIn))
+             || !parameters.AAXPreviewDefaultHeightIn
+             || !parameters.AAXPreviewProcessingTimeoutMinutes))
         {
             parameters.aaxApplyPreviewDefaultsIfUnset();
             parameters.update();

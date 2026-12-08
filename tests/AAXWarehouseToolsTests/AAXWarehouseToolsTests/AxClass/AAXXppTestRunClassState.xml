@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunClassState</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// One class of an asynchronous X++ test run as <c>AAXXppTestRunService.getXppTestRun</c> reports it: its place in
+/// the run, its status (Waiting, Running, Done or Cancelled), how long it ran, how often it was started and, once Done,
+/// its result as the JSON of an <c>AAXXppTestRunResult</c>. Test-only, never shipped.
+/// </summary>
+[DataContract]
+public final class AAXXppTestRunClassState
+{
+    private int sequence;
+    private str className;
+    private str status;
+    private int elapsedSeconds;
+    private int attempts;
+    private str resultJson;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>parmSequence</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the place of the class in the run.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Sequence')]
+    public int parmSequence(int _value = sequence)
+    {
+        sequence = _value;
+        return sequence;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmClassName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the test class.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ClassName')]
+    public str parmClassName(str _value = className)
+    {
+        className = _value;
+        return className;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmStatus</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the status: Waiting, Running, Done or Cancelled.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Status')]
+    public str parmStatus(str _value = status)
+    {
+        status = _value;
+        return status;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmElapsedSeconds</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the seconds the class has run.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ElapsedSeconds')]
+    public int parmElapsedSeconds(int _value = elapsedSeconds)
+    {
+        elapsedSeconds = _value;
+        return elapsedSeconds;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmAttempts</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the number of times the class was started.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Attempts')]
+    public int parmAttempts(int _value = attempts)
+    {
+        attempts = _value;
+        return attempts;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmResultJson</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the result of the class, the JSON of an <c>AAXXppTestRunResult</c>; blank until it is Done and for classes up to AfterSequence.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ResultJson')]
+    public str parmResultJson(str _value = resultJson)
+    {
+        resultJson = _value;
+        return resultJson;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

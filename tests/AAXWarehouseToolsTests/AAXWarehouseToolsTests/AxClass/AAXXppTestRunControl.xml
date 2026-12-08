@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunControl</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// The negative control of the remote X++ test runner: one method passes, one fails an assertion and one throws.
+/// pipeline/scripts/Invoke-XppSysTestsRemote.ps1 runs it before the suite and fails the run unless it reports one
+/// pass and two failures, so a runner that reported every test as passed is caught. Its name does not end in Test,
+/// so no discovery of the suite picks it up. Test-only, never shipped.
+/// </summary>
+[SysTestTransaction(TestTransactionMode::AutoRollback)]
+public final class AAXXppTestRunControl extends SysTestCase
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>testPasses</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Passes.
+    /// </summary>
+    [SysTestMethod]
+    public void testPasses()
+    {
+        this.assertEquals(2, 1 + 1);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testFailsAnAssertion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Fails an assertion with a known message.
+    /// </summary>
+    [SysTestMethod]
+    public void testFailsAnAssertion()
+    {
+        this.assertEquals(1, 2, 'RunnerControl: deliberate assertion failure');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testThrows</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Throws an error with a known message.
+    /// </summary>
+    [SysTestMethod]
+    public void testThrows()
+    {
+        throw error('RunnerControl: deliberate error');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

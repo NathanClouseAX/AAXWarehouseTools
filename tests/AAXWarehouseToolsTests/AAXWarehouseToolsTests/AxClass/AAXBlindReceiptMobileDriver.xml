@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptMobileDriver</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Drives any mobile device screen by control name, for the blind receiving screens the ATL drivers
+/// don't know. Messages on a screen don't throw; the test reads them.
+/// </summary>
+public final class AAXBlindReceiptMobileDriver extends AtlWHSMobileDeviceFormBase
+{
+    #WHSRF
+    #WHSWorkExecuteControlElements
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes the driver on a screen.
+    /// </summary>
+    /// <param name = "_formStateContainer">The screen as the framework returned it.</param>
+    public void new(container _formStateContainer)
+    {
+        super(_formStateContainer);
+
+        // Blind receiving shows its results as messages; the tests check them
+        this.setThrowOnError(false);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>construct</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a driver on a screen.
+    /// </summary>
+    /// <param name = "_formStateContainer">The screen as the framework returned it.</param>
+    /// <returns>The driver.</returns>
+    public static AAXBlindReceiptMobileDriver construct(container _formStateContainer)
+    {
+        return new AAXBlindReceiptMobileDriver(_formStateContainer);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Types a value into a text control or picks a combo box entry.
+    /// </summary>
+    /// <param name = "_controlName">The name of the control.</param>
+    /// <param name = "_value">The value.</param>
+    /// <returns>This driver.</returns>
+    public AAXBlindReceiptMobileDriver setValue(str _controlName, str _value)
+    {
+        this.findTextControlByName(_controlName).parmText(_value);
+
+        return this;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>click</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Submits the screen with a button.
+    /// </summary>
+    /// <param name = "_buttonName">The button; OK by default.</param>
+    /// <returns>This driver, on the next screen.</returns>
+    public AAXBlindReceiptMobileDriver click(str _buttonName = #RFOK)
+    {
+        this.doSubmit(_buttonName);
+
+        return this;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hasControl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the screen has a control.
+    /// </summary>
+    /// <param name = "_controlName">The name of the control.</param>
+    /// <returns>True if the screen has the control; otherwise, false.</returns>
+    public boolean hasControl(str _controlName)
+    {
+        return controls.exists(_controlName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>step</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the step of the screen.
+    /// </summary>
+    /// <returns>The step the framework stored with the screen.</returns>
+    public int step()
+    {
+        return conPeek(conPeek(formStateContainer, 1), 2);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>passValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads a value from the pass of the screen.
+    /// </summary>
+    /// <param name = "_key">The pass key.</param>
+    /// <returns>The value, or an empty string.</returns>
+    public str passValue(str _key)
+    {
+        return this.getPass().lookupStr(_key);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>screenText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Describes the screen in one line, so a failed assertion shows where the flow was.
+    /// </summary>
+    /// <returns>The step and the name and text of every control.</returns>
+    public str screenText()
+    {
+        str text = strFmt('step %1:', this.step());
+
+        for (int i = 3; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            text += strFmt(' [%1 %2 "%3" "%4"]', conPeek(element, #controlType), conPeek(element, #name), conPeek(element, #label), conPeek(element, #data));
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>messageCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the message lines of the screen. A standard screen with more than one is taken for an
+    /// error when it is submitted.
+    /// </summary>
+    /// <returns>The number of message lines.</returns>
+    public int messageCount()
+    {
+        int messages;
+
+        for (int i = 3; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            if (conPeek(element, #controlType) == #RFLabel && conPeek(element, #name) == #RFError)
+            {
+                messages++;
+            }
+        }
+
+        return messages;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>controlValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the value a control shows on the screen.
+    /// </summary>
+    /// <param name = "_controlName">The name of the control.</param>
+    /// <returns>The value, or an empty string when the screen has no such control.</returns>
+    public str controlValue(str _controlName)
+    {
+        for (int i = 3; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            if (conPeek(element, #name) == _controlName)
+            {
+                return conPeek(element, #data);
+            }
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

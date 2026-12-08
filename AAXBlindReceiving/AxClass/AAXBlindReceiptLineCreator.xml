@@ -4,8 +4,11 @@
 	<SourceCode>
 		<Declaration><![CDATA[
 /// <summary>
-/// Creates and sizes the $0 purchase lines that Blind PO receiving adds to a blind receipt order, one
-/// line per confirmed item, stamped with the mobile worker and the time.
+/// Creates and sizes the purchase lines that Blind PO receiving adds to a blind receipt order, one
+/// line per confirmed item, stamped with the mobile worker and the time, and carrying the batch and
+/// serial number the worker entered so the line registers with them later. The pricing of the profile
+/// decides whether a line gets the standard price and discount or stays at $0. A batch a line creates is
+/// deleted again when the line goes and nothing else uses the batch.
 /// </summary>
 public final class AAXBlindReceiptLineCreator
 {
@@ -16,8 +19,10 @@ public final class AAXBlindReceiptLineCreator
 				<Name>createLine</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Adds a $0 line for an item to a blind receipt order, at the order's site and warehouse. Price,
-    /// discount and charges are 0, and no charges are searched.
+    /// Adds a line for an item to a blind receipt order, at the order's site and warehouse. With
+    /// standard pricing, the standard price, discount and charges search runs as for a line entered
+    /// on the purchase order; with zero pricing, price, discount and charges are 0 and no charges
+    /// are searched.
     /// </summary>
     /// <param name = "_purchTable">The blind receipt order.</param>
     /// <param name = "_itemId">The item the worker confirmed.</param>
@@ -25,16 +30,21 @@ public final class AAXBlindReceiptLineCreator
     /// <param name = "_qty">The quantity in <paramref name = "_unit"/>.</param>
     /// <param name = "_unit">The unit the worker received in.</param>
     /// <param name = "_userId">The mobile worker.</param>
+    /// <param name = "_pricing">The pricing of the blind receipt profile; optional.</param>
+    /// <param name = "_trackingDim">The batch and serial number the worker entered, kept on the line for its registration; optional.</param>
     /// <returns>The new purchase line.</returns>
     public static PurchLine createLine(
-        PurchTable  _purchTable,
-        ItemId      _itemId,
-        InventDim   _productDim,
-        PurchQty    _qty,
-        PurchUnit   _unit,
-        WHSUserId   _userId)
+        PurchTable              _purchTable,
+        ItemId                  _itemId,
+        InventDim               _productDim,
+        PurchQty                _qty,
+        PurchUnit               _unit,
+        WHSUserId               _userId,
+        AAXBlindReceiptPricing  _pricing = AAXBlindReceiptPricing::Zero,
+        InventDim               _trackingDim = null)
     {
         PurchLine purchLine;
+        boolean   standardPricing = _pricing == AAXBlindReceiptPricing::Standard;
 
         ttsbegin;
 
@@ -47,22 +57,300 @@ public final class AAXBlindReceiptLineCreator
         inventDim.InventSiteId     = _purchTable.InventSiteId;
         inventDim.InventLocationId = _purchTable.InventLocationId;
         inventDim.copyProductDimensions(_productDim, _itemId);
+
+        if (!prmIsDefault(_trackingDim))
+        {
+            AAXBlindReceiptLineCreator::copyTrackingDimensions(inventDim, _trackingDim, _itemId, _purchTable.PurchId);
+        }
+
         purchLine.setInventDimIdFromInventDim(inventDim);
 
         purchLine.PurchUnit  = _unit;
         purchLine.PurchQty   = _qty;
         purchLine.QtyOrdered = purchLine.calcQtyOrdered();
 
-        AAXBlindReceiptLineCreator::clearPrice(purchLine);
+        if (!standardPricing)
+        {
+            AAXBlindReceiptLineCreator::clearPrice(purchLine);
+        }
 
         purchLine.AAXBlindReceiptWorker   = _userId;
         purchLine.AAXBlindReceiptDateTime = DateTimeUtil::utcNow();
 
-        purchLine.createLine(true, false, false, false, false, false);
+        // Standard pricing searches charges and the price agreement for the final dimensions and quantity
+        purchLine.createLine(true, false, false, false, standardPricing, standardPricing);
 
         ttscommit;
 
         return purchLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>copyTrackingDimensions</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Copies the batch and serial number onto a line's inventory dimensions where the item tracks them,
+    /// and creates a batch that doesn't exist yet.
+    /// </summary>
+    /// <param name = "_inventDim">The inventory dimensions of the line, changed in place.</param>
+    /// <param name = "_trackingDim">The batch and serial number to copy.</param>
+    /// <param name = "_itemId">The item of the line.</param>
+    /// <param name = "_purchId">The order of the line.</param>
+    private static void copyTrackingDimensions(InventDim _inventDim, InventDim _trackingDim, ItemId _itemId, PurchId _purchId)
+    {
+        InventDimGroupSetup setup = InventDimGroupSetup::newItemId(_itemId);
+
+        if (_trackingDim.InventBatchId && setup.isDimensionActive(fieldNum(InventDim, InventBatchId)))
+        {
+            // Order line inventory refuses a batch that doesn't exist, so it is created now rather than at registration
+            AAXBlindReceiptLineCreator::ensureBatch(_trackingDim.InventBatchId, _itemId, _purchId);
+            _inventDim.InventBatchId = _trackingDim.InventBatchId;
+        }
+
+        if (_trackingDim.InventSerialId && setup.isDimensionActive(fieldNum(InventDim, InventSerialId)))
+        {
+            _inventDim.InventSerialId = _trackingDim.InventSerialId;
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>ensureBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a batch of an item that doesn't exist yet, with the dates the standard mobile receipt
+    /// gives a new batch, and a description that marks it as created for the order.
+    /// </summary>
+    /// <param name = "_batchId">The batch number the worker entered.</param>
+    /// <param name = "_itemId">The item of the batch.</param>
+    /// <param name = "_purchId">The order of the line the batch is created for.</param>
+    private static void ensureBatch(InventBatchId _batchId, ItemId _itemId, PurchId _purchId)
+    {
+        if (InventBatch::exist(_batchId, _itemId))
+        {
+            return;
+        }
+
+        InventTable inventTable = InventTable::find(_itemId);
+        InventBatch inventBatch;
+
+        inventBatch.InventBatchId = _batchId;
+        inventBatch.ItemId        = _itemId;
+        inventBatch.initializeProductionDate();
+
+        // As WHSWorkCreateReceiving initializes a batch it creates on receipt
+        if (inventTable.isShelfLifeItem())
+        {
+            inventBatch.ExpDate = inventBatch.ProdDate;
+        }
+
+        inventBatch.pdsSetShelfLifeBestBeforeFields(inventTable);
+
+        // InventBatch has no created date and time; the description is what tells a batch the device created apart
+        inventBatch.description = AAXBlindReceiptLineCreator::deviceBatchText(_purchId);
+        inventBatch.insert();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deviceBatchText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the description of a batch a device-added line created for an order.
+    /// </summary>
+    /// <param name = "_purchId">The order of the line.</param>
+    /// <returns>The description, cut to the length of the batch description.</returns>
+    public static InventBatchTxt deviceBatchText(PurchId _purchId)
+    {
+        InventBatch inventBatch;
+
+        // In the system language, so the worker's session and the nightly cleanup compare the same text;
+        // the field cuts it to the length the batch stores
+        inventBatch.description = strFmt(SysLabel::labelId2String(literalStr("@AAXBlindReceiving:BatchCreatedOnDevice"), SystemParameters::getSystemLanguageId()), _purchId);
+
+        return inventBatch.description;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteDeviceBatchOfLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes the batch a removed device-added line created, once nothing else uses it. Call it
+    /// outside a transaction, after the line's deletion is committed.
+    /// </summary>
+    /// <param name = "_purchLine">The removed line, as it was before the deletion.</param>
+    /// <returns>True if the batch was deleted; otherwise, false.</returns>
+    public static boolean deleteDeviceBatchOfLine(PurchLine _purchLine)
+    {
+        return AAXBlindReceiptLineCreator::deleteDeviceBatch(
+            _purchLine.ItemId,
+            InventDim::find(_purchLine.InventDimId).inventBatchId,
+            _purchLine.PurchId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteDeviceBatchesOfOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes the batches device-added lines created for an order that was deleted, once nothing else
+    /// uses them. Call it outside a transaction, after the order's deletion is committed.
+    /// </summary>
+    /// <param name = "_purchId">The deleted order.</param>
+    /// <returns>The number of batches deleted.</returns>
+    public static int deleteDeviceBatchesOfOrder(PurchId _purchId)
+    {
+        InventBatch    inventBatch;
+        InventBatchTxt deviceText = AAXBlindReceiptLineCreator::deviceBatchText(_purchId);
+        List           batches    = new List(Types::Container);
+        int            deleted;
+
+        if (!deviceText || appl.ttsLevel() != 0)
+        {
+            return 0;
+        }
+
+        // The order's lines are gone, so its batches are found by the description they were created with
+        while select ItemId, InventBatchId from inventBatch
+            where inventBatch.description == deviceText
+        {
+            batches.addEnd([inventBatch.ItemId, inventBatch.InventBatchId]);
+        }
+
+        ListEnumerator enumerator = batches.getEnumerator();
+
+        while (enumerator.moveNext())
+        {
+            ItemId        itemId;
+            InventBatchId batchId;
+
+            [itemId, batchId] = enumerator.current();
+
+            if (AAXBlindReceiptLineCreator::deleteDeviceBatch(itemId, batchId, _purchId))
+            {
+                deleted++;
+            }
+        }
+
+        return deleted;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteDeviceBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes a batch a device-added line created, after the line was removed or no longer carries
+    /// it, once nothing else uses the batch. Only a batch created for a line of the same order goes,
+    /// never one that existed before the line was entered, and the standard batch delete validation
+    /// decides the rest. A batch that can't be deleted stays without a message, since the line change
+    /// it follows already succeeded.
+    /// </summary>
+    /// <param name = "_itemId">The item of the line.</param>
+    /// <param name = "_batchId">The batch the line carried.</param>
+    /// <param name = "_purchId">The order of the line.</param>
+    /// <returns>True if the batch was deleted; otherwise, false.</returns>
+    public static boolean deleteDeviceBatch(ItemId _itemId, InventBatchId _batchId, PurchId _purchId)
+    {
+        // On-hand of the removed line only reaches InventSum at the outermost commit; until then the batch looks in use
+        if (!_batchId || !_purchId || appl.ttsLevel() != 0)
+        {
+            return false;
+        }
+
+        InventBatchTxt deviceText = AAXBlindReceiptLineCreator::deviceBatchText(_purchId);
+
+        // Without the text, any batch without a description would look created by the device
+        if (!deviceText)
+        {
+            return false;
+        }
+
+        int     startInfologLine = infologLine();
+        boolean deleted;
+
+        try
+        {
+            ttsbegin;
+
+            InventBatch inventBatch = InventBatch::find(_batchId, _itemId, true);
+
+            if (inventBatch.RecId
+                && inventBatch.description == deviceText
+                && !AAXBlindReceiptLineCreator::isBatchUsed(inventBatch)
+                && inventBatch.validateDelete())
+            {
+                inventBatch.delete();
+                deleted = true;
+            }
+
+            ttscommit;
+        }
+        catch
+        {
+            deleted = false;
+        }
+
+        // Why standard keeps the batch isn't the worker's concern
+        if (!deleted)
+        {
+            infolog.clear(startInfologLine);
+        }
+
+        return deleted;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isBatchUsed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether anything still uses a batch, beyond what the standard batch delete validation
+    /// checks (open on-hand and records that restrict the delete, such as batch attributes): inventory
+    /// transactions or warehouse reservations of any order, journal or plate, a purchase line, including
+    /// one change management keeps as deleted, or a quality order.
+    /// </summary>
+    /// <param name = "_inventBatch">The batch to check.</param>
+    /// <returns>True if the batch is used; otherwise, false.</returns>
+    private static boolean isBatchUsed(InventBatch _inventBatch)
+    {
+        if (_inventBatch.hasAnyInventTrans())
+        {
+            return true;
+        }
+
+        PurchLine purchLine;
+        InventDim inventDim;
+
+        select firstonly RecId from purchLine
+            where purchLine.ItemId == _inventBatch.ItemId
+            exists join inventDim
+                where inventDim.inventDimId   == purchLine.InventDimId
+                   && inventDim.inventBatchId == _inventBatch.InventBatchId;
+
+        if (purchLine.RecId)
+        {
+            return true;
+        }
+
+        InventQualityOrderTable qualityOrder;
+
+        select firstonly RecId from qualityOrder
+            where qualityOrder.ItemId == _inventBatch.ItemId
+            exists join inventDim
+                where inventDim.inventDimId   == qualityOrder.InventDimId
+                   && inventDim.inventBatchId == _inventBatch.InventBatchId;
+
+        return qualityOrder.RecId != 0;
     }
 
 ]]></Source>
@@ -75,7 +363,8 @@ public final class AAXBlindReceiptLineCreator
     /// after the worker changed a quantity on the plate.
     /// </summary>
     /// <param name = "_licensePlateId">The license plate being built.</param>
-    public static void syncLicensePlateLines(WHSLicensePlateId _licensePlateId)
+    /// <param name = "_pricing">The pricing of the blind receipt profile; optional.</param>
+    public static void syncLicensePlateLines(WHSLicensePlateId _licensePlateId, AAXBlindReceiptPricing _pricing = AAXBlindReceiptPricing::Zero)
     {
         WHSMixedLicensePlateReceipt receipt = WHSMixedLicensePlateReceipt::findOpenByLicensePlateId(_licensePlateId);
 
@@ -100,7 +389,8 @@ public final class AAXBlindReceiptLineCreator
                 AAXBlindReceiptLineCreator::setQuantity(
                     purchLine.InventTransId,
                     stagedQty,
-                    InventTableModule::find(purchLine.ItemId, ModuleInventPurchSales::Invent).UnitId);
+                    InventTableModule::find(purchLine.ItemId, ModuleInventPurchSales::Invent).UnitId,
+                    _pricing);
             }
         }
     }
@@ -111,13 +401,19 @@ public final class AAXBlindReceiptLineCreator
 				<Name>setQuantity</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Sets the quantity and unit of a device-added line that has nothing registered yet, keeping it
-    /// at no cost.
+    /// Sets the quantity and unit of a device-added line that has nothing registered yet. With
+    /// standard pricing, the standard quantity change searches the price again; with zero pricing,
+    /// the line stays at no cost.
     /// </summary>
     /// <param name = "_inventTransId">The lot of the line.</param>
     /// <param name = "_qty">The new quantity in <paramref name = "_unit"/>.</param>
     /// <param name = "_unit">The unit of the quantity.</param>
-    public static void setQuantity(InventTransId _inventTransId, PurchQty _qty, PurchUnit _unit)
+    /// <param name = "_pricing">The pricing of the blind receipt profile; optional.</param>
+    public static void setQuantity(
+        InventTransId           _inventTransId,
+        PurchQty                _qty,
+        PurchUnit               _unit,
+        AAXBlindReceiptPricing  _pricing = AAXBlindReceiptPricing::Zero)
     {
         ttsbegin;
 
@@ -131,8 +427,16 @@ public final class AAXBlindReceiptLineCreator
             purchLine.PurchQty = _qty;
             purchLine.modifiedField(fieldNum(PurchLine, PurchQty));
 
-            // A quantity change can search a price
-            AAXBlindReceiptLineCreator::clearPrice(purchLine);
+            // The table's modifiedField leaves the inventory quantity; the line type's quantity change sets it.
+            // The line's own dimensions go in, so its batch and serial number stay for registration
+            PurchLine::modifyPurchQty(purchLine, purchLine.inventDim());
+            InventMovement::bufferSetRemainQty(purchLine);
+
+            // A quantity change searches a price, which only standard pricing keeps
+            if (_pricing != AAXBlindReceiptPricing::Standard)
+            {
+                AAXBlindReceiptLineCreator::clearPrice(purchLine);
+            }
 
             purchLine.update();
         }

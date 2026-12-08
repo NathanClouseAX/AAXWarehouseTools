@@ -1,0 +1,494 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelCaptureRoutingTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of label capture at the document routing print path: a license plate label printed through
+/// <c>WhsDocumentRouting.printDocument</c> is staged for its Work when capture is on, with no printer on
+/// the routing, through both document routing layouts and label layouts.
+/// </summary>
+public final class AAXWHSLabelCaptureRoutingTest extends SysTestCase
+{
+    private const str TokenZpl = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^FO20,60^A0N,30,30^FD$WorkId$^FS^XZ';
+
+    private WHSWorkTable         work;
+    private WHSLicensePlateLabel label;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns capture on, routes through document routing layouts, and creates a Work record with a
+    /// license plate label in the test warehouse.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        AAXWHSLabelTestHelper::enableCapture();
+        AAXWHSLabelTestHelper::setUseLabelLayoutRouting(false);
+
+        work  = AAXWHSLabelTestHelper::createWork();
+        label = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_DocumentRoutingLayoutWithoutPrinter_StagesTranslatedLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label routed to a document routing layout with no printer is staged once for its Work, as the
+    /// print path translated it, and the capture scope is closed after the print.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_DocumentRoutingLayoutWithoutPrinter_StagesTranslatedLabel()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+
+        // When
+        this.print(label);
+
+        // Then
+        List rows = AAXWHSLabelTestHelper::stagingRows(work.WorkId);
+        this.assertEquals(1, rows.elements(), 'The label should be staged once.');
+
+        AAXWHSLabelCaptureStaging staging = this.firstRow(rows);
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^FO20,60^A0N,30,30^FD%2^FS^XZ', label.LicensePlateId, work.WorkId);
+
+        this.assertEquals(expected, staging.FinalZpl, 'The staged label should be the translated label.');
+        this.assertEquals(label.LicensePlateId, staging.LicensePlateId, 'The license plate should be stored.');
+        this.assertEquals(layout.LayoutId, staging.LayoutId, 'The layout of the routing line should be stored.');
+        this.assertEquals('', staging.PrinterName, 'No printer should be stored.');
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, staging.Status, 'The row should wait for rendering.');
+        this.assertNull(AAXWHSLabelCaptureScope::current(), 'The print should close its capture scope.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_TableQualifiedToken_PreviewShowsWhatPrints</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The print path binds the label only for unqualified tokens, so a token qualified with the table name
+    /// is printed and captured unresolved; the preview of the same label shows exactly the printed label
+    /// and lists the token.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_TableQualifiedToken_PreviewShowsWhatPrints()
+    {
+        // Given
+        str                      zpl    = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$WHSLicensePlateLabel.WorkId$^FS^FO20,60^A0N,30,30^FD$LicensePlateId$^FS^XZ';
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(zpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+
+        // When
+        this.print(label);
+        AAXWHSLabelPreviewContext preview = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        str printed = this.firstRow(AAXWHSLabelTestHelper::stagingRows(work.WorkId)).FinalZpl;
+        this.assertTrue(AAXWHSLabelTestHelper::contains(printed, '$WHSLicensePlateLabel.WorkId$'), 'The printed label keeps the qualified token: ' + printed);
+        this.assertEquals(printed, preview.parmFinalZpl(), 'The preview should show the printed label.');
+        ListEnumerator tokenEnum = preview.parmUnresolvedTokens().getEnumerator();
+        this.assertTrue(tokenEnum.moveNext(), 'The preview should list the unresolved token.');
+        this.assertEquals('$WHSLicensePlateLabel.WorkId$', tokenEnum.current(), 'The preview should list the unresolved token.');
+        this.assertFalse(tokenEnum.moveNext(), 'Only the unresolved token should be listed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_TwoRoutingLines_StagesEachLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A routing with two lines stages the label of each line.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_TwoRoutingLines_StagesEachLabel()
+    {
+        // Given
+        WHSDocumentRoutingLayout first  = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        WHSDocumentRoutingLayout second = AAXWHSLabelTestHelper::createDocumentRoutingLayout(AAXWHSLabelTestHelper::zplBlock('SECOND $LicensePlateId$'));
+        WHSDocumentRoutingTable  routing = AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, first.LayoutId);
+
+        WHSDocumentRoutingLine line;
+        line.DocumentRoutingTable = routing.RecId;
+        line.LayoutId             = second.LayoutId;
+        line.insert();
+
+        // When
+        this.print(label);
+
+        // Then
+        this.assertEquals(2, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Each routing line should stage its label.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_CaptureOff_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With capture off the print stages nothing.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_CaptureOff_StagesNothing()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+        AAXWHSLabelTestHelper::disableCapture();
+
+        // When
+        this.print(label);
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_CaptureExpired_StagesNothingAndTurnsOff</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A print after the auto-off time stages nothing and switches capture off.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_CaptureExpired_StagesNothingAndTurnsOff()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -1), 14);
+
+        // When
+        this.print(label);
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+        this.assertEquals(NoYes::No, WHSParameters::find().AAXPreviewToWorkAttachment, 'Capture should be switched off.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_LabelWithoutWork_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label with no Work, such as a reprint without Work, is printed but not staged.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_LabelWithoutWork_StagesNothing()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+        WHSLicensePlateLabel noWorkLabel = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'));
+        int                  before      = this.stagingTotal();
+
+        // When
+        this.print(noWorkLabel);
+
+        // Then
+        this.assertEquals(before, this.stagingTotal(), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_NoRoutingForWarehouse_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a routing for the label's warehouse no label is produced, so nothing is staged.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_NoRoutingForWarehouse_StagesNothing()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting('AAXLBLNONE', layout.LayoutId);
+
+        // When
+        this.print(label);
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_LabelLayoutWithoutPrinter_StagesOnce</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label routed to a ZPL label layout with no printer is staged once: the label the print path
+    /// produces and the label the capture rebuilds are the same, so the second is skipped.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_LabelLayoutWithoutPrinter_StagesOnce()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setUseLabelLayoutRouting(true);
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, '', labelLayout.RecId);
+
+        // When
+        this.print(label);
+
+        // Then
+        List rows = AAXWHSLabelTestHelper::stagingRows(work.WorkId);
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^FO20,60^A0N,30,30^FD%2^FS^XZ', label.LicensePlateId, work.WorkId);
+
+        this.assertEquals(1, rows.elements(), 'The label should be staged once.');
+        this.assertEquals(expected, this.firstRow(rows).FinalZpl, 'The staged label should be the translated label.');
+        this.assertEquals(labelLayout.LabelLayoutId, this.firstRow(rows).LayoutId, 'The label layout should be stored.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_LabelLayoutWithDataSource_StagesPrintedLabelOnce</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// For a label layout with a data source, the label the print path produces from the query records is
+    /// staged once, with no second, differently bound copy.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_LabelLayoutWithDataSource_StagesPrintedLabelOnce()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setUseLabelLayoutRouting(true);
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource('AAXLP');
+        WHSLabelLayout           labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$WHSLicensePlateLabel_1.LicensePlateId$^FS^XZ',
+            WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, false, dataSource.LabelLayoutDataSourceId);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, '', labelLayout.RecId);
+
+        // When
+        this.print(label);
+
+        // Then
+        List rows = AAXWHSLabelTestHelper::stagingRows(work.WorkId);
+        str  printed = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^XZ', label.LicensePlateId);
+
+        this.assertEquals(1, rows.elements(), 'The printed label should be staged once: ' + this.rowsText(rows));
+        this.assertEquals(printed, this.firstRow(rows).FinalZpl, 'The print path label should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_TemplateLabelLayoutWithoutPrinter_StagesTemplateLabels</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The standard print path drops template layout labels when the routing has no printer, so the
+    /// capture expands the template for the printed label itself and stages its labels.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_TemplateLabelLayoutWithoutPrinter_StagesTemplateLabels()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setUseLabelLayoutRouting(true);
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource('AAXLP');
+        str template = AAXWHSLabelTestHelper::licensePlateTemplateZpl();
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            template, WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true, dataSource.LabelLayoutDataSourceId);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, '', labelLayout.RecId);
+
+        // When
+        this.print(label);
+
+        // Then
+        List rows = AAXWHSLabelTestHelper::stagingRows(work.WorkId);
+
+        this.assertEquals(1, rows.elements(), 'The template label of the printed label should be staged: ' + this.rowsText(rows));
+        this.assertTrue(AAXWHSLabelTestHelper::contains(this.firstRow(rows).FinalZpl, label.LicensePlateId), 'The label should be filled: ' + this.rowsText(rows));
+        this.assertEquals(labelLayout.LabelLayoutId, this.firstRow(rows).LayoutId, 'The label layout should be stored.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_ThenRender_AttachesLabelToWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// End to end at the routing seam: the staged label renders and is attached to the label's Work.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_ThenRender_AttachesLabelToWork()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+        this.print(label);
+
+        // When
+        new AAXWHSLabelCaptureRenderService().process(new AAXWHSLabelCaptureRenderContract());
+
+        // Then
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, this.firstRow(AAXWHSLabelTestHelper::stagingRows(work.WorkId)).Status, 'The row should be done.');
+
+        List attachments = AAXWHSLabelTestHelper::labelPreviewAttachments(work);
+        this.assertEquals(1, attachments.elements(), 'The label image should be attached to the Work.');
+
+        ListEnumerator attachmentEnum = attachments.getEnumerator();
+        attachmentEnum.moveNext();
+        DocuRef docuRef = attachmentEnum.current();
+        this.assertTrue(docuRef.Name like work.WorkId + '_' + layout.LayoutId + '_*_1*', 'The name should carry the layout id: ' + docuRef.Name);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_InsideTransaction_StagesWithThePrint</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A print inside the caller's transaction, as in mobile flows, stages the label without disturbing
+    /// the print, and the row commits with the transaction.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_InsideTransaction_StagesWithThePrint()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+
+        // When
+        ttsbegin;
+        this.print(label);
+        ttscommit;
+
+        // Then
+        this.assertEquals(1, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'The label should be staged with the print.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printDocument_CaptureExpiredInsideTransaction_WritesNoParameters</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A print after the auto-off time inside the caller's transaction stages nothing and doesn't write
+    /// the parameters in that transaction; the next check outside a transaction switches capture off.
+    /// </summary>
+    [SysTestMethod]
+    public void printDocument_CaptureExpiredInsideTransaction_WritesNoParameters()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(AAXWHSLabelTestHelper::TestWarehouse, layout.LayoutId);
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -1), 14);
+
+        // When
+        ttsbegin;
+        this.print(label);
+        ttscommit;
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+        this.assertEquals(NoYes::Yes, WHSParameters::find().AAXPreviewToWorkAttachment, 'The print transaction should not write the parameters.');
+
+        this.assertFalse(WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled(), 'Capture should read as off.');
+        this.assertEquals(NoYes::No, WHSParameters::find().AAXPreviewToWorkAttachment, 'The check outside a transaction should switch capture off.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>print</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Prints a license plate label for purchase work through document routing.
+    /// </summary>
+    /// <param name = "_label">The label.</param>
+    private void print(WHSLicensePlateLabel _label)
+    {
+        int infologStart = infologLine();
+
+        try
+        {
+            WhsDocumentRouting::construct().printDocument(WHSWorkTransType::Purch, _label);
+        }
+        catch
+        {
+            this.fail('The print failed: ' + AAXWHSLabelTestHelper::infologText(infologStart));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstRow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the first staging row of a list.
+    /// </summary>
+    /// <param name = "_rows">The list of staging rows.</param>
+    /// <returns>The first row, or an empty buffer.</returns>
+    private AAXWHSLabelCaptureStaging firstRow(List _rows)
+    {
+        AAXWHSLabelCaptureStaging staging;
+        ListEnumerator            enumerator = _rows.getEnumerator();
+
+        if (enumerator.moveNext())
+        {
+            staging = enumerator.current();
+        }
+
+        return staging;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>rowsText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Describes staging rows by their ZPL, so a failed assertion shows what was staged.
+    /// </summary>
+    /// <param name = "_rows">The list of staging rows.</param>
+    /// <returns>The ZPL of each row.</returns>
+    private str rowsText(List _rows)
+    {
+        str            text;
+        ListEnumerator enumerator = _rows.getEnumerator();
+
+        while (enumerator.moveNext())
+        {
+            AAXWHSLabelCaptureStaging staging = enumerator.current();
+            text += ' [' + staging.FinalZpl + ']';
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stagingTotal</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts all staging rows of the company.
+    /// </summary>
+    /// <returns>The number of staging rows.</returns>
+    private int stagingTotal()
+    {
+        AAXWHSLabelCaptureStaging staging;
+
+        select count(RecId) from staging;
+
+        return int642int(staging.RecId);
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

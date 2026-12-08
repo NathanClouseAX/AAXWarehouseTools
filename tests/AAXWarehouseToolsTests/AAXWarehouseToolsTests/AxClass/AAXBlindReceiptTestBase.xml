@@ -1,0 +1,545 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptTestBase</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Shared setup of the Blind PO receiving tests: a warehouse with blind PO receiving on that can
+/// receive purchase orders, the purchase pools, a warehouse item, and helpers that create blind receipt
+/// profiles, the mobile device menu items that use them, orders and lines.
+/// </summary>
+public abstract class AAXBlindReceiptTestBase extends AtlWHSTestCase
+{
+    protected const PurchPoolId               BlindPool       = 'AAXBLIND';
+    protected const PurchPoolId               OtherPool       = 'AAXOTHER';
+    protected const PurchPoolId               DevicePool      = 'AAXDEVICE';
+    protected const WHSMenuItemName           PerLineMenuItem = 'AAX blind per line';
+
+    protected InventLocation warehouse;
+    protected InventTable    item;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a warehouse that can receive purchase orders with blind PO receiving on, the purchase
+    /// pools and an item.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        ttsbegin;
+
+        warehouse = invent.warehouses().whs();
+        whs.helpers().ensureCanReceivePurchase(warehouse);
+        purch.purchaseOrders().ensureCanPostProductReceipt();
+
+        this.ensurePool(AAXBlindReceiptTestBase::BlindPool);
+        this.ensurePool(AAXBlindReceiptTestBase::OtherPool);
+        this.ensurePool(AAXBlindReceiptTestBase::DevicePool);
+
+        InventLocation blindWarehouse = InventLocation::find(warehouse.InventLocationId, true);
+        blindWarehouse.AAXBlindReceiptEnabled = NoYes::Yes;
+        blindWarehouse.update();
+
+        item = items.whs();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a blind receipt profile.
+    /// </summary>
+    /// <param name = "_profileId">The profile id.</param>
+    /// <param name = "_orderStart">Who creates the orders.</param>
+    /// <param name = "_purchPoolId">The purchase pool of the profile.</param>
+    /// <param name = "_itemRule">The item rule.</param>
+    /// <param name = "_pricing">The pricing.</param>
+    /// <param name = "_billToMethod">The bill-to method.</param>
+    /// <param name = "_approvalHandling">The approval handling.</param>
+    /// <param name = "_registrationTiming">The registration timing.</param>
+    /// <returns>The profile.</returns>
+    protected AAXBlindReceiptProfile createProfile(
+        AAXBlindReceiptProfileId          _profileId,
+        AAXBlindReceiptOrderStart         _orderStart,
+        PurchPoolId                       _purchPoolId,
+        AAXBlindReceiptItemRule           _itemRule           = AAXBlindReceiptItemRule::PrimaryVendor,
+        AAXBlindReceiptPricing            _pricing            = AAXBlindReceiptPricing::Zero,
+        AAXBlindReceiptBillToMethod       _billToMethod       = AAXBlindReceiptBillToMethod::None,
+        AAXBlindReceiptApprovalHandling   _approvalHandling   = AAXBlindReceiptApprovalHandling::SkipChangeManagement,
+        AAXBlindReceiptRegistrationTiming _registrationTiming = AAXBlindReceiptRegistrationTiming::AtConfirmation)
+    {
+        AAXBlindReceiptProfile profile;
+
+        ttsbegin;
+
+        profile.initValue();
+        profile.ProfileId          = _profileId;
+        profile.Description        = _profileId;
+        profile.OrderStart         = _orderStart;
+        profile.PurchPoolId        = _purchPoolId;
+        profile.ItemRule           = _itemRule;
+        profile.Pricing            = _pricing;
+        profile.BillToMethod       = _billToMethod;
+        profile.ApprovalHandling   = _approvalHandling;
+        profile.RegistrationTiming = _registrationTiming;
+        profile.insert();
+
+        ttscommit;
+
+        return profile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mixedLPMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up the ATL mixed license plate receiving menu item as a Blind PO receiving menu item with a
+    /// profile, on the default menu.
+    /// </summary>
+    /// <param name = "_profileId">The blind receipt profile of the menu item.</param>
+    /// <returns>The menu item.</returns>
+    protected WHSRFMenuItemTable mixedLPMenuItem(AAXBlindReceiptProfileId _profileId)
+    {
+        ttsbegin;
+
+        WHSRFMenuItemTable menuItem = WHSRFMenuItemTable::find(whs.rf().menuItems().mixedLPReceiving().MenuItemName, true);
+        menuItem.MixedLPReceivingMode     = WHSMixedLPReceivingMode::AAXBlindPOItemReceiving;
+        menuItem.AAXBlindReceiptProfileId = _profileId;
+        menuItem.update();
+
+        whs.rf().menus().default().addMenuItem(menuItem);
+
+        ttscommit;
+
+        return menuItem;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>perLineMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a menu item that receives one license plate per line with a profile, on the default menu.
+    /// </summary>
+    /// <param name = "_profileId">The blind receipt profile of the menu item.</param>
+    /// <returns>The menu item.</returns>
+    protected WHSRFMenuItemTable perLineMenuItem(AAXBlindReceiptProfileId _profileId)
+    {
+        ttsbegin;
+
+        WHSRFMenuItemTable menuItem = WHSRFMenuItemTable::find(AAXBlindReceiptTestBase::PerLineMenuItem, true);
+
+        menuItem.AAXBlindReceiptProfileId = _profileId;
+
+        if (menuItem.RecId)
+        {
+            menuItem.update();
+        }
+        else
+        {
+            menuItem.MenuItemName        = AAXBlindReceiptTestBase::PerLineMenuItem;
+            menuItem.rfTitle             = AAXBlindReceiptTestBase::PerLineMenuItem;
+            menuItem.MenuItemMode        = WHSMenuItemMode::Work;
+            menuItem.WorkCreationProcess = WHSWorkCreationProcess::AAXBlindPOReceiptPerLine;
+            menuItem.insert();
+        }
+
+        whs.rf().menus().default().addMenuItem(menuItem);
+
+        ttscommit;
+
+        return menuItem;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>userId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the default mobile device user.
+    /// </summary>
+    /// <returns>The user id.</returns>
+    protected WHSUserId userId()
+    {
+        return whs.workUsers().default().UserId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>defaultVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the ATL default vendor, the vendor of the orders ATL creates.
+    /// </summary>
+    /// <returns>The vendor account.</returns>
+    protected VendAccount defaultVendor()
+    {
+        return data.vend().vendors().default().parmVendorAccount();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>newVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a vendor with a language, as every vendor created in the client has.
+    /// </summary>
+    /// <returns>The vendor account.</returns>
+    protected VendAccount newVendor()
+    {
+        VendTable vendTable = data.vend().vendors().createDefault().record();
+
+        // ATL vendors have no language, and a purchase order needs one
+        ttsbegin;
+        DirPartyTable party = DirPartyTable::findRec(vendTable.Party, true);
+
+        if (!party.LanguageId)
+        {
+            party.LanguageId = CompanyInfo::languageId() ? CompanyInfo::languageId() : 'en-us';
+            party.update();
+        }
+        ttscommit;
+
+        return vendTable.AccountNum;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>newCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a customer.
+    /// </summary>
+    /// <returns>The customer account.</returns>
+    protected CustAccount newCustomer()
+    {
+        return customers.createDefault().parmCustomerAccount();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>makeClientItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Makes a vendor the primary vendor of an item.
+    /// </summary>
+    /// <param name = "_item">The item.</param>
+    /// <param name = "_vendAccount">The vendor.</param>
+    protected void makeClientItem(InventTable _item, VendAccount _vendAccount)
+    {
+        ttsbegin;
+        InventTable inventTable = InventTable::find(_item.ItemId, true);
+        inventTable.PrimaryVendorId = _vendAccount;
+        inventTable.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLeadOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates an empty purchase order the way the lead does, for the test warehouse in a purchase
+    /// pool, and makes its vendor the primary vendor of the test item.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool of the order.</param>
+    /// <returns>The purchase order.</returns>
+    protected PurchTable createLeadOrder(PurchPoolId _purchPoolId)
+    {
+        AtlEntityPurchaseOrder purchaseOrder = purch.purchaseOrders().createDefault();
+
+        ttsbegin;
+
+        PurchTable purchTable = PurchTable::find(purchaseOrder.record().PurchId, true);
+        purchTable.InventSiteId     = warehouse.InventSiteId;
+        purchTable.InventLocationId = warehouse.InventLocationId;
+        purchTable.PurchPoolId      = _purchPoolId;
+        purchTable.update();
+
+        ttscommit;
+
+        this.makeClientItem(item, purchTable.OrderAccount);
+
+        return purchTable;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createDeviceOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates an order as the mobile device does, for a vendor whose primary items include the test item.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile.</param>
+    /// <param name = "_vendAccount">The vendor; a new vendor when empty.</param>
+    /// <param name = "_custAccount">The bill-to customer; optional.</param>
+    /// <returns>The purchase order.</returns>
+    protected PurchTable createDeviceOrder(AAXBlindReceiptProfile _profile, VendAccount _vendAccount = '', CustAccount _custAccount = '')
+    {
+        VendAccount vendAccount = _vendAccount ? _vendAccount : this.newVendor();
+
+        this.makeClientItem(item, vendAccount);
+
+        return AAXBlindReceiptOrderService::createOrder(_profile, vendAccount, warehouse.InventLocationId, _custAccount, this.userId());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds a device line for an item in its purchase unit.
+    /// </summary>
+    /// <param name = "_purchTable">The order.</param>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_qty">The quantity.</param>
+    /// <param name = "_pricing">The pricing; optional.</param>
+    /// <returns>The purchase line.</returns>
+    protected PurchLine addLine(PurchTable _purchTable, ItemId _itemId, PurchQty _qty, AAXBlindReceiptPricing _pricing = AAXBlindReceiptPricing::Zero)
+    {
+        InventDim noProductDim;
+
+        return AAXBlindReceiptLineCreator::createLine(
+            PurchTable::find(_purchTable.PurchId),
+            _itemId,
+            noProductDim,
+            _qty,
+            InventTableModule::find(_itemId, ModuleInventPurchSales::Purch).UnitId,
+            this.userId(),
+            _pricing);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>singleLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the first line of an order.
+    /// </summary>
+    /// <param name = "_purchTable">The order.</param>
+    /// <returns>The purchase line.</returns>
+    protected PurchLine singleLine(PurchTable _purchTable)
+    {
+        PurchLine purchLine;
+
+        select firstonly purchLine
+            order by LineNumber
+            where purchLine.PurchId   == _purchTable.PurchId
+               && purchLine.IsDeleted == NoYes::No;
+
+        return purchLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the lines of an order.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    /// <returns>The number of lines.</returns>
+    protected int lineCount(PurchId _purchId)
+    {
+        PurchLine purchLine;
+
+        select count(RecId) from purchLine
+            where purchLine.PurchId   == _purchId
+               && purchLine.IsDeleted == NoYes::No;
+
+        return int642int(purchLine.RecId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>workCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the purchase work of an order.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    /// <returns>The number of works.</returns>
+    protected int workCount(PurchId _purchId)
+    {
+        WHSWorkTable workTable;
+
+        select count(RecId) from workTable
+            where workTable.OrderNum      == _purchId
+               && workTable.WorkTransType == WHSWorkTransType::Purch;
+
+        return int642int(workTable.RecId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registeredLicensePlate</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the license plate a line's quantity is registered on.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase line.</param>
+    /// <returns>The license plate, or an empty value when nothing is registered.</returns>
+    protected WHSLicensePlateId registeredLicensePlate(PurchLine _purchLine)
+    {
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+        InventDim         inventDim;
+
+        select firstonly LicensePlateId from inventDim
+            exists join inventTrans
+                where inventTrans.inventDimId   == inventDim.inventDimId
+                   && inventTrans.StatusReceipt == StatusReceipt::Registered
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == _purchLine.InventTransId;
+
+        return inventDim.LicensePlateId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Collects the messages added to the infolog since a line, so a failure names its cause.
+    /// </summary>
+    /// <param name = "_fromLine">The infolog line to start after.</param>
+    /// <returns>The messages, one per line.</returns>
+    protected str infologText(int _fromLine = 0)
+    {
+        str text;
+
+        for (int i = _fromLine + 1; i <= infologLine(); i++)
+        {
+            text += infolog.text(i) + '\n';
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>ensurePool</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a purchase pool when it doesn't exist.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool.</param>
+    protected void ensurePool(PurchPoolId _purchPoolId)
+    {
+        PurchPool purchPool;
+
+        select firstonly RecId from purchPool
+            where purchPool.PurchPoolId == _purchPoolId;
+
+        if (!purchPool.RecId)
+        {
+            purchPool.PurchPoolId = _purchPoolId;
+            purchPool.Name        = _purchPoolId;
+            purchPool.insert();
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>turnOnVendorChangeManagement</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns on purchase order change management for one vendor only, through the vendor override the
+    /// purchase parameters allow, while it stays off for the company.
+    /// </summary>
+    /// <param name = "_vendAccount">The vendor.</param>
+    protected void turnOnVendorChangeManagement(VendAccount _vendAccount)
+    {
+        ttsbegin;
+
+        purch.parameters().setChangeManagement(NoYes::No).setChangeManagementAllowOverridePerVendor(NoYes::Yes);
+
+        VendTable vendTable = VendTable::find(_vendAccount, true);
+        vendTable.ChangeRequestOverride = NoYes::Yes;
+        vendTable.ChangeRequestEnabled  = NoYes::Yes;
+        vendTable.update();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLeadOrderInPool</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates an empty purchase order the way the lead does, in a purchase pool from the start, for the
+    /// test warehouse and a vendor whose change management it takes, and makes the vendor the primary
+    /// vendor of the test item.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool of the order.</param>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <returns>The purchase order.</returns>
+    protected PurchTable createLeadOrderInPool(PurchPoolId _purchPoolId, VendAccount _vendAccount)
+    {
+        AtlEntityPurchaseOrder purchaseOrder = purch.purchaseOrders().initDefault();
+
+        purchaseOrder.setVendorAccount(_vendAccount).setSiteId(warehouse.InventSiteId).setWarehouse(warehouse);
+
+        // ATL has no pool setter; the pool must be there when the order is inserted
+        purchaseOrder.record().PurchPoolId = _purchPoolId;
+        purchaseOrder.save();
+
+        this.makeClientItem(item, _vendAccount);
+
+        return PurchTable::find(purchaseOrder.record().PurchId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approveChangeRequest</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Submits a draft order under change management and approves it, as the approval workflow does.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    protected void approveChangeRequest(PurchId _purchId)
+    {
+        ttsbegin;
+
+        VersioningPurchaseOrder versioning = VersioningPurchaseOrder::newPurchaseOrder(PurchTable::find(_purchId, true));
+        versioning.submitChangeRequest();
+        versioning.approveChangeRequest();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

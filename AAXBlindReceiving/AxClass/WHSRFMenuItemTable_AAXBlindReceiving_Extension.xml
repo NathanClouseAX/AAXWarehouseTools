@@ -5,7 +5,8 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Extension of the <c>WHSRFMenuItemTable</c> table for the AAXBlindReceiving model. Makes a mixed
-/// license plate menu item in the Blind PO receiving mode receive purchase work.
+/// license plate menu item in the Blind PO receiving mode receive purchase work, and shows the work
+/// template of a menu item that receives one license plate per line.
 /// </summary>
 [ExtensionOf(tableStr(WHSRFMenuItemTable))]
 final class WHSRFMenuItemTable_AAXBlindReceiving_Extension
@@ -30,6 +31,28 @@ final class WHSRFMenuItemTable_AAXBlindReceiving_Extension
         if (WHSRFMenuItemTable::find(_menuItemName).MixedLPReceivingMode == WHSMixedLPReceivingMode::AAXBlindPOItemReceiving)
         {
             ret = WHSWorkTransType::Purch;
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isFieldVisibleWorkTemplateCode</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>isFieldVisibleWorkTemplateCode</c> to show the work template of a menu item that
+    /// receives one license plate per line, whose registration creates the put-away work with it.
+    /// </summary>
+    /// <returns>True if the field is visible; otherwise, false.</returns>
+    public boolean isFieldVisibleWorkTemplateCode()
+    {
+        boolean ret = next isFieldVisibleWorkTemplateCode();
+
+        if (this.WorkCreationProcess == WHSWorkCreationProcess::AAXBlindPOReceiptPerLine)
+        {
+            ret = true;
         }
 
         return ret;

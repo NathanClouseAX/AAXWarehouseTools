@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxService xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunService</Name>
+	<Class>AAXXppTestRunService</Class>
+	<Description>Runs AAX X++ SysTest classes inside the AOS (test-only, never shipped).</Description>
+	<ExternalName>AAXXppTestRunService</ExternalName>
+	<ServiceOperations>
+		<AxServiceOperation>
+			<Name>startXppTests</Name>
+			<Method>startXppTests</Method>
+		</AxServiceOperation>
+		<AxServiceOperation>
+			<Name>getXppTestRun</Name>
+			<Method>getXppTestRun</Method>
+		</AxServiceOperation>
+		<AxServiceOperation>
+			<Name>cancelXppTestRun</Name>
+			<Method>cancelXppTestRun</Method>
+		</AxServiceOperation>
+		<AxServiceOperation>
+			<Name>runXppTests</Name>
+			<Method>runXppTests</Method>
+		</AxServiceOperation>
+		<AxServiceOperation>
+			<Name>listXppTests</Name>
+			<Method>listXppTests</Method>
+		</AxServiceOperation>
+		<AxServiceOperation>
+			<Name>getHostVersions</Name>
+			<Method>getHostVersions</Method>
+		</AxServiceOperation>
+	</ServiceOperations>
+</AxService>

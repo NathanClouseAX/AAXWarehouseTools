@@ -6,7 +6,8 @@
 /// <summary>
 /// Registers the <c>AAXWHSItemIdentityValue</c> data type with the warehouse app field priority
 /// framework. The injected item identity control carries this data type, so the field places the
-/// identity line right after the standard item description.
+/// identity line right after the standard item description. The line is a disabled, read-only
+/// display, so the field uses the manual input mode and is never a scan target.
 /// </summary>
 [WHSFieldEDT(extendedTypeStr(AAXWHSItemIdentityValue))]
 public class AAXWHSFieldItemIdentity extends WHSField
@@ -14,7 +15,7 @@ public class AAXWHSFieldItemIdentity extends WHSField
     private const WHSFieldName             Name        = "@AAXWarehouseTools:IdentityDefaultLabelValue";
     private const WHSFieldDisplayPriority  Priority    = 30;
     private const WHSFieldDisplayPriority  SubPriority = 20;
-    private const WHSFieldInputMode        InputMode   = WHSFieldInputMode::Scanning;
+    private const WHSFieldInputMode        InputMode   = WHSFieldInputMode::Manual;
     private const WHSFieldInputType        InputType   = WHSFieldInputType::Alpha;
 }
 ]]></Declaration>

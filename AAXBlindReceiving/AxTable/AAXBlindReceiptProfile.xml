@@ -1,0 +1,467 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptProfile</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Blind receipt profile. Assigned to mobile device menu items, it sets how the menu item starts,
+/// prices, confirms and registers purchase orders, and its purchase pool marks blind receipt orders.
+/// </summary>
+public class AAXBlindReceiptProfile extends common
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>find</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the profile with the specified profile id.
+    /// </summary>
+    /// <param name = "_profileId">The profile id.</param>
+    /// <param name = "_forUpdate">True to select the record for update.</param>
+    /// <returns>The profile record, or an empty buffer when none exists.</returns>
+    public static AAXBlindReceiptProfile find(AAXBlindReceiptProfileId _profileId, boolean _forUpdate = false)
+    {
+        AAXBlindReceiptProfile profile;
+
+        if (_profileId)
+        {
+            profile.selectForUpdate(_forUpdate);
+
+            select firstonly profile
+                where profile.ProfileId == _profileId;
+        }
+
+        return profile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>exist</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a profile with the specified profile id exists.
+    /// </summary>
+    /// <param name = "_profileId">The profile id.</param>
+    /// <returns>True if a matching profile exists.</returns>
+    public static boolean exist(AAXBlindReceiptProfileId _profileId)
+    {
+        return _profileId != ''
+            && (select firstonly RecId from aaxBlindReceiptProfile
+                where aaxBlindReceiptProfile.ProfileId == _profileId).RecId != 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>findForMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the profile assigned to the specified mobile device menu item.
+    /// </summary>
+    /// <param name = "_menuItemName">The mobile device menu item.</param>
+    /// <returns>The profile record, or an empty buffer when the menu item has no profile.</returns>
+    public static AAXBlindReceiptProfile findForMenuItem(WHSMenuItemName _menuItemName)
+    {
+        AAXBlindReceiptProfile  profile;
+        WHSRFMenuItemTable      menuItem;
+
+        if (_menuItemName)
+        {
+            select firstonly profile
+                exists join menuItem
+                    where menuItem.MenuItemName             == _menuItemName
+                       && menuItem.AAXBlindReceiptProfileId == profile.ProfileId;
+        }
+
+        return profile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isBlindReceiptPool</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a profile uses the specified purchase pool, which makes orders in the pool
+    /// blind receipt orders.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool.</param>
+    /// <returns>True if a profile uses the pool.</returns>
+    public static boolean isBlindReceiptPool(PurchPoolId _purchPoolId)
+    {
+        return _purchPoolId != ''
+            && (select firstonly RecId from aaxBlindReceiptProfile
+                where aaxBlindReceiptProfile.PurchPoolId == _purchPoolId).RecId != 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>initValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes a new profile to refuse catch weight items, with the primary vendor item rule when
+    /// the approved vendor list can't be used.
+    /// </summary>
+    public void initValue()
+    {
+        super();
+
+        this.RefuseCatchWeight = NoYes::Yes;
+
+        if (!AAXBlindReceiptItemRuleCheck::isRuleAvailable(this.ItemRule))
+        {
+            this.ItemRule = AAXBlindReceiptItemRule::PrimaryVendor;
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateField</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Validates a field, refusing an item rule this environment can't use.
+    /// </summary>
+    /// <param name = "_fieldIdToCheck">The field to validate.</param>
+    /// <returns>True if the field is valid; otherwise, false.</returns>
+    public boolean validateField(FieldId _fieldIdToCheck)
+    {
+        boolean ret = super(_fieldIdToCheck);
+
+        if (ret && _fieldIdToCheck == fieldNum(AAXBlindReceiptProfile, ItemRule))
+        {
+            ret = this.checkItemRule();
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>checkItemRule</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Checks that the item rule can be used: the approved vendor list rule needs the approved vendor
+    /// list configuration key.
+    /// </summary>
+    /// <returns>True if the rule can be used; otherwise, false.</returns>
+    public boolean checkItemRule()
+    {
+        if (!AAXBlindReceiptItemRuleCheck::isRuleAvailable(this.ItemRule))
+        {
+            return checkFailed(strFmt("@AAXBlindReceiving:ErrProfileApprovedVendorListOff", this.ProfileId));
+        }
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateWrite</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Validates the profile, refusing an item rule this environment can't use, and warns when no class
+    /// provides the selected bill-to method.
+    /// </summary>
+    /// <returns>True if the record is valid; otherwise, false.</returns>
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        // Also here: an existing profile saved after the key was turned off never revalidates the field
+        ret = ret && this.checkItemRule();
+
+        // Warn only: an extension model deployed later can provide the method
+        if (ret
+            && !AAXBlindReceiptBillToResolver::isAvailable(this.BillToMethod))
+        {
+            warning(strFmt("@AAXBlindReceiving:WarnBillToUnavailable", this.BillToMethod, this.ProfileId));
+        }
+
+        // Receipts register only on approved orders, and a Draft order waits for its approval
+        if (ret
+            && this.ApprovalHandling   == AAXBlindReceiptApprovalHandling::LeaveOpen
+            && this.RegistrationTiming == AAXBlindReceiptRegistrationTiming::DuringEntry)
+        {
+            warning(strFmt("@AAXBlindReceiving:WarnDraftNotReceivable", this.ProfileId));
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateDelete</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Validates that the profile can be deleted, refusing a profile a mobile device menu item uses.
+    /// </summary>
+    /// <returns>True if the record can be deleted; otherwise, false.</returns>
+    public boolean validateDelete()
+    {
+        boolean ret = super();
+
+        if (ret)
+        {
+            WHSRFMenuItemTable menuItem;
+
+            select firstonly MenuItemName from menuItem
+                where menuItem.AAXBlindReceiptProfileId == this.ProfileId;
+
+            if (menuItem.MenuItemName)
+            {
+                ret = checkFailed(strFmt("@AAXBlindReceiving:ErrProfileInUse", this.ProfileId, menuItem.MenuItemName));
+            }
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+	<DeveloperDocumentation>@AAXBlindReceiving:ProfileDevDoc</DeveloperDocumentation>
+	<FormRef>AAXBlindReceiptProfile</FormRef>
+	<Label>@AAXBlindReceiving:Profiles</Label>
+	<TableGroup>Group</TableGroup>
+	<TitleField1>ProfileId</TitleField1>
+	<TitleField2>Description</TitleField2>
+	<AllowRowVersionChangeTracking>Yes</AllowRowVersionChangeTracking>
+	<CacheLookup>Found</CacheLookup>
+	<ClusteredIndex>ProfileIdx</ClusteredIndex>
+	<PrimaryIndex>ProfileIdx</PrimaryIndex>
+	<ReplacementKey>ProfileIdx</ReplacementKey>
+	<DeleteActions />
+	<FieldGroups>
+		<AxTableFieldGroup>
+			<Name>AutoReport</Name>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>ProfileId</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>Description</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>OrderStart</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>PurchPoolId</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoLookup</Name>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>ProfileId</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>Description</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoIdentification</Name>
+			<AutoPopulate>Yes</AutoPopulate>
+			<Fields />
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoSummary</Name>
+			<Fields />
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoBrowse</Name>
+			<Fields />
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>General</Name>
+			<Label>@SYS2952</Label>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>ProfileId</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>Description</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>Order</Name>
+			<Label>@AAXBlindReceiving:ProfileGroupOrder</Label>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>OrderStart</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>PurchPoolId</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>ApprovalHandling</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>BillToMethod</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>Lines</Name>
+			<Label>@AAXBlindReceiving:ProfileGroupLines</Label>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>ItemRule</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>Pricing</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>RefuseCatchWeight</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>Receiving</Name>
+			<Label>@AAXBlindReceiving:ProfileGroupReceiving</Label>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>RegistrationTiming</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+	</FieldGroups>
+	<Fields>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldString">
+			<Name>ProfileId</Name>
+			<AllowEdit>No</AllowEdit>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>AAXBlindReceiptProfileId</ExtendedDataType>
+			<HelpText>@AAXBlindReceiving:ProfileIdKeyHelp</HelpText>
+			<Mandatory>Yes</Mandatory>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldString">
+			<Name>Description</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>Description</ExtendedDataType>
+			<HelpText>@AAXBlindReceiving:ProfileDescriptionHelp</HelpText>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>OrderStart</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXBlindReceiving:OrderStartHelp</HelpText>
+			<Label>@AAXBlindReceiving:OrderStart</Label>
+			<EnumType>AAXBlindReceiptOrderStart</EnumType>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>RegistrationTiming</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXBlindReceiving:RegistrationTimingHelp</HelpText>
+			<Label>@AAXBlindReceiving:RegistrationTiming</Label>
+			<EnumType>AAXBlindReceiptRegistrationTiming</EnumType>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>ItemRule</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXBlindReceiving:ItemRuleHelp</HelpText>
+			<Label>@AAXBlindReceiving:ItemRule</Label>
+			<EnumType>AAXBlindReceiptItemRule</EnumType>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>Pricing</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXBlindReceiving:PricingHelp</HelpText>
+			<Label>@AAXBlindReceiving:Pricing</Label>
+			<EnumType>AAXBlindReceiptPricing</EnumType>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>BillToMethod</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXBlindReceiving:BillToMethodHelp</HelpText>
+			<Label>@AAXBlindReceiving:BillToMethod</Label>
+			<EnumType>AAXBlindReceiptBillToMethod</EnumType>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>ApprovalHandling</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXBlindReceiving:ApprovalHandlingHelp</HelpText>
+			<Label>@AAXBlindReceiving:ApprovalHandling</Label>
+			<EnumType>AAXBlindReceiptApprovalHandling</EnumType>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldString">
+			<Name>PurchPoolId</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>PurchPoolId</ExtendedDataType>
+			<HelpText>@AAXBlindReceiving:ProfilePurchPoolHelp</HelpText>
+			<Label>@AAXBlindReceiving:PurchPool</Label>
+			<Mandatory>Yes</Mandatory>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>RefuseCatchWeight</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>NoYesId</ExtendedDataType>
+			<HelpText>@AAXBlindReceiving:RefuseCatchWeightHelp</HelpText>
+			<Label>@AAXBlindReceiving:RefuseCatchWeight</Label>
+			<EnumType>NoYes</EnumType>
+		</AxTableField>
+	</Fields>
+	<FullTextIndexes />
+	<Indexes>
+		<AxTableIndex>
+			<Name>ProfileIdx</Name>
+			<AlternateKey>Yes</AlternateKey>
+			<Fields>
+				<AxTableIndexField>
+					<DataField>ProfileId</DataField>
+				</AxTableIndexField>
+			</Fields>
+		</AxTableIndex>
+		<AxTableIndex>
+			<Name>PurchPoolIdx</Name>
+			<AllowDuplicates>Yes</AllowDuplicates>
+			<Fields>
+				<AxTableIndexField>
+					<DataField>PurchPoolId</DataField>
+				</AxTableIndexField>
+			</Fields>
+		</AxTableIndex>
+	</Indexes>
+	<Mappings />
+	<Relations>
+		<AxTableRelation xmlns=""
+			i:type="AxTableRelationForeignKey">
+			<Name>PurchPool</Name>
+			<Cardinality>ZeroMore</Cardinality>
+			<EDTRelation>Yes</EDTRelation>
+			<RelatedTable>PurchPool</RelatedTable>
+			<RelatedTableCardinality>ExactlyOne</RelatedTableCardinality>
+			<RelationshipType>Association</RelationshipType>
+			<Constraints>
+				<AxTableRelationConstraint xmlns=""
+					i:type="AxTableRelationConstraintField">
+					<Name>PurchPoolId</Name>
+					<Field>PurchPoolId</Field>
+					<RelatedField>PurchPoolId</RelatedField>
+				</AxTableRelationConstraint>
+			</Constraints>
+			<Index>PurchPoolIdx</Index>
+		</AxTableRelation>
+	</Relations>
+	<StateMachines />
+</AxTable>

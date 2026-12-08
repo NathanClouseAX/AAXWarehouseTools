@@ -31,7 +31,7 @@ All three setup forms are under **Warehouse management > Setup > Mobile device**
 | **Default label** | Caption of the identity line on the device. Ships as *Item identity*; each menu item can override it. |
 | **Fallback behavior** | What the line does when no source in the profile resolves: **Hide** (default — the line is simply absent), **Item number** (show the released product number), or **Fixed text**. |
 | **Fallback text** | The text shown when Fallback behavior is *Fixed text*. |
-| **External item content** | What an external item number resolves to: **Identifier** (default), **Description**, or **Identifier and description**. Profile lines can override this per source. |
+| **External item content** | What an external item number resolves to: **Identifier** (default), **Description**, or **Identifier and description**. Profile lines can override this per source. A change takes effect on the next screen render; cached values never carry the old content. |
 | **Cache duration (minutes)** | How long a resolved value is reused before it is looked up again. Default 30. `0` disables caching (every screen render resolves fresh — not recommended on busy sites). |
 
 ## 4. Item identity profiles
@@ -39,7 +39,9 @@ All three setup forms are under **Warehouse management > Setup > Mobile device**
 A profile is an ordered list of identity sources. At render time the resolver walks the lines in sequence; what happens on a hit depends on the profile's **Resolution mode**:
 
 - **First hit** (default) — the first source that returns a value supplies the line; later lines are skipped.
-- **Concatenate** — every source that returns a value contributes, and the values are joined with the profile's **Separator** (ships as ` | `), for example `L102 | Golf Shirt - Black / M`. The fallback still applies only when *no* source resolves.
+- **Concatenate** — every source that returns a value contributes, and the values are joined with the profile's **Separator**, for example `L102 | Golf Shirt - Black / M`. The fallback still applies only when *no* source resolves.
+
+The separator ships as `|`. By default the resolver removes any spaces around what you type and puts exactly one space on each side, so `|`, ` |` and ` | ` all join as `A | B`, and a blank separator joins with a single space. Select **Use separator as typed** to join with the separator exactly as entered, with no padding (`#` gives `A#B`). Trailing spaces are not saved, so a separator used as typed can't end in a space; a leading space is kept.
 
 New lines get their **Sequence** automatically (the highest existing sequence plus ten, so lines can be inserted between existing ones); overtype it to reorder. Using the same source on two lines raises a warning on save — it is allowed, but a repeated source never adds a different value.
 
@@ -89,11 +91,11 @@ A work menu item that mixes sales and non-sales work classes shows *Customer*; i
 
 The line is injected into these screens when their menu item has an enabled setting:
 
-- **Work execution** (user directed, system directed, cluster picking, grouping, pick and pack) — the **pick** and **put** screens, including the screens that carry the target license plate prompt. Partner context is the sales order's **customer** when the work is sales work; other work types resolve without a partner (the external item number source is skipped, everything else works).
+- **Work execution** — work menu items with *Use existing work* = Yes that are user directed (including validated user directed), system directed, user or system grouping, cluster picking (user or system directed), or pick and pack; also when the work is opened from a work list. The line shows on the **pick** and **put** screens, including the screens that carry the target license plate prompt. Partner context is the sales order's **customer** when the work is sales work; other work types resolve without a partner (the external item number source is skipped, everything else works).
 - **Purchase order line receiving** and **purchase order item receiving** (including the *and locate* variants) — the item/quantity confirmation screens, with the purchase order's **vendor**.
-- **Load item receiving** — with the vendor when the load line traces to a purchase order.
+- **Load item receiving** (including *and locate*) — the same screens, with the vendor when the load line traces to a purchase order.
 
-Configuring any other menu item type (movement, counting, inquiries, …) has no effect in this version.
+Configuring any other menu item type has no effect in this version: movement and movement by template, counting and cycle count grouping, cluster put-away, transport loading, report as finished, kanban put, transfer order, license plate, mixed license plate and return order receiving (with or without *and locate*), inquiries, and so on. Several of these reach the same pick and put screens internally (the put step of an *and locate* receipt, the pick and put of movement by template) — a setting row on them still shows nothing.
 
 ## 6. Placing the line — Warehouse app field priority
 
@@ -102,6 +104,8 @@ The identity line participates in the standard **Warehouse app field priority** 
 1. Open **Warehouse management > Setup > Mobile device > Warehouse app field priority**. Opening the form registers the **Item identity** field automatically — no extra step.
 2. Find **Item identity** in the field list and assign it to the priority group directly below the Item field (its shipped default priority already places it near the item description).
 3. To make the line prominent on a specific step (large font, top of screen), promote it with the standard **step instructions / promoted fields** feature — no AAX setup involved.
+
+The field registers with input mode **Manual**: the line is a disabled, read-only display and never a scan target. If an earlier build registered it while the form was opened, the **Warehouse app field names** entry for *Item identity* may still show input mode *Scanning* (registration never overwrites an existing entry); set it to *Manual* there once.
 
 ## 7. Security
 
@@ -130,11 +134,11 @@ Import order matters: **profiles before profile lines and before menu item setti
 
 On **Item identity profiles**, the **Test resolution** action resolves a sample request without a device and lists every source in order with its outcome:
 
-- Enter an **Item number**, optionally a **Product dimension number** (an inventory dimension number carrying the variant's product dimensions), a **Partner context** and **Account**, and the **Profile** (defaulted from the selected profile). The **Account** lookup follows the partner context — it lists customers for *Customer*, vendors for *Vendor*, and the field is disabled while the context is *None*.
+- Enter an **Item number**, optionally a **Product dimension number** (an inventory dimension number carrying the variant's product dimensions), a **Partner context** and **Account**, and the **Profile** (defaulted from the selected profile). The dialog remembers your last inputs, the profile included; opened from a profile, that profile replaces the remembered one. The **Account** lookup follows the partner context — it lists customers for *Customer*, vendors for *Vendor*, and the field is disabled while the context is *None*.
 - The output shows one line per source — resolved value or the miss reason — followed by the winning source and value. This is exactly what the device would show, except Test resolution always bypasses the cache.
 
 ## 10. Behavior guarantees
 
 - **Non-intrusive**: feature off or menu item unconfigured means unchanged standard screens; no standard table gets AAX data.
 - **Never blocks the flow**: the line is read-only, is ignored by input-completeness logic, and every resolution error is swallowed — the worst case is an absent line.
-- **Caching**: resolved values are cached per item, variant, partner, profile version, and language for the configured duration — not per warehouse, location, or license plate, which never affect the value. Editing a profile takes effect immediately (the version bump invalidates the cache); master-data changes (a new GTIN, a new external item number) appear when the cache entry expires — or immediately after you touch the profile.
+- **Caching**: resolved values are cached per item, variant, partner, profile version, *External item content* parameter, and language for the configured duration — not per warehouse, location, or license plate, which never affect the value. Editing a profile or the *External item content* parameter takes effect immediately (the cached values no longer match); master-data changes (a new GTIN, a new external item number) appear when the cache entry expires — or immediately after you touch the profile.

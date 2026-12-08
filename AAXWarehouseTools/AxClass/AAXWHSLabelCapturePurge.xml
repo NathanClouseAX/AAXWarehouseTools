@@ -80,14 +80,11 @@ public class AAXWHSLabelCapturePurge extends RunBaseBatch implements BatchRetrya
 				<Source><![CDATA[
     /// <summary>
     /// Deletes aged label preview attachments and their staging rows in every non-virtual company.
-    /// Removes only <c>LBLPREV</c> attachments and Done or Poison staging rows older than the
-    /// retention window, deleting each row in its own transaction.
+    /// Removes only <c>LBLPREV</c> attachments and Done or Poison staging rows older than each
+    /// company's retention window, deleting each row in its own transaction.
     /// </summary>
     private void cleanup()
     {
-        // The cutoff is computed once from the retention parameter
-        utcDateTime cutoff = DateTimeUtil::addDays(DateTimeUtil::utcNow(), -WHSParameters::find().aaxPreviewRetentionDays());
-
         DataArea dataArea;
 
         while select Id from dataArea
@@ -95,7 +92,11 @@ public class AAXWHSLabelCapturePurge extends RunBaseBatch implements BatchRetrya
         {
             changecompany(dataArea.Id)
             {
-                this.purgeCompany(cutoff);
+                // Read the parameters without find so no parameters record is created in the company
+                WHSParameters parameters;
+                select firstonly parameters;
+
+                this.purgeCompany(DateTimeUtil::addDays(DateTimeUtil::utcNow(), -parameters.aaxPreviewRetentionDays()));
             }
         }
     }
@@ -120,7 +121,9 @@ public class AAXWHSLabelCapturePurge extends RunBaseBatch implements BatchRetrya
                && docuRef.RefTableId      == tableNum(WHSWorkTable)
                && docuRef.createdDateTime <  _cutoff
         {
+            ttsbegin;
             docuRef.delete();
+            ttscommit;
         }
 
         // Only terminal staging rows are purged
@@ -129,7 +132,9 @@ public class AAXWHSLabelCapturePurge extends RunBaseBatch implements BatchRetrya
                 || staging.Status == AAXWHSLabelCaptureStatus::Poison)
                && staging.createdDateTime < _cutoff
         {
+            ttsbegin;
             staging.delete();
+            ttscommit;
         }
     }
 

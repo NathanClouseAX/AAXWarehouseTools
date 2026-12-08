@@ -1,0 +1,301 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptBillToTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the bill-to methods of the blind receipt profile: None skips the customer, FixedPerVendor
+/// offers the customers set up for the vendor, and LineOfBusiness isn't implemented in this package.
+/// Also tests that a customer or vendor in a bill-to mapping can't be deleted.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXBlindReceiptBillToTest extends AAXBlindReceiptTestBase
+{
+    private VendAccount vendAccount;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a vendor.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        vendAccount = this.newVendor();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>none_IsAvailableAndNotRequired</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The None method is available, needs no customer and offers none.
+    /// </summary>
+    [SysTestMethod]
+    public void none_IsAvailableAndNotRequired()
+    {
+        // When
+        AAXBlindReceiptBillToResolver resolver = AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::None);
+
+        // Then
+        this.assertTrue(AAXBlindReceiptBillToResolver::isAvailable(AAXBlindReceiptBillToMethod::None), 'None should be available.');
+        this.assertNotNull(resolver, 'None should have a resolver.');
+        this.assertFalse(resolver.isRequired(), 'None should not ask for a customer.');
+        this.assertEquals(0, conLen(resolver.candidates(vendAccount)), 'None should offer no customers.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fixedPerVendor_NoCustomer_HasNoCandidate</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// FixedPerVendor needs a customer, and a vendor without customers gets the supervisor message.
+    /// </summary>
+    [SysTestMethod]
+    public void fixedPerVendor_NoCustomer_HasNoCandidate()
+    {
+        // When
+        AAXBlindReceiptBillToResolver resolver = AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::FixedPerVendor);
+
+        // Then
+        this.assertTrue(resolver.isRequired(), 'FixedPerVendor should ask for a customer.');
+        this.assertEquals(0, conLen(resolver.candidates(vendAccount)), 'A vendor without customers should have no candidates.');
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrNoBillToCustomer", vendAccount), resolver.noCandidateError(vendAccount),
+            'The worker should be told to contact a supervisor.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fixedPerVendor_OneCustomer_HasOneCandidate</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor with one customer gets that customer, which the device then uses without asking.
+    /// </summary>
+    [SysTestMethod]
+    public void fixedPerVendor_OneCustomer_HasOneCandidate()
+    {
+        // Given
+        CustAccount custAccount = this.newCustomer();
+        this.mapCustomer(custAccount);
+        this.mapCustomer(this.newCustomer(), this.newVendor());
+
+        // When
+        container candidates = AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::FixedPerVendor).candidates(vendAccount);
+
+        // Then
+        this.assertEquals(1, conLen(candidates), 'Only the vendor\'s customer should be offered.');
+        this.assertEquals(custAccount, conPeek(candidates, 1), 'The vendor\'s customer should be offered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fixedPerVendor_TwoCustomers_HasBothInAccountOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor with two customers gets both, in account order, for the worker to pick from; a customer
+    /// blocked for all transactions is left out.
+    /// </summary>
+    [SysTestMethod]
+    public void fixedPerVendor_TwoCustomers_HasBothInAccountOrder()
+    {
+        // Given
+        CustAccount first   = this.newCustomer();
+        CustAccount second  = this.newCustomer();
+        CustAccount blocked = this.newCustomer();
+
+        this.mapCustomer(second);
+        this.mapCustomer(first);
+        this.mapCustomer(blocked);
+
+        ttsbegin;
+        CustTable custTable = CustTable::find(blocked, true);
+        custTable.Blocked = CustVendorBlocked::All;
+        custTable.update();
+        ttscommit;
+
+        // When
+        container candidates = AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::FixedPerVendor).candidates(vendAccount);
+
+        // Then
+        this.assertEquals(2, conLen(candidates), 'Both open customers should be offered.');
+        this.assertEquals(first < second ? first : second, conPeek(candidates, 1), 'The customers should be in account order.');
+        this.assertEquals(first < second ? second : first, conPeek(candidates, 2), 'The customers should be in account order.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineOfBusiness_IsNotAvailable</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// LineOfBusiness has no implementation in this package, so it isn't available and a profile using
+    /// it gets a warning.
+    /// </summary>
+    [SysTestMethod]
+    public void lineOfBusiness_IsNotAvailable()
+    {
+        // Given
+        AAXBlindReceiptProfile profile;
+        profile.initValue();
+        profile.ProfileId    = 'AAXLOB';
+        profile.PurchPoolId  = AAXBlindReceiptTestBase::BlindPool;
+        profile.BillToMethod = AAXBlindReceiptBillToMethod::LineOfBusiness;
+
+        // When / Then
+        this.assertFalse(AAXBlindReceiptBillToResolver::isAvailable(AAXBlindReceiptBillToMethod::LineOfBusiness), 'LineOfBusiness should not be available.');
+        this.assertNull(AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::LineOfBusiness), 'LineOfBusiness should have no resolver.');
+
+        int infologStart = infologLine();
+        this.assertTrue(profile.validateWrite(), 'The profile should still save, as an extension can add the method later.');
+        this.assertTrue(strContains(this.infologText(infologStart), strFmt("@AAXBlindReceiving:WarnBillToUnavailable", profile.BillToMethod, profile.ProfileId)),
+            'Saving the profile should warn that the method isn\'t available.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applyToOrder_FixedPerVendor_SetsCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// FixedPerVendor puts the customer on the order; None leaves the order alone.
+    /// </summary>
+    [SysTestMethod]
+    public void applyToOrder_FixedPerVendor_SetsCustomer()
+    {
+        // Given
+        CustAccount custAccount = this.newCustomer();
+        PurchTable  fixedOrder;
+        PurchTable  noneOrder;
+
+        // When
+        AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::FixedPerVendor).applyToOrder(fixedOrder, custAccount);
+        AAXBlindReceiptBillToResolver::newMethod(AAXBlindReceiptBillToMethod::None).applyToOrder(noneOrder, custAccount);
+
+        // Then
+        this.assertEquals(custAccount, fixedOrder.AAXBlindReceiptCustAccount, 'The customer should be set on the order.');
+        this.assertEquals('', noneOrder.AAXBlindReceiptCustAccount, 'None should not set a customer.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerDelete_Mapped_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A customer set up as a bill-to customer of a vendor can't be deleted: the restricted delete
+    /// action of the mapping refuses it with the standard message, and the mapping stays.
+    /// </summary>
+    [SysTestMethod]
+    public void customerDelete_Mapped_IsRefused()
+    {
+        // Given
+        CustAccount custAccount = this.newCustomer();
+        this.mapCustomer(custAccount);
+
+        // When
+        int     infologStart = infologLine();
+        boolean canDelete    = CustTable::find(custAccount).validateDelete();
+        str     messages     = this.infologText(infologStart);
+
+        // Then
+        this.assertFalse(canDelete, 'A mapped customer should not be deletable.');
+        this.assertTrue(strContains(messages, tableId2PName(tableNum(AAXBlindReceiptVendCustomer))),
+            strFmt('The standard message should name the bill-to mapping. Messages: %1', messages));
+        this.assertTrue(AAXBlindReceiptVendCustomer::exist(vendAccount, custAccount), 'The mapping should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorDelete_Mapped_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor with a bill-to customer can't be deleted either, until the mapping is removed.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorDelete_Mapped_IsRefused()
+    {
+        // Given
+        this.mapCustomer(this.newCustomer());
+
+        // When
+        int     infologStart = infologLine();
+        boolean canDelete    = VendTable::find(vendAccount).validateDelete();
+        str     messages     = this.infologText(infologStart);
+
+        // Then
+        this.assertFalse(canDelete, 'A vendor with a bill-to customer should not be deletable.');
+        this.assertTrue(strContains(messages, tableId2PName(tableNum(AAXBlindReceiptVendCustomer))),
+            strFmt('The standard message should name the bill-to mapping. Messages: %1', messages));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerDelete_Unmapped_Deletes</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A customer that is no vendor's bill-to customer passes the delete check and is deleted, while
+    /// another customer's mapping is untouched.
+    /// </summary>
+    [SysTestMethod]
+    public void customerDelete_Unmapped_Deletes()
+    {
+        // Given
+        CustAccount mapped   = this.newCustomer();
+        CustAccount unmapped = this.newCustomer();
+        this.mapCustomer(mapped);
+
+        // When
+        int       infologStart = infologLine();
+        CustTable custTable    = CustTable::find(unmapped, true);
+        boolean   canDelete    = custTable.validateDelete();
+
+        this.assertTrue(canDelete, strFmt('An unmapped customer should be deletable. Messages: %1', this.infologText(infologStart)));
+
+        ttsbegin;
+        custTable.delete();
+        ttscommit;
+
+        // Then
+        this.assertFalse(CustTable::exist(unmapped), 'The customer should be deleted.');
+        this.assertTrue(AAXBlindReceiptVendCustomer::exist(vendAccount, mapped), 'Another customer\'s mapping should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mapCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a customer as a bill-to customer of a vendor.
+    /// </summary>
+    /// <param name = "_custAccount">The customer.</param>
+    /// <param name = "_vendAccount">The vendor; the test vendor by default.</param>
+    private void mapCustomer(CustAccount _custAccount, VendAccount _vendAccount = vendAccount)
+    {
+        AAXBlindReceiptVendCustomer vendCustomer;
+
+        ttsbegin;
+        vendCustomer.VendAccount = _vendAccount;
+        vendCustomer.CustAccount = _custAccount;
+        vendCustomer.insert();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

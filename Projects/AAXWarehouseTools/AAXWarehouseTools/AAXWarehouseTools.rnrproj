@@ -108,6 +108,11 @@
       <Name>WHSParameters_AAXWarehouseTools_Extension</Name>
       <Link>Classes\WHSParameters_AAXWarehouseTools_Extension</Link>
     </Content>
+    <Content Include="AxClass\WHSParametersForm_AAXWarehouseTools_Extension">
+      <SubType>Content</SubType>
+      <Name>WHSParametersForm_AAXWarehouseTools_Extension</Name>
+      <Link>Classes\WHSParametersForm_AAXWarehouseTools_Extension</Link>
+    </Content>
     <Content Include="AxClass\WhsDocumentRouting_AAXWarehouseTools_Extension">
       <SubType>Content</SubType>
       <Name>WhsDocumentRouting_AAXWarehouseTools_Extension</Name>
@@ -122,6 +127,11 @@
       <SubType>Content</SubType>
       <Name>WhsLicensePlateLabelBuild_AAXWarehouseTools_Extension</Name>
       <Link>Classes\WhsLicensePlateLabelBuild_AAXWarehouseTools_Extension</Link>
+    </Content>
+    <Content Include="AxClass\WHSWorkExecuteDisplay_AAXWHSLabelCapture_Extension">
+      <SubType>Content</SubType>
+      <Name>WHSWorkExecuteDisplay_AAXWHSLabelCapture_Extension</Name>
+      <Link>Classes\WHSWorkExecuteDisplay_AAXWHSLabelCapture_Extension</Link>
     </Content>
     <Content Include="AxEdt\AAXWHSZplCaptured">
       <SubType>Content</SubType>

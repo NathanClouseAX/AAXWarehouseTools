@@ -1,0 +1,379 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptOrderService</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Creates, confirms and cancels the purchase orders that a mobile worker creates on the device for
+/// Blind PO receiving, the standard way, as set up on the blind receipt profile.
+/// </summary>
+public final class AAXBlindReceiptOrderService
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>vendorError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds why a worker cannot create a purchase order for a vendor. The vendor must exist, must not
+    /// be on hold for purchase orders, as the standard purchase order checks, and must have an item
+    /// that the item rule of the profile allows.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <param name = "_vendAccount">The vendor the worker scanned or keyed.</param>
+    /// <returns>The message to show the worker, or an empty string when the vendor can be used.</returns>
+    public static str vendorError(AAXBlindReceiptProfile _profile, VendAccount _vendAccount)
+    {
+        if (!_vendAccount || !VendTable::exist(_vendAccount))
+        {
+            return strFmt("@AAXBlindReceiving:ErrVendorNotFound", _vendAccount);
+        }
+
+        // The hold check of PurchTable.checkAccount, without its infolog warning
+        CustVendorBlocked blocked = VendTable::blocked(_vendAccount);
+
+        if ((blocked == CustVendorBlocked::All || blocked == CustVendorBlocked::PurchOrder)
+            && !VendTable::isVendReleaseDateExpired(_vendAccount))
+        {
+            return strFmt("@SYS22005", _vendAccount, blocked);
+        }
+
+        // A rule that can't be used is a setup error, not a vendor without items
+        str setupError = AAXBlindReceiptItemRuleCheck::setupError(_profile);
+
+        if (setupError)
+        {
+            return setupError;
+        }
+
+        if (!AAXBlindReceiptItemRuleCheck::vendorHasItems(_profile, _vendAccount))
+        {
+            return strFmt("@AAXBlindReceiving:ErrVendorNoItems", _vendAccount);
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a purchase order for a vendor at the worker's warehouse, initialized from the vendor as
+    /// the standard create order does, in the pool of the profile, billed to the customer the worker
+    /// chose, and without change management when the profile skips it, so it starts approved and can
+    /// be confirmed right away.
+    /// </summary>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <param name = "_warehouse">The worker's warehouse.</param>
+    /// <param name = "_custAccount">The bill-to customer; empty when the profile bills to no customer.</param>
+    /// <param name = "_userId">The mobile worker, recorded as the orderer when linked to a worker.</param>
+    /// <returns>The new purchase order.</returns>
+    /// <exception cref = "Exception::Error">The order can't be created.</exception>
+    public static PurchTable createOrder(
+        AAXBlindReceiptProfile  _profile,
+        VendAccount             _vendAccount,
+        InventLocationId        _warehouse,
+        CustAccount             _custAccount,
+        WHSUserId               _userId)
+    {
+        if (!_profile.RecId)
+        {
+            throw error("@AAXBlindReceiving:ErrNoProfile");
+        }
+
+        if (!_profile.PurchPoolId)
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrProfileNoPool", _profile.ProfileId));
+        }
+
+        InventLocation inventLocation = InventLocation::find(_warehouse);
+
+        if (!inventLocation.AAXBlindReceiptEnabled)
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrNotEnabled", _warehouse));
+        }
+
+        str vendorError = AAXBlindReceiptOrderService::vendorError(_profile, _vendAccount);
+
+        if (vendorError)
+        {
+            throw error(vendorError);
+        }
+
+        PurchTable purchTable;
+
+        ttsbegin;
+
+        // As PurchCreateOrderFromVendor: type defaults, then everything the vendor brings
+        purchTable.initValue(PurchaseType::Purch);
+        purchTable.OrderAccount = _vendAccount;
+        purchTable.transferOrderAccount_server(true);
+
+        // The worker's site and warehouse, with the delivery address and dates they default
+        purchTable.InventSiteId = inventLocation.InventSiteId;
+        purchTable.modifiedField(fieldNum(PurchTable, InventSiteId));
+        purchTable.InventLocationId = inventLocation.InventLocationId;
+        purchTable.modifiedField(fieldNum(PurchTable, InventLocationId));
+
+        purchTable.PurchPoolId = _profile.PurchPoolId;
+
+        if (_custAccount)
+        {
+            AAXBlindReceiptBillToResolver resolver = AAXBlindReceiptBillToResolver::newMethod(_profile.BillToMethod);
+
+            if (resolver)
+            {
+                resolver.applyToOrder(purchTable, _custAccount);
+            }
+        }
+
+        // Only orders created on the device skip it, even when the vendor has change management on;
+        // before insert, so insert starts the order approved instead of as a draft
+        if (_profile.ApprovalHandling == AAXBlindReceiptApprovalHandling::SkipChangeManagement)
+        {
+            purchTable.ChangeRequestRequired = NoYes::No;
+        }
+
+        // The mobile worker placed the order, not the account the device runs as
+        HcmWorkerRecId worker = WHSWorker::find(WHSWorkUser::find(_userId).Worker).Worker;
+
+        if (worker)
+        {
+            purchTable.WorkerPurchPlacer = worker;
+        }
+
+        purchTable.PurchId = NumberSeq::newGetNum(PurchParameters::numRefPurchId()).num();
+
+        if (!purchTable.validateWrite())
+        {
+            // Order creation was canceled; the abort also returns the number
+            throw error("@SYS23020");
+        }
+
+        purchTable.insert();
+
+        ttscommit;
+
+        return purchTable;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirmOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Confirms a purchase order with the standard purchase order confirmation. When it fails, the
+    /// order stays open and the message the system gave is returned. Call it outside a transaction,
+    /// so the failure can be caught.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order to confirm.</param>
+    /// <returns>An empty string when the order is confirmed; otherwise, the message to show the worker.</returns>
+    public static str confirmOrder(PurchId _purchId)
+    {
+        PurchTable purchTable = PurchTable::find(_purchId);
+
+        if (!purchTable)
+        {
+            return strFmt("@AAXBlindReceiving:ErrOrderNotFound", _purchId);
+        }
+
+        if (purchTable.isDocumentConfirmed())
+        {
+            return '';
+        }
+
+        // The standard confirmation skips an unapproved order without a message
+        if (purchTable.ChangeRequestRequired
+            && purchTable.DocumentState != VersioningDocumentState::Approved
+            && purchTable.DocumentState != VersioningDocumentState::InExternalReview)
+        {
+            return strFmt("@AAXBlindReceiving:ErrConfirmNeedsApproval", _purchId);
+        }
+
+        int startInfologLine = infologLine();
+
+        try
+        {
+            AAXBlindReceiptOrderService::runConfirmation(purchTable);
+        }
+        catch
+        {
+            // The order stays open; the infolog says why
+        }
+
+        if (PurchTable::find(_purchId).isDocumentConfirmed())
+        {
+            return '';
+        }
+
+        str message = WHSWorkExecuteDisplay::parseInfoLogForErrorString(startInfologLine + 1);
+
+        return message ? message : strFmt("@AAXBlindReceiving:ErrConfirmFailed", _purchId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>runConfirmation</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the standard purchase order confirmation for all lines of an order, without printing.
+    /// </summary>
+    /// <param name = "_purchTable">The purchase order to confirm.</param>
+    public static void runConfirmation(PurchTable _purchTable)
+    {
+        PurchFormLetter confirmation = PurchFormLetter_PurchOrder::newPurchOrder();
+        confirmation.parmLoadFromSysLastValue(false);
+        confirmation.parmCallerTable(_purchTable);
+        confirmation.purchTable(_purchTable);
+        confirmation.transDate(DateTimeUtil::getSystemDate(DateTimeUtil::getUserPreferredTimeZone()));
+        confirmation.specQty(PurchUpdate::All);
+        confirmation.proforma(NoYes::No);
+        confirmation.printFormLetter(NoYes::No);
+        confirmation.usePrintManagement(false);
+        confirmation.printout(Printout::Current);
+        confirmation.chooseLines(true);
+        confirmation.runOperation();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes a blind receipt order the worker cancels before it is confirmed. Nothing may be
+    /// registered or received on it. Call it outside a transaction, so a failure can be caught.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order to cancel.</param>
+    /// <returns>An empty string when the order is deleted; otherwise, the message to show the worker.</returns>
+    public static str cancelOrder(PurchId _purchId)
+    {
+        PurchTable purchTable = PurchTable::find(_purchId);
+
+        if (!purchTable)
+        {
+            return strFmt("@AAXBlindReceiving:ErrOrderNotFound", _purchId);
+        }
+
+        // Never delete an order that isn't a blind receipt order
+        if (purchTable.PurchaseType != PurchaseType::Purch
+            || !AAXBlindReceiptOrder::isBlindReceiptPool(purchTable.PurchPoolId))
+        {
+            return strFmt("@AAXBlindReceiving:ErrNotBlindOrder", _purchId);
+        }
+
+        if (purchTable.isDocumentConfirmed() || VendPurchOrderJour::exist(_purchId))
+        {
+            return strFmt("@AAXBlindReceiving:ErrCancelConfirmed", _purchId);
+        }
+
+        PurchLine purchLine;
+
+        while select purchLine
+            where purchLine.PurchId   == _purchId
+               && purchLine.IsDeleted == NoYes::No
+        {
+            if (!AAXBlindReceiptLineCleanup::hasOnlyOrderedTransactions(purchLine))
+            {
+                return strFmt("@AAXBlindReceiving:ErrCancelRegistered", _purchId);
+            }
+        }
+
+        int     startInfologLine = infologLine();
+        boolean deleted;
+
+        try
+        {
+            ttsbegin;
+
+            purchTable = PurchTable::find(_purchId, true);
+
+            if (purchTable.validateDelete())
+            {
+                // Deletes the lines too
+                purchTable.delete();
+                deleted = true;
+            }
+
+            ttscommit;
+        }
+        catch
+        {
+            deleted = false;
+        }
+
+        if (deleted)
+        {
+            // After the commit: on-hand only shows the batches free once the lines are gone
+            AAXBlindReceiptLineCreator::deleteDeviceBatchesOfOrder(_purchId);
+
+            return '';
+        }
+
+        str message = WHSWorkExecuteDisplay::parseInfoLogForErrorString(startInfologLine + 1);
+
+        return message ? message : strFmt("@AAXBlindReceiving:ErrCancelFailed", _purchId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summaryLines</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the lines of a purchase order for the summary the worker checks before confirming.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order.</param>
+    /// <returns>A container holding one container per line, in line number order:
+    /// [LineNumber, ItemId, item name, product dimensions text, PurchQty, PurchUnit].</returns>
+    public static container summaryLines(PurchId _purchId)
+    {
+        container lines;
+        PurchLine purchLine;
+        InventDim inventDim;
+
+        while select LineNumber, ItemId, PurchQty, PurchUnit from purchLine
+            order by LineNumber
+            where purchLine.PurchId   == _purchId
+               && purchLine.IsDeleted == NoYes::No
+            join inventDim
+                where inventDim.InventDimId == purchLine.InventDimId
+        {
+            lines += [[
+                purchLine.LineNumber,
+                purchLine.ItemId,
+                InventTable::find(purchLine.ItemId).itemName(inventDim),
+                inventDim.preFix(InventDim::dimProductDimFieldList(), ', ', ': '),
+                purchLine.PurchQty,
+                purchLine.PurchUnit]];
+        }
+
+        return lines;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isConfirmed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a purchase order is confirmed.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order.</param>
+    /// <returns>True if the order's approval status is confirmed; otherwise, false.</returns>
+    public static boolean isConfirmed(PurchId _purchId)
+    {
+        return PurchTable::find(_purchId).isDocumentConfirmed();
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

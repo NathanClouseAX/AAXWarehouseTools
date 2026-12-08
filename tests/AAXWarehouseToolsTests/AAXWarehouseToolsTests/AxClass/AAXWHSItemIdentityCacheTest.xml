@@ -1,0 +1,531 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityCacheTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the identity cache through the resolver: a cached value survives master data changes within
+/// the cache duration, a zero duration turns caching off, every profile or line edit and every change
+/// of the external item content parameter invalidates at once, misses are cached too, entries are kept apart per partner, variant and language, and a request
+/// that bypasses the cache, as Test resolution does, neither reads nor writes it.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityCacheTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId = 'AAXIDCACHE';
+    private const int                         Ttl       = 30;
+
+    private InventTable inventTable;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a plain item with a search name, a profile that resolves the search name, and a 30 minute cache.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        inventTable = this.plainItem('AAX Before');
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::SearchName);
+
+        this.setCacheTtl(Ttl);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renameSearchName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Changes the search name of an item, a master data change the cache doesn't see.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_searchName">The new search name.</param>
+    private void renameSearchName(ItemId _itemId, ItemNameAlias _searchName)
+    {
+        ttsbegin;
+        InventTable renamedItem = InventTable::find(_itemId, true);
+        renamedItem.NameAlias = _searchName;
+        renamedItem.doUpdate();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveSearchName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves the test profile for the test item, as the device does.
+    /// </summary>
+    /// <returns>The resolved value.</returns>
+    private str resolveSearchName()
+    {
+        return this.resolveValue(ProfileId, inventTable.ItemId, InventDim::inventDimIdBlank());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hit_MasterDataChange_ServesCachedValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Within the cache duration a master data change doesn't show; the cached value is served.
+    /// </summary>
+    [SysTestMethod]
+    public void hit_MasterDataChange_ServesCachedValue()
+    {
+        // Given
+        this.assertEquals('AAX Before', this.resolveSearchName(), 'The first resolution should read the search name.');
+
+        // When
+        this.renameSearchName(inventTable.ItemId, 'AAX After');
+
+        // Then
+        this.assertEquals('AAX Before', this.resolveSearchName(), 'The cached value should be served.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hit_CachedOutcome_KeepsTheSource</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A cached outcome keeps its found flag and source.
+    /// </summary>
+    [SysTestMethod]
+    public void hit_CachedOutcome_KeepsTheSource()
+    {
+        // Given
+        this.resolveSearchName();
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolve(this.newRequest(ProfileId, inventTable.ItemId, InventDim::inventDimIdBlank()));
+
+        // Then
+        this.assertTrue(result.parmFound(), 'The cached outcome should be found.');
+        this.assertEquals(AAXWHSItemIdentitySource::SearchName, result.parmSource(), 'The cached outcome should keep its source.');
+        this.assertEquals('AAX Before', result.parmValue(), 'The cached outcome should keep its value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>off_ZeroDuration_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A cache duration of zero resolves fresh on every request.
+    /// </summary>
+    [SysTestMethod]
+    public void off_ZeroDuration_ResolvesFresh()
+    {
+        // Given
+        this.setCacheTtl(0);
+        this.resolveSearchName();
+
+        // When
+        this.renameSearchName(inventTable.ItemId, 'AAX After');
+
+        // Then
+        this.assertEquals('AAX After', this.resolveSearchName(), 'Without caching the change should show at once.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>invalidation_ProfileHeaderEdit_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Any edit of the profile header invalidates the cached values of the profile at once.
+    /// </summary>
+    [SysTestMethod]
+    public void invalidation_ProfileHeaderEdit_ResolvesFresh()
+    {
+        // Given
+        this.resolveSearchName();
+        this.renameSearchName(inventTable.ItemId, 'AAX After');
+
+        // When
+        ttsbegin;
+        AAXWHSItemIdentityProfile profile = AAXWHSItemIdentityProfile::find(ProfileId, true);
+        profile.Description = 'Touched';
+        profile.update();
+        ttscommit;
+
+        // Then
+        this.assertEquals('AAX After', this.resolveSearchName(), 'The header edit should invalidate the cache.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>invalidation_LineInsert_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adding a line invalidates the cached values of the profile at once.
+    /// </summary>
+    [SysTestMethod]
+    public void invalidation_LineInsert_ResolvesFresh()
+    {
+        // Given
+        this.resolveSearchName();
+        this.renameSearchName(inventTable.ItemId, 'AAX After');
+
+        // When
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        // Then
+        this.assertEquals('AAX After', this.resolveSearchName(), 'The new line should invalidate the cache.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>invalidation_LineUpdate_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Editing a line invalidates the cached values of the profile at once.
+    /// </summary>
+    [SysTestMethod]
+    public void invalidation_LineUpdate_ResolvesFresh()
+    {
+        // Given
+        this.resolveSearchName();
+
+        // When
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine profileLine;
+        select forupdate firstonly profileLine
+            where profileLine.ProfileId == ProfileId;
+        profileLine.Source = AAXWHSItemIdentitySource::ItemNumber;
+        profileLine.update();
+        ttscommit;
+
+        // Then
+        this.assertEquals(inventTable.ItemId, this.resolveSearchName(), 'The edited line should resolve at once.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>invalidation_LineDelete_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deleting a line invalidates the cached values of the profile at once.
+    /// </summary>
+    [SysTestMethod]
+    public void invalidation_LineDelete_ResolvesFresh()
+    {
+        // Given
+        this.resolveSearchName();
+
+        // When
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine profileLine;
+        select forupdate firstonly profileLine
+            where profileLine.ProfileId == ProfileId;
+        profileLine.delete();
+        ttscommit;
+
+        // Then
+        this.assertEquals('', this.resolveSearchName(), 'With the only line deleted nothing should resolve.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>invalidation_RecreatedProfile_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile deleted and created again under the same id, as a data management re-import does,
+    /// resolves through its new lines at once, not from the old profile's cached values.
+    /// </summary>
+    [SysTestMethod]
+    public void invalidation_RecreatedProfile_ResolvesFresh()
+    {
+        // Given
+        this.resolveSearchName();
+
+        // When
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine profileLine;
+        delete_from profileLine
+            where profileLine.ProfileId == ProfileId;
+        AAXWHSItemIdentityProfile profile;
+        delete_from profile
+            where profile.ProfileId == ProfileId;
+        ttscommit;
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        // Then
+        this.assertEquals(inventTable.ItemId, this.resolveSearchName(), 'The re-created profile should not serve the old profile\'s cached value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>miss_IsCachedToo</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A miss is cached as well: data that appears within the cache duration doesn't show.
+    /// </summary>
+    [SysTestMethod]
+    public void miss_IsCachedToo()
+    {
+        // Given
+        InventTable unnamed = this.plainItem();
+        this.assertEquals('', this.resolveValue(ProfileId, unnamed.ItemId, InventDim::inventDimIdBlank()), 'The item has no search name yet.');
+
+        // When
+        this.renameSearchName(unnamed.ItemId, 'AAX Late');
+
+        // Then
+        this.assertEquals('', this.resolveValue(ProfileId, unnamed.ItemId, InventDim::inventDimIdBlank()), 'The cached miss should be served.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>key_Partner_KeepsEntriesApart</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Entries are kept per partner account: a cached value for one customer is never served to another.
+    /// </summary>
+    [SysTestMethod]
+    public void key_Partner_KeepsEntriesApart()
+    {
+        // Given
+        CustAccount firstCustomer  = this.newCustomer();
+        CustAccount secondCustomer = this.newCustomer();
+        this.createProfile('AAXIDCEXT');
+        this.addLine('AAXIDCEXT', AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, firstCustomer, inventTable.ItemId, '', 'FIRST-NO');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, secondCustomer, inventTable.ItemId, '', 'SECOND-NO');
+
+        // When
+        str firstValue  = this.resolveValue('AAXIDCEXT', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, firstCustomer);
+        str secondValue = this.resolveValue('AAXIDCEXT', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, secondCustomer);
+
+        // Then
+        this.assertEquals('FIRST-NO', firstValue, 'The first customer should get its number.');
+        this.assertEquals('SECOND-NO', secondValue, 'The second customer should not get the first customer\'s cached number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>key_Variant_KeepsEntriesApart</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Entries are kept per variant.
+    /// </summary>
+    [SysTestMethod]
+    public void key_Variant_KeepsEntriesApart()
+    {
+        // Given
+        InventTable variant = this.variantItem();
+        this.createProfile('AAXIDCVAR');
+        this.addLine('AAXIDCVAR', AAXWHSItemIdentitySource::ItemNumber, NoYes::Yes);
+
+        // When
+        str smallRed   = this.resolveValue('AAXIDCVAR', variant.ItemId, this.productDimId(SizeSmall, ColorRed));
+        str largeBlack = this.resolveValue('AAXIDCVAR', variant.ItemId, this.productDimId(SizeLarge, ColorBlack));
+
+        // Then
+        this.assertEquals(strFmt('%1 - %2 / %3', variant.ItemId, SizeSmall, ColorRed), smallRed, 'Small/Red should resolve its own summary.');
+        this.assertEquals(strFmt('%1 - %2 / %3', variant.ItemId, SizeLarge, ColorBlack), largeBlack, 'Large/Black should not get Small/Red\'s cached value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>key_StorageDimensions_ShareOneEntry</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The same variant at another location is served from the same entry: storage dimensions don't key it.
+    /// </summary>
+    [SysTestMethod]
+    public void key_StorageDimensions_ShareOneEntry()
+    {
+        // Given
+        InventTable    variant        = this.variantItem();
+        InventLocation inventLocation = whs.warehouses().whs();
+        this.createProfile('AAXIDCLOC');
+        this.addLine('AAXIDCLOC', AAXWHSItemIdentitySource::SearchName);
+        this.renameSearchName(variant.ItemId, 'AAX Variant Before');
+        this.resolveValue('AAXIDCLOC', variant.ItemId, this.storageDimId(SizeSmall, ColorRed, whs.locations(inventLocation).bulk()));
+
+        // When
+        this.renameSearchName(variant.ItemId, 'AAX Variant After');
+        str otherLocation = this.resolveValue('AAXIDCLOC', variant.ItemId, this.storageDimId(SizeSmall, ColorRed, whs.locations(inventLocation).stage()));
+
+        // Then
+        this.assertEquals('AAX Variant Before', otherLocation, 'Another location of the same variant should be served from the cache.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>key_Language_KeepsEntriesApart</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Entries are kept per language.
+    /// </summary>
+    [SysTestMethod]
+    public void key_Language_KeepsEntriesApart()
+    {
+        // Given
+        InventTable variant = this.variantItem();
+        this.setTranslation(this.variantRecId(variant, SizeSmall, ColorRed), 'fr', 'Casque rouge');
+        this.setTranslation(this.variantRecId(variant, SizeSmall, ColorRed), 'de', 'Kopfhoerer rot');
+        this.createProfile('AAXIDCLANG');
+        this.addLine('AAXIDCLANG', AAXWHSItemIdentitySource::VariantProductName);
+
+        AAXWHSItemIdentityRequest french = this.newRequest('AAXIDCLANG', variant.ItemId, this.productDimId(SizeSmall, ColorRed));
+        french.parmLanguageId('fr');
+        AAXWHSItemIdentityRequest german = this.newRequest('AAXIDCLANG', variant.ItemId, this.productDimId(SizeSmall, ColorRed));
+        german.parmLanguageId('de');
+
+        // When
+        str frenchValue = this.resolve(french).parmValue();
+        str germanValue = this.resolve(german).parmValue();
+
+        // Then
+        this.assertEquals('Casque rouge', frenchValue, 'French should resolve the French name.');
+        this.assertEquals('Kopfhoerer rot', germanValue, 'German should not get the cached French name.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>bypass_TestResolutionRequest_ResolvesFreshAndLeavesTheCache</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A request that doesn't use the cache, as Test resolution sends, resolves fresh while the device
+    /// keeps the cached value until it expires.
+    /// </summary>
+    [SysTestMethod]
+    public void bypass_TestResolutionRequest_ResolvesFreshAndLeavesTheCache()
+    {
+        // Given
+        this.resolveSearchName();
+        this.renameSearchName(inventTable.ItemId, 'AAX After');
+        AAXWHSItemIdentityRequest testRequest = this.newRequest(ProfileId, inventTable.ItemId, InventDim::inventDimIdBlank());
+        testRequest.parmUseCache(false);
+        testRequest.parmCollectTrace(true);
+
+        // When
+        str testValue   = this.resolve(testRequest).parmValue();
+        str deviceValue = this.resolveSearchName();
+
+        // Then
+        this.assertEquals('AAX After', testValue, 'The bypassing request should resolve fresh.');
+        this.assertEquals('AAX Before', deviceValue, 'The device should still be served the cached value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>bypass_FirstResolution_DoesNotStore</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A request that doesn't use the cache doesn't store its outcome either.
+    /// </summary>
+    [SysTestMethod]
+    public void bypass_FirstResolution_DoesNotStore()
+    {
+        // Given
+        AAXWHSItemIdentityRequest testRequest = this.newRequest(ProfileId, inventTable.ItemId, InventDim::inventDimIdBlank());
+        testRequest.parmUseCache(false);
+        this.resolve(testRequest);
+
+        // When
+        this.renameSearchName(inventTable.ItemId, 'AAX After');
+
+        // Then
+        this.assertEquals('AAX After', this.resolveSearchName(), 'Nothing should have been stored by the bypassing request.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>invalidation_ParameterEdit_ResolvesFresh</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Changing the external item content parameter takes effect at once: the parameter keys the cached
+    /// values, so the old content is never served after the change.
+    /// </summary>
+    [SysTestMethod]
+    public void invalidation_ParameterEdit_ResolvesFresh()
+    {
+        // Given
+        CustAccount custAccount = this.newCustomer();
+        this.createProfile('AAXIDCPAR');
+        this.addLine('AAXIDCPAR', AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-CABLE', 'Contoso cable');
+        str before = this.resolveValue('AAXIDCPAR', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // When
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::Description);
+        str changed = this.resolveValue('AAXIDCPAR', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::IdAndDescription);
+        str both = this.resolveValue('AAXIDCPAR', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // Then
+        this.assertEquals('CR-CABLE', before, 'The identifier should resolve first.');
+        this.assertEquals('Contoso cable', changed, 'The parameter change should show the description at once.');
+        this.assertEquals('CR-CABLE - Contoso cable', both, 'Each parameter change should show at once.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>key_ParameterValue_ServesItsOwnEntry</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Changing the external item content back serves the entry cached under that setting until it
+    /// expires, like any other cached value; master data changes still wait for the cache duration.
+    /// </summary>
+    [SysTestMethod]
+    public void key_ParameterValue_ServesItsOwnEntry()
+    {
+        // Given
+        CustAccount custAccount = this.newCustomer();
+        this.createProfile('AAXIDCPAR');
+        this.addLine('AAXIDCPAR', AAXWHSItemIdentitySource::ExternalItemNumber);
+        CustVendExternalItem externalItem = this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-CABLE', 'Contoso cable');
+        this.resolveValue('AAXIDCPAR', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        ttsbegin;
+        CustVendExternalItem renamedItem;
+        select forupdate renamedItem
+            where renamedItem.RecId == externalItem.RecId;
+        renamedItem.ExternalItemId = 'CR-CABLE-2';
+        renamedItem.update();
+        ttscommit;
+
+        // When
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::Description);
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::Id);
+        str value = this.resolveValue('AAXIDCPAR', inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // Then
+        this.assertEquals('CR-CABLE', value, 'The entry cached for the identifier should be served again.');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

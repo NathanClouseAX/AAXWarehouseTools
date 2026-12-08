@@ -1,0 +1,333 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityTestResolutionTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests what Test resolution shows: it resolves with the trace on and the cache off, exactly as its
+/// run method builds the request, and the trace lists every source in sequence with its value or miss
+/// reason, then the winner. The cases are the worked examples of the Test resolution guide. The dialog
+/// remembers its inputs, the profile included.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityTestResolutionTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId = 'AAXIDPARTNER';
+
+    private InventTable inventTable;
+    private CustAccount custAccount;
+    private CustAccount plainCustomer;
+    private VendAccount vendAccount;
+    private str         variantName;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up the guide's PARTNER profile (external item number, variant name with the dimension
+    /// summary, item number), a variant item, a customer and a vendor with numbers for Black/Large, and a
+    /// customer without numbers.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        inventTable   = this.variantItem();
+        custAccount   = this.newCustomer();
+        plainCustomer = this.newCustomer();
+        vendAccount   = this.newVendor();
+
+        variantName = 'AAX Wired Headset';
+        this.setTranslation(this.variantRecId(inventTable, SizeSmall, ColorRed), currentUserLanguage(), variantName);
+        this.setTranslation(this.variantRecId(inventTable, SizeLarge, ColorBlack), currentUserLanguage(), variantName);
+
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), 'CR-4471-BL');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, vendAccount, inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), 'FAB-HS200-BK-L');
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testResolution</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves the way Test resolution does: trace on, cache off, session language.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The product dimension number.</param>
+    /// <param name = "_partnerContext">The partner context.</param>
+    /// <param name = "_partnerAccount">The account.</param>
+    /// <returns>The outcome.</returns>
+    private AAXWHSItemIdentityResult testResolution(
+        ItemId                           _itemId,
+        InventDimId                      _inventDimId,
+        AAXWHSItemIdentityPartnerContext _partnerContext,
+        CustVendAC                       _partnerAccount)
+    {
+        AAXWHSItemIdentityRequest request = this.newRequest(ProfileId, _itemId, _inventDimId, _partnerContext, _partnerAccount);
+
+        request.parmUseCache(false);
+        request.parmCollectTrace(true);
+
+        return this.resolve(request);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Formats the dimension summary suffix of a size and color.
+    /// </summary>
+    /// <param name = "_sizeId">The size.</param>
+    /// <param name = "_colorId">The color.</param>
+    /// <returns>The suffix.</returns>
+    private str summary(str _sizeId, str _colorId)
+    {
+        return strFmt(' - %1 / %2', _sizeId, _colorId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerWithNumber_ExternalNumberWins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Black/Large for the customer with a number: the external item number wins at once.
+    /// </summary>
+    [SysTestMethod]
+    public void customerWithNumber_ExternalNumberWins()
+    {
+        // When
+        AAXWHSItemIdentityResult result = this.testResolution(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // Then
+        this.assertEquals(this.hitText(AAXWHSItemIdentitySource::ExternalItemNumber, 'CR-4471-BL') + '\n', this.traceText(result), 'The trace should show the external hit only.');
+        this.assertEquals(AAXWHSItemIdentitySource::ExternalItemNumber, result.parmSource(), 'The winning source should be the external item number.');
+        this.assertEquals('CR-4471-BL', result.parmValue(), 'The winning value should be the customer number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerWithoutNumber_VariantNameWins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Red/Small for a customer without numbers: the external line reports 'no external item record' and
+    /// the variant name with its summary wins.
+    /// </summary>
+    [SysTestMethod]
+    public void customerWithoutNumber_VariantNameWins()
+    {
+        // When
+        AAXWHSItemIdentityResult result = this.testResolution(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), AAXWHSItemIdentityPartnerContext::Customer, plainCustomer);
+
+        // Then
+        str expectedValue = variantName + this.summary(SizeSmall, ColorRed);
+        this.assertEquals(
+            this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no external item record') + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::VariantProductName, expectedValue) + '\n',
+            this.traceText(result),
+            'The trace should show the miss, then the variant hit.');
+        this.assertEquals(AAXWHSItemIdentitySource::VariantProductName, result.parmSource(), 'The winning source should be the variant name.');
+        this.assertEquals(expectedValue, result.parmValue(), 'The winning value should be the variant name with its summary.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendor_VendorNumberWins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Black/Large for the vendor: the vendor's number wins.
+    /// </summary>
+    [SysTestMethod]
+    public void vendor_VendorNumberWins()
+    {
+        // When
+        AAXWHSItemIdentityResult result = this.testResolution(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), AAXWHSItemIdentityPartnerContext::Vendor, vendAccount);
+
+        // Then
+        this.assertEquals('FAB-HS200-BK-L', result.parmValue(), 'The vendor number should win.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>noContext_ExternalSkipped_VariantNameWins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Black/Large without a partner context: the external line reports 'no partner context' and the
+    /// variant name wins.
+    /// </summary>
+    [SysTestMethod]
+    public void noContext_ExternalSkipped_VariantNameWins()
+    {
+        // When
+        AAXWHSItemIdentityResult result = this.testResolution(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), AAXWHSItemIdentityPartnerContext::None, '');
+
+        // Then
+        str expectedValue = variantName + this.summary(SizeLarge, ColorBlack);
+        this.assertEquals(
+            this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no partner context') + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::VariantProductName, expectedValue) + '\n',
+            this.traceText(result),
+            'The trace should show the skipped external line, then the variant hit.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>plainItem_ItemNumberWins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A plain item with a blank product dimension number: both earlier lines miss and the item number wins.
+    /// </summary>
+    [SysTestMethod]
+    public void plainItem_ItemNumberWins()
+    {
+        // Given
+        InventTable plain = this.plainItem();
+
+        // When
+        AAXWHSItemIdentityResult result = this.testResolution(plain.ItemId, '', AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // Then
+        this.assertEquals(
+            this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no external item record') + '\n'
+                + this.missText(AAXWHSItemIdentitySource::VariantProductName, 'no product dimensions') + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::ItemNumber, plain.ItemId) + '\n',
+            this.traceText(result),
+            'The trace should show both misses, then the item number.');
+        this.assertEquals(AAXWHSItemIdentitySource::ItemNumber, result.parmSource(), 'The winning source should be the item number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>staleDeviceCache_TestResolutionShowsCurrentValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// While the device serves a cached value, Test resolution shows the current one, which answers
+    /// "why does the device still show the old value".
+    /// </summary>
+    [SysTestMethod]
+    public void staleDeviceCache_TestResolutionShowsCurrentValue()
+    {
+        // Given
+        this.setCacheTtl(30);
+        str deviceBefore = this.resolveValue(ProfileId, inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        ttsbegin;
+        CustVendExternalItem externalItem;
+        select forupdate firstonly externalItem
+            where externalItem.ItemId           == inventTable.ItemId
+               && externalItem.CustVendRelation == custAccount;
+        externalItem.ExternalItemId = 'CR-4471-BLK';
+        externalItem.update();
+        ttscommit;
+
+        // When
+        str deviceAfter = this.resolveValue(ProfileId, inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+        str testValue   = this.testResolution(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), AAXWHSItemIdentityPartnerContext::Customer, custAccount).parmValue();
+
+        // Then
+        this.assertEquals('CR-4471-BL', deviceBefore, 'The device should first resolve the old number.');
+        this.assertEquals('CR-4471-BL', deviceAfter, 'The device should keep the cached number.');
+        this.assertEquals('CR-4471-BLK', testValue, 'Test resolution should show the current number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dialogClass_ItemNumberMissing_FailsValidation</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The Test resolution dialog refuses to run without an item number.
+    /// </summary>
+    [SysTestMethod]
+    public void dialogClass_ItemNumberMissing_FailsValidation()
+    {
+        // Given
+        Object testResolution = new DictClass(className2Id('AAXWHSItemIdentityTestResolution')).makeObject();
+        int    infologStart   = infologLine();
+
+        // When
+        boolean ok = testResolution.validate();
+
+        // Then
+        this.assertFalse(ok, 'Test resolution should require an item number.');
+        this.assertTrue(infologLine() > infologStart, 'The validation should explain the missing item number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dialogClass_LastInputs_RememberTheProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The remembered dialog inputs include the profile: what is unpacked packs again unchanged.
+    /// </summary>
+    [SysTestMethod]
+    public void dialogClass_LastInputs_RememberTheProfile()
+    {
+        // Given
+        Object    testResolution = new DictClass(className2Id('AAXWHSItemIdentityTestResolution')).makeObject();
+        container lastInputs     = [2, inventTable.ItemId, 'AAXDIM', AAXWHSItemIdentityPartnerContext::Vendor, vendAccount, ProfileId];
+
+        // When
+        boolean   unpacked = testResolution.unpack(lastInputs);
+        container packed   = testResolution.pack();
+
+        // Then
+        this.assertTrue(unpacked, 'The current version should unpack.');
+        this.assertEquals(con2Str(lastInputs), con2Str(packed), 'Every input, the profile included, should be remembered.');
+        this.assertEquals(ProfileId, conPeek(packed, 6), 'The profile should be remembered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dialogClass_Version1Inputs_UnpackWithoutProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Inputs remembered before the profile was packed still restore, with a blank profile, and an
+    /// unknown version is refused so the dialog starts from its defaults.
+    /// </summary>
+    [SysTestMethod]
+    public void dialogClass_Version1Inputs_UnpackWithoutProfile()
+    {
+        // Given
+        Object    testResolution = new DictClass(className2Id('AAXWHSItemIdentityTestResolution')).makeObject();
+        container version1       = [1, inventTable.ItemId, 'AAXDIM', AAXWHSItemIdentityPartnerContext::Customer, custAccount];
+
+        // When
+        boolean   unpacked = testResolution.unpack(version1);
+        container packed   = testResolution.pack();
+        boolean   unknown  = testResolution.unpack([99, 'AAXUNKNOWN']);
+
+        // Then
+        this.assertTrue(unpacked, 'Version 1 inputs should unpack.');
+        this.assertEquals(2, conPeek(packed, 1), 'The inputs should pack as the current version.');
+        this.assertEquals(inventTable.ItemId, conPeek(packed, 2), 'The item should be restored.');
+        this.assertEquals(custAccount, conPeek(packed, 5), 'The account should be restored.');
+        this.assertEquals('', conPeek(packed, 6), 'The profile should be blank.');
+        this.assertFalse(unknown, 'An unknown version should be refused.');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

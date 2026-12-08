@@ -22,12 +22,12 @@ Qty:             2 ea
 
 | Screen | The value is resolved for |
 |---|---|
-| Picking work — pick and put screens (including the target license plate screens) | The customer on the sales order, when the work is sales work |
+| Work execution — user directed, system directed, grouping, cluster picking, pick and pack (also opened from a work list): pick and put screens, including the target license plate screens | The customer on the sales order, when the work is sales work |
 | Purchase order line receiving — item/quantity confirmation | The vendor on the purchase order |
 | Purchase order item receiving — item/quantity confirmation | The vendor on the purchase order |
-| Load item receiving | The vendor, when the load line comes from a purchase order |
+| Load item receiving — item/quantity confirmation | The vendor, when the load line comes from a purchase order |
 
-Only menu items your administrator has configured show the line. Two workers on the same flow can see different captions (label override) but the same value.
+Only menu items your administrator has configured show the line, and only on these flows. Movement, movement by template, counting, transfer order, license plate and return order receiving, report as finished and kanban flows never show it, even though some of them use the same pick and put screens. Two workers on the same flow can see different captions (label override) but the same value.
 
 ## 3. What the value can be
 
@@ -44,7 +44,7 @@ The administrator defines an ordered chain. Normally the first source with a val
 
 An absent line is normal in three situations:
 
-- The menu item is not configured for item identity (most screens, by design).
+- The menu item is not configured for item identity, or its flow is not one listed in section 2 (most screens, by design).
 - Nothing in the chain resolved and the fallback is *Hide* — for example, external-number-only sites picking an item this customer has no number for.
 - The item is not known yet on the current screen (the line appears once the item is identified).
 
@@ -66,7 +66,7 @@ Winning source: Variant product name. Value: Wired Headset - Small / Red
 
 (USMF: item W0001, the Red/Small variant's product dimension number, context *Customer*, account US-003 — a customer with no external item descriptions.)
 
-The device shows exactly this winning value for the same inputs. Test resolution always resolves fresh (no cache), so it also answers "why does the device still show the old value" — see the next section.
+The dialog remembers your last item, dimensions, context and account; the profile is always the one you opened it from. The device shows exactly this winning value for the same inputs. Test resolution always resolves fresh (no cache), so it also answers "why does the device still show the old value" — see the next section.
 
 ## 6. Troubleshooting
 
@@ -75,8 +75,8 @@ The device shows exactly this winning value for the same inputs. Test resolution
 | The line never appears anywhere | **Item identity parameters** — is *Enable item identity display* on? |
 | The line is missing on one menu item | **Item identity menu item settings** — does the menu item have a row, and is it *Enabled* with a profile? Is the fallback *Hide* while nothing resolves (run Test resolution to see the per-source misses)? |
 | The line shows the item number instead of the expected identity | The expected source missed — Test resolution shows why (no external item record for *that* partner, item has no product dimensions, empty search name, …). Also check the chain order: an earlier source may be winning. |
-| The external item number never shows | External numbers need a partner. Movement-style flows have none, and non-sales work resolves without a customer — the source is skipped there by design. On picking, confirm the work belongs to a sales order. |
-| A new GTIN / external number / renamed variant does not show yet | Resolved values are cached (default 30 minutes). Wait out the cache duration, or make any edit to the profile — that takes effect immediately. |
+| The external item number never shows | External numbers need a partner. Non-sales work (put-away, replenishment, transfer work) resolves without a customer — the source is skipped there by design. On picking, confirm the work belongs to a sales order. |
+| A new GTIN / external number / renamed variant does not show yet | Resolved values are cached (default 30 minutes). Wait out the cache duration, or make any edit to the profile — that takes effect immediately. A change of the *External item content* parameter also shows at once. |
 | The line sits in the wrong place on the screen | Placement is standard **Warehouse app field priority** setup, not AAX configuration — move the **Item identity** field there. |
 | The caption is wrong on one menu item | That menu item has a **Label override** in its setting row. |
 

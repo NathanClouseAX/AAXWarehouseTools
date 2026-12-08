@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxSecurityDuty xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptSetupMaintain</Name>
+	<Label>@AAXBlindReceiving:DutySetupMaintain</Label>
+	<Privileges>
+		<AxSecurityPrivilegeReference>
+			<Name>AAXBlindReceiptProfileMaintain</Name>
+		</AxSecurityPrivilegeReference>
+		<AxSecurityPrivilegeReference>
+			<Name>AAXBlindReceiptVendCustomerMaintain</Name>
+		</AxSecurityPrivilegeReference>
+	</Privileges>
+</AxSecurityDuty>

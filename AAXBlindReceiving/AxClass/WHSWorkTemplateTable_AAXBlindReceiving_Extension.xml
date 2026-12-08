@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>WHSWorkTemplateTable_AAXBlindReceiving_Extension</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Extension of the <c>WHSWorkTemplateTable</c> table for the AAXBlindReceiving model. Lets a menu item
+/// that receives one license plate per line use purchase order work templates.
+/// </summary>
+[ExtensionOf(tableStr(WHSWorkTemplateTable))]
+final class WHSWorkTemplateTable_AAXBlindReceiving_Extension
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>getValidWorkTransTypesForCreationProcess</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>getValidWorkTransTypesForCreationProcess</c> to allow purchase order work templates for
+    /// the license plate per line process, after the base implementation is called with <c>next</c>.
+    /// </summary>
+    /// <param name = "_workCreationProcess">The work creation process of the menu item.</param>
+    /// <returns>A set of <c>WHSWorkTransType</c> values.</returns>
+    public static Set getValidWorkTransTypesForCreationProcess(WHSWorkCreationProcess _workCreationProcess)
+    {
+        Set ret = next getValidWorkTransTypesForCreationProcess(_workCreationProcess);
+
+        if (_workCreationProcess == WHSWorkCreationProcess::AAXBlindPOReceiptPerLine)
+        {
+            ret.add(WHSWorkTransType::Purch);
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

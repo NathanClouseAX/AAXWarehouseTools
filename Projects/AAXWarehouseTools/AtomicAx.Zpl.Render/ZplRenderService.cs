@@ -39,9 +39,15 @@ namespace AtomicAx.Zpl.Render
         private static readonly Regex LabelLengthRegex = new Regex(
             @"\^LL(?<dots>\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+        // One ^XA…^XZ label block
+        private static readonly Regex LabelBlockRegex = new Regex(
+            @"\^XA(?<body>.*?)\^XZ", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Singleline);
+
         /// <summary>
         /// Renders one PNG per ^XA…^XZ label block in the supplied ZPL. When no explicit size is
-        /// supplied, the label width and height are parsed from the ^PW and ^LL commands.
+        /// supplied, each block is sized by its own ^PW and ^LL commands; a block that declares no
+        /// size keeps the size of the block before it, as a printer keeps its settings, and the first
+        /// blocks use the first size declared anywhere in the ZPL.
         /// </summary>
         /// <param name="zpl">The ZPL to render.</param>
         /// <param name="dpmm">The print density in dots per millimeter; must be positive.</param>
@@ -63,34 +69,28 @@ namespace AtomicAx.Zpl.Render
                     "Print density (dpmm) was not supplied; the caller must provide a positive value.");
             }
 
-            // Explicit dimensions win, otherwise parse ^PW and ^LL
-            if (widthMm <= 0 || heightMm <= 0)
+            // Explicit dimensions win, otherwise the first declared size is the default
+            int firstWidthDots = 0;
+            int firstLengthDots = 0;
+
+            if (widthMm <= 0 && !TryParseFirst(PrintWidthRegex, zpl, out firstWidthDots))
             {
-                int widthDots;
-                int lengthDots;
-
-                if (!TryParseFirst(PrintWidthRegex, zpl, out widthDots))
-                {
-                    throw new ZplDimensionsMissingException(
-                        "Label width could not be determined: no widthMm supplied and no ^PW command found in the ZPL.");
-                }
-
-                if (!TryParseFirst(LabelLengthRegex, zpl, out lengthDots))
-                {
-                    throw new ZplDimensionsMissingException(
-                        "Label height could not be determined: no heightMm supplied and no ^LL command found in the ZPL.");
-                }
-
-                if (widthMm <= 0)
-                {
-                    widthMm = (double)widthDots / dpmm;
-                }
-
-                if (heightMm <= 0)
-                {
-                    heightMm = (double)lengthDots / dpmm;
-                }
+                throw new ZplDimensionsMissingException(
+                    "Label width could not be determined: no widthMm supplied and no ^PW command found in the ZPL.");
             }
+
+            if (heightMm <= 0 && !TryParseFirst(LabelLengthRegex, zpl, out firstLengthDots))
+            {
+                throw new ZplDimensionsMissingException(
+                    "Label height could not be determined: no heightMm supplied and no ^LL command found in the ZPL.");
+            }
+
+            IList<double[]> blockSizes = ResolveBlockSizes(zpl, dpmm, widthMm, heightMm, firstWidthDots, firstLengthDots);
+            double[] defaultSize =
+            {
+                widthMm > 0 ? widthMm : (double)firstWidthDots / dpmm,
+                heightMm > 0 ? heightMm : (double)firstLengthDots / dpmm
+            };
 
             try
             {
@@ -107,10 +107,17 @@ namespace AtomicAx.Zpl.Render
                 List<byte[]> rendered = new List<byte[]>();
                 if (analyzeInfo != null && analyzeInfo.LabelInfos != null)
                 {
-                    foreach (LabelInfo labelInfo in analyzeInfo.LabelInfos)
+                    List<LabelInfo> labelInfos = analyzeInfo.LabelInfos.ToList();
+
+                    // Per-block sizes apply only when the blocks line up with the analyzed labels
+                    bool perBlock = labelInfos.Count == blockSizes.Count;
+
+                    for (int i = 0; i < labelInfos.Count; i++)
                     {
+                        double[] size = perBlock ? blockSizes[i] : defaultSize;
+
                         // One PNG per ^XA…^XZ block
-                        rendered.Add(drawer.Draw(labelInfo.ZplElements, widthMm, heightMm, dpmm));
+                        rendered.Add(drawer.Draw(labelInfos[i].ZplElements, size[0], size[1], dpmm));
                     }
                 }
 
@@ -472,6 +479,76 @@ namespace AtomicAx.Zpl.Render
 
                 return true; // uniform color → blank
             }
+        }
+
+        /// <summary>
+        /// Resolves the render size of each ^XA…^XZ block. Explicit dimensions apply to every block;
+        /// otherwise a block uses the last ^PW or ^LL it declares, then the size of the block before it,
+        /// then the first size declared anywhere in the ZPL.
+        /// </summary>
+        /// <param name="zpl">The ZPL to scan.</param>
+        /// <param name="dpmm">The print density in dots per millimeter; positive.</param>
+        /// <param name="widthMm">The explicit width in millimeters, or 0.</param>
+        /// <param name="heightMm">The explicit height in millimeters, or 0.</param>
+        /// <param name="firstWidthDots">The first ^PW in the ZPL, used before any block declares one.</param>
+        /// <param name="firstLengthDots">The first ^LL in the ZPL, used before any block declares one.</param>
+        /// <returns>One width and height pair in millimeters per block, in order.</returns>
+        private static IList<double[]> ResolveBlockSizes(
+            string zpl, int dpmm, double widthMm, double heightMm, int firstWidthDots, int firstLengthDots)
+        {
+            List<double[]> sizes = new List<double[]>();
+            int widthDots = firstWidthDots;
+            int lengthDots = firstLengthDots;
+
+            foreach (Match block in LabelBlockRegex.Matches(zpl))
+            {
+                string body = block.Groups["body"].Value;
+                int declared;
+
+                // The printer keeps the last size it was given
+                if (TryParseLast(PrintWidthRegex, body, out declared))
+                {
+                    widthDots = declared;
+                }
+
+                if (TryParseLast(LabelLengthRegex, body, out declared))
+                {
+                    lengthDots = declared;
+                }
+
+                sizes.Add(new[]
+                {
+                    widthMm > 0 ? widthMm : (double)widthDots / dpmm,
+                    heightMm > 0 ? heightMm : (double)lengthDots / dpmm
+                });
+            }
+
+            return sizes;
+        }
+
+        /// <summary>
+        /// Parses the dot count from the last match of a dimension command in a ZPL block.
+        /// </summary>
+        /// <param name="regex">The ^PW or ^LL parser.</param>
+        /// <param name="zpl">The ZPL to search.</param>
+        /// <param name="dots">The parsed dot count, or 0 when not found.</param>
+        /// <returns>True if the command was found and parsed; otherwise false.</returns>
+        private static bool TryParseLast(Regex regex, string zpl, out int dots)
+        {
+            dots = 0;
+            bool found = false;
+
+            foreach (Match match in regex.Matches(zpl))
+            {
+                int value;
+                if (int.TryParse(match.Groups["dots"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                {
+                    dots = value;
+                    found = true;
+                }
+            }
+
+            return found;
         }
 
         /// <summary>

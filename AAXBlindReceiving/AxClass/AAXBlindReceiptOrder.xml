@@ -4,8 +4,9 @@
 	<SourceCode>
 		<Declaration><![CDATA[
 /// <summary>
-/// Provides the checks that decide whether a purchase order is a blind receipt order and whether
-/// the Blind PO receiving mobile flow may add lines to it.
+/// Provides the checks that decide whether a purchase order is a blind receipt order, which is an
+/// order in the purchase pool of a blind receipt profile, and whether the Blind PO receiving mobile
+/// flow may add lines to it.
 /// </summary>
 public final class AAXBlindReceiptOrder
 {
@@ -16,19 +17,17 @@ public final class AAXBlindReceiptOrder
 				<Name>isBlindReceiptPool</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Indicates whether a purchase pool is the blind receipt pool of a warehouse that has blind PO
-    /// receiving turned on.
+    /// Indicates whether a purchase pool marks blind receipt orders, because a blind receipt profile
+    /// uses it. When a warehouse is given, it must also have blind PO receiving turned on.
     /// </summary>
     /// <param name = "_purchPoolId">The purchase pool to check.</param>
-    /// <param name = "_inventLocationId">The warehouse whose setting applies.</param>
-    /// <returns>True if the pool marks blind receipt orders for the warehouse; otherwise, false.</returns>
-    public static boolean isBlindReceiptPool(PurchPoolId _purchPoolId, InventLocationId _inventLocationId)
+    /// <param name = "_inventLocationId">The warehouse whose setting applies; optional.</param>
+    /// <returns>True if the pool marks blind receipt orders; otherwise, false.</returns>
+    public static boolean isBlindReceiptPool(PurchPoolId _purchPoolId, InventLocationId _inventLocationId = '')
     {
-        InventLocation inventLocation = InventLocation::find(_inventLocationId);
-
-        return inventLocation.AAXBlindReceiptEnabled
-            && inventLocation.AAXBlindReceiptPurchPoolId
-            && _purchPoolId == inventLocation.AAXBlindReceiptPurchPoolId;
+        return _purchPoolId
+            && AAXBlindReceiptProfile::isBlindReceiptPool(_purchPoolId)
+            && (!_inventLocationId || InventLocation::find(_inventLocationId).AAXBlindReceiptEnabled);
     }
 
 ]]></Source>
@@ -40,10 +39,12 @@ public final class AAXBlindReceiptOrder
     /// Indicates whether a purchase order is a blind receipt order.
     /// </summary>
     /// <param name = "_purchTable">The purchase order to check.</param>
-    /// <returns>True if the order is in the blind receipt pool of its warehouse; otherwise, false.</returns>
+    /// <returns>True if the order is in the pool of a blind receipt profile and its warehouse has blind
+    /// PO receiving turned on; otherwise, false.</returns>
     public static boolean isBlindReceiptOrder(PurchTable _purchTable)
     {
-        return AAXBlindReceiptOrder::isBlindReceiptPool(_purchTable.PurchPoolId, _purchTable.InventLocationId);
+        return _purchTable.InventLocationId
+            && AAXBlindReceiptOrder::isBlindReceiptPool(_purchTable.PurchPoolId, _purchTable.InventLocationId);
     }
 
 ]]></Source>
@@ -53,25 +54,28 @@ public final class AAXBlindReceiptOrder
 				<Source><![CDATA[
     /// <summary>
     /// Finds why a worker cannot receive against a purchase order at a warehouse. The warehouse
-    /// must have blind PO receiving turned on, and the order must be for that warehouse, in its
-    /// blind receipt pool, and not cancelled; an order whose earlier lines are already received is
-    /// accepted.
+    /// must have blind PO receiving turned on, and the order must be for that warehouse, in the pool
+    /// of the blind receipt profile, and not cancelled; an order whose earlier lines are already
+    /// received is accepted. On a menu item whose profile receives the lead's orders, an order under
+    /// change management is refused.
     /// </summary>
     /// <param name = "_purchId">The purchase order number the worker scanned or keyed.</param>
     /// <param name = "_inventLocationId">The worker's warehouse.</param>
+    /// <param name = "_profile">The blind receipt profile of the menu item; without one, the pool of any
+    /// profile is accepted.</param>
     /// <returns>The message to show the worker, or an empty string when the order can be received.</returns>
-    public static str receivingError(PurchId _purchId, InventLocationId _inventLocationId)
+    public static str receivingError(PurchId _purchId, InventLocationId _inventLocationId, AAXBlindReceiptProfile _profile = null)
     {
-        InventLocation inventLocation = InventLocation::find(_inventLocationId);
+        boolean hasProfile = _profile != null && _profile.RecId != 0;
 
-        if (!inventLocation.AAXBlindReceiptEnabled)
+        if (!InventLocation::find(_inventLocationId).AAXBlindReceiptEnabled)
         {
             return strFmt("@AAXBlindReceiving:ErrNotEnabled", _inventLocationId);
         }
 
-        if (!inventLocation.AAXBlindReceiptPurchPoolId)
+        if (hasProfile && !_profile.PurchPoolId)
         {
-            return strFmt("@AAXBlindReceiving:ErrNoPool", _inventLocationId);
+            return strFmt("@AAXBlindReceiving:ErrProfileNoPool", _profile.ProfileId);
         }
 
         PurchTable purchTable = PurchTable::find(_purchId);
@@ -91,8 +95,11 @@ public final class AAXBlindReceiptOrder
             return strFmt("@AAXBlindReceiving:ErrWrongWarehouse", _purchId, purchTable.InventLocationId, _inventLocationId);
         }
 
-        if (purchTable.PurchaseType != PurchaseType::Purch
-            || purchTable.PurchPoolId != inventLocation.AAXBlindReceiptPurchPoolId)
+        boolean inPool = hasProfile
+            ? purchTable.PurchPoolId == _profile.PurchPoolId
+            : AAXBlindReceiptOrder::isBlindReceiptPool(purchTable.PurchPoolId);
+
+        if (purchTable.PurchaseType != PurchaseType::Purch || !inPool)
         {
             return strFmt("@AAXBlindReceiving:ErrNotBlindOrder", _purchId);
         }
@@ -102,76 +109,13 @@ public final class AAXBlindReceiptOrder
             return strFmt("@AAXBlindReceiving:ErrOrderCancelled", _purchId);
         }
 
-        return '';
-    }
-
-]]></Source>
-			</Method>
-			<Method>
-				<Name>itemError</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Finds why an item cannot be received on a blind receipt order. The item must belong to the
-    /// order's vendor, which is its primary vendor, and must not be a catch weight item.
-    /// </summary>
-    /// <param name = "_purchId">The blind receipt order.</param>
-    /// <param name = "_itemId">The item the worker scanned.</param>
-    /// <returns>The message to show the worker, or an empty string when the item can be received.</returns>
-    public static str itemError(PurchId _purchId, ItemId _itemId)
-    {
-        if (!_purchId || !_itemId)
+        // Receiving refuses a draft and change management refuses new lines once approved. Orders
+        // created on the device and left open for approval are resumed on purpose, so only lead orders
+        if (hasProfile
+            && _profile.OrderStart == AAXBlindReceiptOrderStart::LeadCreated
+            && purchTable.ChangeRequestRequired)
         {
-            return '';
-        }
-
-        if (PdsGlobal::pdsIsCWItem(_itemId))
-        {
-            return strFmt("@AAXBlindReceiving:ErrCatchWeightItem", _itemId);
-        }
-
-        VendAccount vendAccount = PurchTable::find(_purchId).OrderAccount;
-
-        if (InventTable::find(_itemId).PrimaryVendorId != vendAccount)
-        {
-            return strFmt("@AAXBlindReceiving:ErrItemOtherVendor", _itemId, vendAccount);
-        }
-
-        return '';
-    }
-
-]]></Source>
-			</Method>
-			<Method>
-				<Name>licensePlateError</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Finds why an order cannot be received onto a license plate. A license plate holds the items of
-    /// one order only.
-    /// </summary>
-    /// <param name = "_licensePlateId">The license plate being built.</param>
-    /// <param name = "_purchId">The order the worker scanned.</param>
-    /// <returns>The message to show the worker, or an empty string when the order fits the plate.</returns>
-    public static str licensePlateError(WHSLicensePlateId _licensePlateId, PurchId _purchId)
-    {
-        WHSMixedLicensePlateReceipt receipt = WHSMixedLicensePlateReceipt::findOpenByLicensePlateId(_licensePlateId);
-
-        if (!receipt.RecId)
-        {
-            return '';
-        }
-
-        PurchLine                       purchLine;
-        WHSMixedLicensePlateReceiptLine receiptLine;
-
-        select firstonly PurchId from purchLine
-            where purchLine.PurchId != _purchId
-            exists join receiptLine
-                where receiptLine.MixedLPReceivingTable == receipt.RecId
-                   && receiptLine.InventTransId         == purchLine.InventTransId;
-
-        if (purchLine.PurchId)
-        {
-            return strFmt("@AAXBlindReceiving:ErrLicensePlateOtherOrder", _licensePlateId, purchLine.PurchId);
+            return strFmt("@AAXBlindReceiving:ErrOrderChangeManagement", _purchId);
         }
 
         return '';

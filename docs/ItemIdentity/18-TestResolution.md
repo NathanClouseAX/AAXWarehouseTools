@@ -33,6 +33,8 @@ The **Maintain item identity configuration** duty. Any profile.
    | Account | The customer or vendor (lookup follows the context; disabled for *None*) |
    | Profile | Defaults to the selected profile |
 
+   The dialog remembers the last item, product dimension number, partner context and account you ran with, so repeated checks only need the changed value; the profile always follows the profile you open it from.
+
 3. Run; the infolog lists every line in sequence with its outcome.
 
 **Finding the product dimension number:** look up the variant's inventory dimension, for example from the on-hand list for the variant. On the reference USMF database: W0001 Black/Large `#000000100001A91A`, Black/Medium `#000000100001A91B`, Black/Small `#000000100001A91C`, Red/Large `#000000100001A917`, Red/Medium `#000000100001A918`, Red/Small `#000000100001A919`; D0013 S `000852`, M `000850`, L `000851`. Ids differ between environments.
@@ -64,7 +66,7 @@ The **Maintain item identity configuration** duty. Any profile.
 
 ## How it relates to the device
 
-Test resolution runs the same resolver the device uses, but **always bypasses the cache**. If Test resolution and the device disagree, the device is serving a cached value — edit the profile or wait out the cache duration. The fallback and the caption are applied on the device only.
+Test resolution runs the same resolver the device uses, but **always bypasses the cache**. If Test resolution and the device disagree, the device is serving a cached value — edit the profile or wait out the cache duration. (A change of the *External item content* parameter never leaves a stale value: it takes effect on the device at once.) The fallback and the caption are applied on the device only.
 
 ## Related
 

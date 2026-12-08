@@ -80,6 +80,7 @@ Winning source: Variant product name. Value: Wired Headset - Small / Red
 </tr>
 </tbody>
 </table>
+<p>The dialog remembers the last item, product dimension number, partner context and account you ran with, so repeated checks only need the changed value; the profile always follows the profile you open it from.</p>
 </li>
 <li><p>Run; the infolog lists every line in sequence with its outcome.</p>
 </li>
@@ -180,7 +181,7 @@ Winning source: Variant product name. Value: Wired Headset - Small / Red
 </tbody>
 </table>
 <h2 id="how-it-relates-to-the-device">How it relates to the device</h2>
-<p>Test resolution runs the same resolver the device uses, but <strong>always bypasses the cache</strong>. If Test resolution and the device disagree, the device is serving a cached value — edit the profile or wait out the cache duration. The fallback and the caption are applied on the device only.</p>
+<p>Test resolution runs the same resolver the device uses, but <strong>always bypasses the cache</strong>. If Test resolution and the device disagree, the device is serving a cached value — edit the profile or wait out the cache duration. (A change of the <em>External item content</em> parameter never leaves a stale value: it takes effect on the device at once.) The fallback and the caption are applied on the device only.</p>
 <h2 id="related">Related</h2>
 <p>Validation: <a href="../ItemIdentityScenarios.html">scenario pack</a> scenario 12. Device-side diagnostics: <a href="../ItemIdentitySmokeTest.html">smoke test</a>.</p>
 

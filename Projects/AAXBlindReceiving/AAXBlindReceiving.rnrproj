@@ -34,16 +34,45 @@
   <ItemGroup>
     <Folder Include="Action Menu Items\" />
     <Folder Include="Base Enum Extensions\" />
+    <Folder Include="Base Enums\" />
     <Folder Include="Classes\" />
+    <Folder Include="Display Menu Items\" />
     <Folder Include="Extended Data Types\" />
     <Folder Include="Form Extensions\" />
+    <Folder Include="Forms\" />
     <Folder Include="Label Files\" />
     <Folder Include="Menu Extensions\" />
     <Folder Include="Security Duties\" />
     <Folder Include="Security Privileges\" />
     <Folder Include="Table Extensions\" />
+    <Folder Include="Tables\" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="AxClass\AAXBlindReceiptBillToMethodAttribute">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptBillToMethodAttribute</Name>
+      <Link>Classes\AAXBlindReceiptBillToMethodAttribute</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptBillToResolver">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptBillToResolver</Name>
+      <Link>Classes\AAXBlindReceiptBillToResolver</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptBillToResolverFixedPerVendor">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptBillToResolverFixedPerVendor</Name>
+      <Link>Classes\AAXBlindReceiptBillToResolverFixedPerVendor</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptBillToResolverNone">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptBillToResolverNone</Name>
+      <Link>Classes\AAXBlindReceiptBillToResolverNone</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptItemRuleCheck">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptItemRuleCheck</Name>
+      <Link>Classes\AAXBlindReceiptItemRuleCheck</Link>
+    </Content>
     <Content Include="AxClass\AAXBlindReceiptLineCleanup">
       <SubType>Content</SubType>
       <Name>AAXBlindReceiptLineCleanup</Name>
@@ -54,10 +83,30 @@
       <Name>AAXBlindReceiptLineCreator</Name>
       <Link>Classes\AAXBlindReceiptLineCreator</Link>
     </Content>
+    <Content Include="AxClass\AAXBlindReceiptLineRegistration">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptLineRegistration</Name>
+      <Link>Classes\AAXBlindReceiptLineRegistration</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptLineRegistrationWorkCreate">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptLineRegistrationWorkCreate</Name>
+      <Link>Classes\AAXBlindReceiptLineRegistrationWorkCreate</Link>
+    </Content>
     <Content Include="AxClass\AAXBlindReceiptOrder">
       <SubType>Content</SubType>
       <Name>AAXBlindReceiptOrder</Name>
       <Link>Classes\AAXBlindReceiptOrder</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptOrderService">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptOrderService</Name>
+      <Link>Classes\AAXBlindReceiptOrderService</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptPerLineExecuteDisplay">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptPerLineExecuteDisplay</Name>
+      <Link>Classes\AAXBlindReceiptPerLineExecuteDisplay</Link>
     </Content>
     <Content Include="AxClass\AAXBlindReceiptPostController">
       <SubType>Content</SubType>
@@ -74,15 +123,15 @@
       <Name>AAXBlindReceiptReceivingContext</Name>
       <Link>Classes\AAXBlindReceiptReceivingContext</Link>
     </Content>
+    <Content Include="AxClass\AAXBlindReceiptScreenBuilder">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptScreenBuilder</Name>
+      <Link>Classes\AAXBlindReceiptScreenBuilder</Link>
+    </Content>
     <Content Include="AxClass\AAXBlindReceiptWorkExecuteDisplay">
       <SubType>Content</SubType>
       <Name>AAXBlindReceiptWorkExecuteDisplay</Name>
       <Link>Classes\AAXBlindReceiptWorkExecuteDisplay</Link>
-    </Content>
-    <Content Include="AxClass\InventLocation_AAXBlindReceiving_Extension">
-      <SubType>Content</SubType>
-      <Name>InventLocation_AAXBlindReceiving_Extension</Name>
-      <Link>Classes\InventLocation_AAXBlindReceiving_Extension</Link>
     </Content>
     <Content Include="AxClass\PurchTable_AAXBlindReceiving_Extension">
       <SubType>Content</SubType>
@@ -109,15 +158,75 @@
       <Name>WHSWorkTable_AAXBlindReceiving_Extension</Name>
       <Link>Classes\WHSWorkTable_AAXBlindReceiving_Extension</Link>
     </Content>
+    <Content Include="AxClass\WHSWorkTemplateTable_AAXBlindReceiving_Extension">
+      <SubType>Content</SubType>
+      <Name>WHSWorkTemplateTable_AAXBlindReceiving_Extension</Name>
+      <Link>Classes\WHSWorkTemplateTable_AAXBlindReceiving_Extension</Link>
+    </Content>
+    <Content Include="AxEdt\AAXBlindReceiptProfileId">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptProfileId</Name>
+      <Link>Extended Data Types\AAXBlindReceiptProfileId</Link>
+    </Content>
     <Content Include="AxEdt\AAXBlindReceiptRegisteredDateTime">
       <SubType>Content</SubType>
       <Name>AAXBlindReceiptRegisteredDateTime</Name>
       <Link>Extended Data Types\AAXBlindReceiptRegisteredDateTime</Link>
     </Content>
+    <Content Include="AxEnum\AAXBlindReceiptApprovalHandling">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptApprovalHandling</Name>
+      <Link>Base Enums\AAXBlindReceiptApprovalHandling</Link>
+    </Content>
+    <Content Include="AxEnum\AAXBlindReceiptBillToMethod">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptBillToMethod</Name>
+      <Link>Base Enums\AAXBlindReceiptBillToMethod</Link>
+    </Content>
+    <Content Include="AxEnum\AAXBlindReceiptItemRule">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptItemRule</Name>
+      <Link>Base Enums\AAXBlindReceiptItemRule</Link>
+    </Content>
+    <Content Include="AxEnum\AAXBlindReceiptOrderStart">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptOrderStart</Name>
+      <Link>Base Enums\AAXBlindReceiptOrderStart</Link>
+    </Content>
+    <Content Include="AxEnum\AAXBlindReceiptPricing">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptPricing</Name>
+      <Link>Base Enums\AAXBlindReceiptPricing</Link>
+    </Content>
+    <Content Include="AxEnum\AAXBlindReceiptRegistrationTiming">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptRegistrationTiming</Name>
+      <Link>Base Enums\AAXBlindReceiptRegistrationTiming</Link>
+    </Content>
     <Content Include="AxEnumExtension\WHSMixedLPReceivingMode.AAXBlindReceiving">
       <SubType>Content</SubType>
       <Name>WHSMixedLPReceivingMode.AAXBlindReceiving</Name>
       <Link>Base Enum Extensions\WHSMixedLPReceivingMode.AAXBlindReceiving</Link>
+    </Content>
+    <Content Include="AxEnumExtension\WHSWorkCreationProcess.AAXBlindReceiving">
+      <SubType>Content</SubType>
+      <Name>WHSWorkCreationProcess.AAXBlindReceiving</Name>
+      <Link>Base Enum Extensions\WHSWorkCreationProcess.AAXBlindReceiving</Link>
+    </Content>
+    <Content Include="AxEnumExtension\WHSWorkExecuteMode.AAXBlindReceiving">
+      <SubType>Content</SubType>
+      <Name>WHSWorkExecuteMode.AAXBlindReceiving</Name>
+      <Link>Base Enum Extensions\WHSWorkExecuteMode.AAXBlindReceiving</Link>
+    </Content>
+    <Content Include="AxForm\AAXBlindReceiptProfile">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptProfile</Name>
+      <Link>Forms\AAXBlindReceiptProfile</Link>
+    </Content>
+    <Content Include="AxForm\AAXBlindReceiptVendCustomer">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptVendCustomer</Name>
+      <Link>Forms\AAXBlindReceiptVendCustomer</Link>
     </Content>
     <Content Include="AxFormExtension\InventLocation.AAXBlindReceiving">
       <SubType>Content</SubType>
@@ -128,6 +237,11 @@
       <SubType>Content</SubType>
       <Name>PurchTable.AAXBlindReceiving</Name>
       <Link>Form Extensions\PurchTable.AAXBlindReceiving</Link>
+    </Content>
+    <Content Include="AxFormExtension\WHSRFMenuItem.AAXBlindReceiving">
+      <SubType>Content</SubType>
+      <Name>WHSRFMenuItem.AAXBlindReceiving</Name>
+      <Link>Form Extensions\WHSRFMenuItem.AAXBlindReceiving</Link>
     </Content>
     <Content Include="AxLabelFile\AAXBlindReceiving_en-US">
       <SubType>Content</SubType>
@@ -144,15 +258,50 @@
       <Name>AAXBlindReceiptPost</Name>
       <Link>Action Menu Items\AAXBlindReceiptPost</Link>
     </Content>
+    <Content Include="AxMenuItemDisplay\AAXBlindReceiptProfile">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptProfile</Name>
+      <Link>Display Menu Items\AAXBlindReceiptProfile</Link>
+    </Content>
+    <Content Include="AxMenuItemDisplay\AAXBlindReceiptVendCustomer">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptVendCustomer</Name>
+      <Link>Display Menu Items\AAXBlindReceiptVendCustomer</Link>
+    </Content>
     <Content Include="AxSecurityDuty\AAXBlindReceiptPost">
       <SubType>Content</SubType>
       <Name>AAXBlindReceiptPost</Name>
       <Link>Security Duties\AAXBlindReceiptPost</Link>
     </Content>
+    <Content Include="AxSecurityDuty\AAXBlindReceiptSetupMaintain">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptSetupMaintain</Name>
+      <Link>Security Duties\AAXBlindReceiptSetupMaintain</Link>
+    </Content>
     <Content Include="AxSecurityPrivilege\AAXBlindReceiptPost">
       <SubType>Content</SubType>
       <Name>AAXBlindReceiptPost</Name>
       <Link>Security Privileges\AAXBlindReceiptPost</Link>
+    </Content>
+    <Content Include="AxSecurityPrivilege\AAXBlindReceiptProfileMaintain">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptProfileMaintain</Name>
+      <Link>Security Privileges\AAXBlindReceiptProfileMaintain</Link>
+    </Content>
+    <Content Include="AxSecurityPrivilege\AAXBlindReceiptVendCustomerMaintain">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptVendCustomerMaintain</Name>
+      <Link>Security Privileges\AAXBlindReceiptVendCustomerMaintain</Link>
+    </Content>
+    <Content Include="AxTable\AAXBlindReceiptProfile">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptProfile</Name>
+      <Link>Tables\AAXBlindReceiptProfile</Link>
+    </Content>
+    <Content Include="AxTable\AAXBlindReceiptVendCustomer">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptVendCustomer</Name>
+      <Link>Tables\AAXBlindReceiptVendCustomer</Link>
     </Content>
     <Content Include="AxTableExtension\InventLocation.AAXBlindReceiving">
       <SubType>Content</SubType>
@@ -163,6 +312,16 @@
       <SubType>Content</SubType>
       <Name>PurchLine.AAXBlindReceiving</Name>
       <Link>Table Extensions\PurchLine.AAXBlindReceiving</Link>
+    </Content>
+    <Content Include="AxTableExtension\PurchTable.AAXBlindReceiving">
+      <SubType>Content</SubType>
+      <Name>PurchTable.AAXBlindReceiving</Name>
+      <Link>Table Extensions\PurchTable.AAXBlindReceiving</Link>
+    </Content>
+    <Content Include="AxTableExtension\WHSRFMenuItemTable.AAXBlindReceiving">
+      <SubType>Content</SubType>
+      <Name>WHSRFMenuItemTable.AAXBlindReceiving</Name>
+      <Link>Table Extensions\WHSRFMenuItemTable.AAXBlindReceiving</Link>
     </Content>
   </ItemGroup>
   <Import Project="$(MSBuildBinPath)\Microsoft.Common.targets" />

@@ -1,0 +1,915 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelPreviewControllerTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of <c>AAXWHSLabelPreviewController</c>, the on-demand label preview: the layout gates, token
+/// resolution from a live record or sample data, template expansion, size override, paging into one
+/// image per label, render errors, and saving the edited source back to the layout.
+/// </summary>
+public final class AAXWHSLabelPreviewControllerTest extends SysTestCase
+{
+    private const str TokenZpl = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^FO20,60^A0N,30,30^FD$WorkId$^FS^XZ';
+
+    private WHSWorkTable         work;
+    private WHSLicensePlateLabel label;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a license plate label for a Work record to preview against.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        work  = AAXWHSLabelTestHelper::createWork();
+        label = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveLayoutZpl_DocumentRoutingLayout_ReturnsItsZpl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A document routing layout previews the ZPL stored on it.
+    /// </summary>
+    [SysTestMethod]
+    public void resolveLayoutZpl_DocumentRoutingLayout_ReturnsItsZpl()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // Then
+        this.assertEquals(TokenZpl, AAXWHSLabelPreviewController::resolveLayoutZpl(layout), 'The layout ZPL should be previewed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveLayoutZpl_LabelLayout_ReturnsActiveVersionZpl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A ZPL label layout previews the ZPL of its active version.
+    /// </summary>
+    [SysTestMethod]
+    public void resolveLayoutZpl_LabelLayout_ReturnsActiveVersionZpl()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(TokenZpl);
+
+        // Then
+        this.assertEquals(TokenZpl, AAXWHSLabelPreviewController::resolveLayoutZpl(labelLayout), 'The active version ZPL should be previewed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveLayoutZpl_VariablesLayout_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A Variables layout can't be previewed and the user is told it must be ZPL.
+    /// </summary>
+    [SysTestMethod]
+    public void resolveLayoutZpl_VariablesLayout_IsRefused()
+    {
+        this.assertRefusedDefinitionType(WHSLabelLayoutDefinitionType::Variables);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveLayoutZpl_VariablesScriptLayout_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A VariablesScript layout can't be previewed and the user is told it must be ZPL.
+    /// </summary>
+    [SysTestMethod]
+    public void resolveLayoutZpl_VariablesScriptLayout_IsRefused()
+    {
+        this.assertRefusedDefinitionType(WHSLabelLayoutDefinitionType::VariablesScript);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveLayoutZpl_EmptyActiveVersion_AsksToActivateVersion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A ZPL layout whose active version has no ZPL can't be previewed, and the dialog doesn't open.
+    /// </summary>
+    [SysTestMethod]
+    public void resolveLayoutZpl_EmptyActiveVersion_AsksToActivateVersion()
+    {
+        // Given
+        WHSLabelLayout labelLayout  = AAXWHSLabelTestHelper::createLabelLayout('');
+        int            infologStart = infologLine();
+
+        // When
+        str                       zpl     = AAXWHSLabelPreviewController::resolveLayoutZpl(labelLayout);
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, 0);
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertEquals('', zpl, 'Nothing should be previewed.');
+        this.assertNull(context, 'The dialog should not open.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, "@AAXWarehouseTools:NoActiveVersion"), 'The user should be asked to activate a version: ' + text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_LiveRecord_ResolvesTokensFromRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a chosen license plate label, unqualified and table-qualified tokens resolve from that record,
+    /// the badge names it, and one image is rendered at the declared size.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_LiveRecord_ResolvesTokensFromRecord()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^FO20,60^A0N,30,30^FD%2^FS^XZ', label.LicensePlateId, work.WorkId);
+
+        this.assertEquals(expected, context.parmFinalZpl(), 'The tokens should resolve from the label.');
+        this.assertEquals(TokenZpl, context.parmSourceZpl(), 'The source with its tokens should be kept for editing.');
+        this.assertEquals(strFmt("@AAXWarehouseTools:LiveRecordBadge", label.LabelId), context.parmBadgeText(), 'The badge should name the live record.');
+        this.assertEquals(tableNum(WHSLicensePlateLabel), context.parmSeedTableId(), 'Document routing layouts should seed from license plate labels.');
+        this.assertEquals(label.RecId, context.parmSeedRecId(), 'The chosen record should be the seed.');
+        this.assertEquals(tableId2PName(tableNum(WHSLicensePlateLabel)), context.parmSeedTableLabel(), 'The seed table label should be shown.');
+        this.assertEquals(tableNum(WHSDocumentRoutingLayout), context.parmLayoutTableId(), 'The layout table should be kept for refresh.');
+        this.assertEquals(layout.RecId, context.parmLayoutRecId(), 'The layout should be kept for refresh.');
+        this.assertEquals(layout.Description, context.parmLayoutDescription(), 'The layout description should be shown.');
+        this.assertTrue(context.parmCanSave(), 'A ZPL layout should be savable.');
+
+        this.assertEquals(1, context.parmPngList().elements(), 'One label should give one image.');
+        container png = AAXWHSLabelTestHelper::pngAt(context.parmPngList(), 1);
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(png), 'The image should have the declared width.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The image should have the declared height.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_NoRecordChosen_UsesMostRecentRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a chosen record the most recent license plate label seeds the preview.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_NoRecordChosen_UsesMostRecentRecord()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        WHSLicensePlateLabel     latest = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, 0);
+
+        // Then
+        this.assertEquals(latest.RecId, context.parmSeedRecId(), 'The most recent label should be the seed.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(context.parmFinalZpl(), latest.LicensePlateId), 'The most recent label should fill the tokens.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_RecordGone_FillsPrintedTokensWithSample</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the chosen record no longer exists, the unqualified tokens printing fills from the label are
+    /// filled with sample data and the badge says so, while a token qualified with a name printing never
+    /// binds, such as parameters, stays unresolved and is listed.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_RecordGone_FillsPrintedTokensWithSample()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout  = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl + '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$parameters.OrderNum$^FS^XZ');
+        RecId                    goneRecId = label.RecId;
+
+        ttsbegin;
+        WHSLicensePlateLabel gone;
+        delete_from gone
+            where gone.RecId == goneRecId;
+        ttscommit;
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, goneRecId);
+
+        // Then
+        str expected = '^XA^PW400^LL200^FO20,20^A0N,30,30^FDLP000123^FS^FO20,60^A0N,30,30^FDWK000123^FS^XZ'
+            + '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$parameters.OrderNum$^FS^XZ';
+
+        this.assertEquals(expected, context.parmFinalZpl(), 'Unqualified tokens get sample values; the parameters token stays unresolved.');
+        this.assertEquals("@AAXWarehouseTools:SampleDataBadge", context.parmBadgeText(), 'The badge should say sample data.');
+        this.assertEquals('$parameters.OrderNum$', this.tokensText(context), 'The unresolved token should be listed.');
+        this.assertEquals(0, context.parmSeedRecId(), 'No record should be the seed.');
+        this.assertEquals(2, context.parmPngList().elements(), 'The sample labels should render.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_TokenForUnboundTable_ListedAsUnresolved</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a live record bound, a token qualified by a table printing never binds stays unresolved, as it
+    /// prints, and is listed in the badge, while the record's own tokens keep their live values.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_TokenForUnboundTable_ListedAsUnresolved()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$InventTable.ItemId$^FS^FO20,60^A0N,30,30^FD$LicensePlateId$^FS^XZ');
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD$InventTable.ItemId$^FS^FO20,60^A0N,30,30^FD%1^FS^XZ', label.LicensePlateId);
+        this.assertEquals(expected, context.parmFinalZpl(), 'The other table should stay unresolved and the label get its live plate.');
+        this.assertEquals('$InventTable.ItemId$', this.tokensText(context), 'The unresolved token should be listed.');
+        this.assertEquals(
+            strFmt('%1 | %2', strFmt("@AAXWarehouseTools:LiveRecordBadge", label.LabelId), strFmt("@AAXWarehouseTools:PreviewUnresolvedTokens", '$InventTable.ItemId$')),
+            context.badgeDisplayText(),
+            'The badge should name the live record and the unresolved token.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_UnqualifiedTokenNotOnRecord_ListedAsUnresolved</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a live record bound, an unqualified token for a field the record doesn't have, such as
+    /// $PurchId$ on a license plate label, prints unresolved, so the preview keeps it and lists it.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_UnqualifiedTokenNotOnRecord_ListedAsUnresolved()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$PurchId$^FS^FO20,60^A0N,30,30^FD$LicensePlateId$^FS^XZ');
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD$PurchId$^FS^FO20,60^A0N,30,30^FD%1^FS^XZ', label.LicensePlateId);
+        this.assertEquals(expected, context.parmFinalZpl(), 'The token the record lacks stays unresolved.');
+        this.assertEquals('$PurchId$', this.tokensText(context), 'The unresolved token should be listed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_TableQualifiedTokenOnRoutingLayout_ListedAsUnresolved</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A document routing layout prints with the label bound unqualified only, so tokens qualified with the
+    /// table name or a data source alias stay unresolved in the preview as in print, and are listed.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_TableQualifiedTokenOnRoutingLayout_ListedAsUnresolved()
+    {
+        // Given
+        str zpl = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$WHSLicensePlateLabel.WorkId$^FS^FO20,60^A0N,30,30^FD$WHSLicensePlateLabel_1.LicensePlateId$^FS^XZ';
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(zpl);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        this.assertEquals(zpl, context.parmFinalZpl(), 'The qualified tokens should stay unresolved.');
+        this.assertEquals('$WHSLicensePlateLabel.WorkId$, $WHSLicensePlateLabel_1.LicensePlateId$', this.tokensText(context), 'Both tokens should be listed.');
+        this.assertEquals(strFmt("@AAXWarehouseTools:LiveRecordBadge", label.LabelId), context.parmBadgeText(), 'The live record should still be named.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_RoutingLineToken_FilledWithSample</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Printing binds the routing line, which the preview has no record for, so its tokens get sample
+    /// values rather than staying unresolved.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_RoutingLineToken_FilledWithSample()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$routingLine.PrinterName$^FS^FO20,60^A0N,30,30^FD$LicensePlateId$^FS^XZ');
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, label.RecId);
+
+        // Then
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FDSample PrinterName^FS^FO20,60^A0N,30,30^FD%1^FS^XZ', label.LicensePlateId);
+        this.assertEquals(expected, context.parmFinalZpl(), 'The routing line should get a sample value and the label its live plate.');
+        this.assertTrue(context.parmUnresolvedTokens().empty(), 'Nothing should be unresolved: ' + this.tokensText(context));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_LabelLayoutWithDataSource_ResolvesFromQueryRow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label layout with a data source prints from the first row of its query, bound under the data
+    /// source name, so an alias token resolves from the chosen record while an unqualified token, which
+    /// printing does not bind for such a layout, stays unresolved.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_LabelLayoutWithDataSource_ResolvesFromQueryRow()
+    {
+        // Given
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource('AAXLP');
+        WHSLabelLayout           labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$WHSLicensePlateLabel_1.LicensePlateId$^FS^FO20,60^A0N,30,30^FD$LicensePlateId$^FS^XZ',
+            WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, false, dataSource.LabelLayoutDataSourceId);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, label.RecId);
+
+        // Then
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^FO20,60^A0N,30,30^FD$LicensePlateId$^FS^XZ', label.LicensePlateId);
+        this.assertEquals(expected, context.parmFinalZpl(), 'The alias token should resolve from the chosen row.');
+        this.assertEquals('$LicensePlateId$', this.tokensText(context), 'The unqualified token should be listed.');
+        this.assertEquals(label.RecId, context.parmSeedRecId(), 'The chosen record should be the seed.');
+        this.assertEquals(strFmt("@AAXWarehouseTools:LiveRecordBadge", label.LabelId), context.parmBadgeText(), 'The badge should name the row.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_LabelLayoutWithDataSourceAndNoRow_FillsDataSourceTokensWithSample</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the data source query has no row for the chosen record, the data source tokens, which printing
+    /// fills from its row, get sample values and the badge says sample data.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_LabelLayoutWithDataSourceAndNoRow_FillsDataSourceTokensWithSample()
+    {
+        // Given
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource(AAXWHSLabelTestHelper::uniqueId('AAXNONE'));
+        WHSLabelLayout           labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$WHSLicensePlateLabel_1.LicensePlateId$^FS^XZ',
+            WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, false, dataSource.LabelLayoutDataSourceId);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, label.RecId);
+
+        // Then
+        this.assertEquals('^XA^PW400^LL200^FO20,20^A0N,30,30^FDLP000123^FS^XZ', context.parmFinalZpl(), 'The data source token should get a sample plate.');
+        this.assertEquals("@AAXWarehouseTools:SampleDataBadge", context.parmBadgeText(), 'The badge should say sample data.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_SizeOverride_RendersAtOverrideAndKeepsIt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A size override wins over the declared size, and the context keeps it in inches and DPI for the
+    /// dialog.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_SizeOverride_RendersAtOverrideAndKeepsIt()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId, 50, 25, 12);
+
+        // Then
+        container png = AAXWHSLabelTestHelper::pngAt(context.parmPngList(), 1);
+        this.assertEquals(600, AAXWHSLabelTestHelper::pngWidth(png), '50 mm at 12 dots/mm should be 600 dots wide.');
+        this.assertEquals(300, AAXWHSLabelTestHelper::pngHeight(png), '25 mm at 12 dots/mm should be 300 dots high.');
+        this.assertTrue(context.parmOverrideSize(), 'The override should be on.');
+        this.assertEquals(50 / 25.4, context.parmOverrideWidthIn(), 'The width should be kept in inches.');
+        this.assertEquals(25 / 25.4, context.parmOverrideHeightIn(), 'The height should be kept in inches.');
+        this.assertEquals(305, context.parmOverrideDpi(), '12 dots/mm should be kept as 305 DPI.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_NoOverride_KeepsOverrideOff</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without an override the context records none, so the dialog shows its defaults.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_NoOverride_KeepsOverrideOff()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        this.assertFalse(context.parmOverrideSize(), 'The override should be off.');
+        this.assertEquals(0.0, context.parmOverrideWidthIn(), 'No width should be kept.');
+        this.assertEquals(0.0, context.parmOverrideHeightIn(), 'No height should be kept.');
+        this.assertEquals(0, context.parmOverrideDpi(), 'No density should be kept.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_ThreeLabelBlocks_GivesThreePages</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A layout with three label blocks gives three pages, one image each.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_ThreeLabelBlocks_GivesThreePages()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(
+            AAXWHSLabelTestHelper::zplBlock('$LicensePlateId$') + AAXWHSLabelTestHelper::zplBlock('PAGE2') + AAXWHSLabelTestHelper::zplBlock('PAGE3'));
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // Then
+        this.assertEquals(3, context.parmPngList().elements(), 'Each label block should be a page.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_LabelLayout_ResolvesActiveVersionTokens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A ZPL label layout previews its active version with the label's tokens, like the document routing
+    /// layout.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_LabelLayout_ResolvesActiveVersionTokens()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(TokenZpl);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, label.RecId);
+
+        // Then
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^FO20,60^A0N,30,30^FD%2^FS^XZ', label.LicensePlateId, work.WorkId);
+        this.assertEquals(expected, context.parmFinalZpl(), 'The tokens should resolve from the label.');
+        this.assertEquals(tableNum(WHSLabelLayout), context.parmLayoutTableId(), 'The label layout should be kept for refresh.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderFromSource_EditedSource_RendersEditsWithoutSaving</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Previewing edits renders the edited source and leaves the stored layout as it was.
+    /// </summary>
+    [SysTestMethod]
+    public void renderFromSource_EditedSource_RendersEditsWithoutSaving()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        str                      edited = '^XA^PW400^LL200^FO20,20^A0N,30,30^FDEDITED $LicensePlateId$^FS^XZ';
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::renderFromSource(layout, edited, 0, label.RecId);
+
+        // Then
+        this.assertEquals(edited, context.parmSourceZpl(), 'The edited source should be shown.');
+        this.assertEquals(strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FDEDITED %1^FS^XZ', label.LicensePlateId), context.parmFinalZpl(), 'The edits should be translated.');
+        this.assertEquals(TokenZpl, WHSDocumentRoutingLayout::find(layout.LayoutId).ZPL, 'The stored layout should not change.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderFromSource_EmptySource_ReturnsNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An empty edited source has nothing to preview.
+    /// </summary>
+    [SysTestMethod]
+    public void renderFromSource_EmptySource_ReturnsNothing()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // Then
+        this.assertNull(AAXWHSLabelPreviewController::renderFromSource(layout, '', 0, label.RecId), 'Nothing should be previewed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>renderFromSource_RendererFails_RaisesReadableError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A source the renderer refuses raises the readable render error.
+    /// </summary>
+    [SysTestMethod]
+    public void renderFromSource_RendererFails_RaisesReadableError()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout       = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        int                      infologStart = infologLine();
+        boolean                  failed;
+
+        // When
+        try
+        {
+            AAXWHSLabelPreviewController::renderFromSource(layout, '   ', 0, label.RecId);
+        }
+        catch (Exception::Error)
+        {
+            failed = true;
+        }
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertTrue(failed, 'The preview should fail.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, strFmt("@AAXWarehouseTools:RenderFailed", '')), 'The user should be told the label could not be rendered: ' + text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_TemplateLayout_ExpandsRowsIntoLabels</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A template layout expands its rows over the layout's data source query, one label per row here,
+    /// renders each label, and badges the number of labels.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_TemplateLayout_ExpandsRowsIntoLabels()
+    {
+        // Given
+        str            prefix      = AAXWHSLabelTestHelper::uniqueId('AAXT');
+        WHSLabelLayout labelLayout = this.templateLayout(prefix);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, 0);
+
+        // Then
+        str finalZpl = context.parmFinalZpl();
+        this.assertEquals(strFmt("@AAXWarehouseTools:TemplateDataBadge", 3), context.parmBadgeText(), 'Three labels should be produced: ' + finalZpl);
+        this.assertEquals(3, context.parmPngList().elements(), 'Each label should be a page.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(finalZpl, prefix + '1')
+            && AAXWHSLabelTestHelper::contains(finalZpl, prefix + '2')
+            && AAXWHSLabelTestHelper::contains(finalZpl, prefix + '3'), 'Each row should fill its label: ' + finalZpl);
+        this.assertFalse(AAXWHSLabelTestHelper::contains(finalZpl, '$'), 'No token should be left: ' + finalZpl);
+        this.assertTrue(context.parmUnresolvedTokens().empty(), 'Nothing should be listed as unresolved.');
+        this.assertTrue(context.parmCanSave(), 'A template layout should be savable.');
+        this.assertEquals(WHSLabelLayoutVersion::findByRecId(labelLayout.ActiveVersion).ZPL, context.parmSourceZpl(), 'The template source should be kept for editing.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_TemplateLayoutWithRecordChosen_ScopesToRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a record chosen, the template expands only that record.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_TemplateLayoutWithRecordChosen_ScopesToRecord()
+    {
+        // Given
+        str            prefix      = AAXWHSLabelTestHelper::uniqueId('AAXT');
+        WHSLabelLayout labelLayout = this.templateLayout(prefix);
+
+        WHSLicensePlateLabel second;
+        select firstonly second
+            where second.LicensePlateId == prefix + '2';
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, second.RecId);
+
+        // Then
+        str finalZpl = context.parmFinalZpl();
+        this.assertEquals(strFmt("@AAXWarehouseTools:TemplateDataBadge", 1), context.parmBadgeText(), 'One label should be produced: ' + finalZpl);
+        this.assertEquals(1, context.parmPngList().elements(), 'One page should be produced.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(finalZpl, prefix + '2'), 'The chosen record should fill the label: ' + finalZpl);
+        this.assertFalse(AAXWHSLabelTestHelper::contains(finalZpl, prefix + '1'), 'Other records should be left out: ' + finalZpl);
+        this.assertEquals(second.RecId, context.parmSeedRecId(), 'The chosen record should be kept.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_TemplateLayoutWithOtherTokens_SamplesRoutingLineAndListsUnbound</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// In a template layout the routing line, which printing binds, gets sample values, while a table
+    /// printing never binds stays unresolved and is listed.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_TemplateLayoutWithOtherTokens_SamplesRoutingLineAndListsUnbound()
+    {
+        // Given
+        str prefix = AAXWHSLabelTestHelper::uniqueId('AAXT');
+        AAXWHSLabelTestHelper::createLicensePlateLabel(prefix + '1', work.WorkId);
+        WHSLabelLayoutDataSource dataSource = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource(prefix);
+
+        str template = '{{Header\n'
+            + '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$routingLine.PrinterName$^FS^FO20,100^A0N,30,30^FD$InventTable.ItemId$^FS\n'
+            + '}}\n'
+            + '{{Row Table=WHSLicensePlateLabel_1 RowsPerLabel=1\n'
+            + '^FO20,60^A0N,30,30^FD$WHSLicensePlateLabel_1.LicensePlateId$^FS\n'
+            + '}}\n'
+            + '{{Footer\n'
+            + '^XZ\n'
+            + '}}\n';
+
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            template, WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true, dataSource.LabelLayoutDataSourceId);
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, 0);
+
+        // Then
+        str finalZpl = context.parmFinalZpl();
+        this.assertTrue(AAXWHSLabelTestHelper::contains(finalZpl, 'Sample PrinterName'), 'The routing line should get a sample value: ' + finalZpl);
+        this.assertTrue(AAXWHSLabelTestHelper::contains(finalZpl, prefix + '1'), 'The row should fill its token: ' + finalZpl);
+        this.assertEquals('$InventTable.ItemId$', this.tokensText(context), 'The unbound table should be listed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildContext_TemplateLayoutWithoutDataSource_AsksForDataSource</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A template layout without a data source can't be previewed, and the user is asked to add one.
+    /// </summary>
+    [SysTestMethod]
+    public void buildContext_TemplateLayoutWithoutDataSource_AsksForDataSource()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            AAXWHSLabelTestHelper::zplBlock('TEMPLATE'), WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true);
+        int infologStart = infologLine();
+
+        // When
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, 0);
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertNull(context, 'The dialog should not open.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, "@AAXWarehouseTools:PreviewTemplateNoDataSource"), 'The user should be asked for a data source: ' + text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveSeedTable_LayoutKinds_MapToTheirTables</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The seed table follows the layout: license plate labels for document routing and license plate
+    /// layouts, containers for container layouts, and the first table of a layout's own data source.
+    /// </summary>
+    [SysTestMethod]
+    public void resolveSeedTable_LayoutKinds_MapToTheirTables()
+    {
+        // Given
+        WHSDocumentRoutingLayout routingLayout   = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        WHSLabelLayout           licensePlate    = AAXWHSLabelTestHelper::createLabelLayout(TokenZpl);
+        WHSLabelLayout           containerLayout = AAXWHSLabelTestHelper::createLabelLayout(TokenZpl, WHSLabelLayoutType::ContainerLabel);
+
+        Query query = new Query();
+        query.addDataSource(tableNum(WMSLocation));
+
+        WHSLabelLayoutDataSource locationSource;
+        locationSource.LabelLayoutDataSourceId = AAXWHSLabelTestHelper::uniqueId('AAXD');
+        locationSource.LayoutType              = WHSLabelLayoutType::CustomLabel;
+        locationSource.DataSourceQuery         = new QueryRun(query).pack();
+        locationSource.insert();
+
+        WHSLabelLayout customLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            TokenZpl, WHSLabelLayoutType::CustomLabel, WHSLabelLayoutDefinitionType::ZPL, false, locationSource.LabelLayoutDataSourceId);
+
+        // Then
+        this.assertEquals(tableNum(WHSLicensePlateLabel), AAXWHSLabelPreviewController::resolveSeedTable(routingLayout), 'Document routing layouts should seed from license plate labels.');
+        this.assertEquals(tableNum(WHSLicensePlateLabel), AAXWHSLabelPreviewController::resolveSeedTable(licensePlate), 'License plate layouts should seed from license plate labels.');
+        this.assertEquals(tableNum(WHSContainerTable), AAXWHSLabelPreviewController::resolveSeedTable(containerLayout), 'Container layouts should seed from containers.');
+        this.assertEquals(tableNum(WMSLocation), AAXWHSLabelPreviewController::resolveSeedTable(customLayout), 'A layout data source should give its first table.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveSourceToLayout_DocumentRoutingLayout_SavesZpl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Saving writes the edited source to a document routing layout.
+    /// </summary>
+    [SysTestMethod]
+    public void saveSourceToLayout_DocumentRoutingLayout_SavesZpl()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        str                      edited = AAXWHSLabelTestHelper::zplBlock('SAVED');
+
+        // When
+        container result = AAXWHSLabelPreviewController::saveSourceToLayout(layout.TableId, layout.RecId, edited);
+
+        // Then
+        this.assertTrue(conPeek(result, 1), 'The save should succeed.');
+        this.assertEquals("@AAXWarehouseTools:SaveSucceeded", conPeek(result, 2), 'The user should be told it was saved.');
+        this.assertEquals(edited, WHSDocumentRoutingLayout::find(layout.LayoutId).ZPL, 'The layout should hold the edited ZPL.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveSourceToLayout_LabelLayout_SavesActiveVersion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Saving writes the edited source to the active version of a label layout.
+    /// </summary>
+    [SysTestMethod]
+    public void saveSourceToLayout_LabelLayout_SavesActiveVersion()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(TokenZpl);
+        str            edited      = AAXWHSLabelTestHelper::zplBlock('SAVED');
+
+        // When
+        container result = AAXWHSLabelPreviewController::saveSourceToLayout(labelLayout.TableId, labelLayout.RecId, edited);
+
+        // Then
+        this.assertTrue(conPeek(result, 1), 'The save should succeed.');
+        this.assertEquals(edited, WHSLabelLayoutVersion::findByRecId(labelLayout.ActiveVersion).ZPL, 'The active version should hold the edited ZPL.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveSourceToLayout_VariablesLayout_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A Variables layout is not saved.
+    /// </summary>
+    [SysTestMethod]
+    public void saveSourceToLayout_VariablesLayout_IsRefused()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout('', WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::Variables);
+
+        // When
+        container result = AAXWHSLabelPreviewController::saveSourceToLayout(labelLayout.TableId, labelLayout.RecId, TokenZpl);
+
+        // Then
+        this.assertFalse(conPeek(result, 1), 'The save should be refused.');
+        this.assertEquals("@AAXWarehouseTools:SaveZplOnly", conPeek(result, 2), 'The user should be told only ZPL layouts are saved.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveSourceToLayout_LayoutGone_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Saving to a layout that was deleted meanwhile saves nothing.
+    /// </summary>
+    [SysTestMethod]
+    public void saveSourceToLayout_LayoutGone_IsRefused()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        RecId                    goneRecId = layout.RecId;
+
+        ttsbegin;
+        WHSDocumentRoutingLayout gone = WHSDocumentRoutingLayout::find(layout.LayoutId, true);
+        gone.delete();
+        ttscommit;
+
+        // When
+        container result = AAXWHSLabelPreviewController::saveSourceToLayout(tableNum(WHSDocumentRoutingLayout), goneRecId, TokenZpl);
+
+        // Then
+        this.assertFalse(conPeek(result, 1), 'The save should be refused.');
+        this.assertEquals("@AAXWarehouseTools:SaveLayoutGone", conPeek(result, 2), 'The user should be told the layout is gone.');
+        this.assertEquals(0, appl.ttsLevel(), 'The save should leave no transaction open.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveSourceToLayout_NoLayout_Fails</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Saving without a layout identity fails without writing.
+    /// </summary>
+    [SysTestMethod]
+    public void saveSourceToLayout_NoLayout_Fails()
+    {
+        // When
+        container result = AAXWHSLabelPreviewController::saveSourceToLayout(0, 0, TokenZpl);
+
+        // Then
+        this.assertFalse(conPeek(result, 1), 'The save should fail.');
+        this.assertEquals("@AAXWarehouseTools:SaveFailed", conPeek(result, 2), 'The user should be told it failed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertRefusedDefinitionType</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts that a layout of a definition type other than ZPL is not previewed, the dialog doesn't open,
+    /// and the user is told only ZPL layouts are previewable.
+    /// </summary>
+    /// <param name = "_definitionType">The definition type.</param>
+    private void assertRefusedDefinitionType(WHSLabelLayoutDefinitionType _definitionType)
+    {
+        // Given
+        WHSLabelLayout labelLayout  = AAXWHSLabelTestHelper::createLabelLayout('', WHSLabelLayoutType::LicensePlateLabel, _definitionType);
+        int            infologStart = infologLine();
+
+        // When
+        str                       zpl     = AAXWHSLabelPreviewController::resolveLayoutZpl(labelLayout);
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(labelLayout, 0, 0);
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertEquals('', zpl, 'Nothing should be previewed.');
+        this.assertNull(context, 'The dialog should not open.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, "@AAXWarehouseTools:PreviewZplOnly"), 'The user should be told only ZPL is previewable: ' + text);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>tokensText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Joins the unresolved tokens of a preview context, so an assertion can compare them in order.
+    /// </summary>
+    /// <param name = "_context">The preview context.</param>
+    /// <returns>The tokens separated by a comma and a space.</returns>
+    private str tokensText(AAXWHSLabelPreviewContext _context)
+    {
+        str            text;
+        ListEnumerator tokenEnum = _context.parmUnresolvedTokens().getEnumerator();
+
+        while (tokenEnum.moveNext())
+        {
+            text += (text ? ', ' : '') + tokenEnum.current();
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>templateLayout</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates three license plate labels whose plates start with a prefix, and a template layout that
+    /// prints one label per plate from a data source limited to that prefix.
+    /// </summary>
+    /// <param name = "_prefix">The license plate prefix.</param>
+    /// <returns>The template layout.</returns>
+    private WHSLabelLayout templateLayout(str _prefix)
+    {
+        for (int i = 1; i <= 3; i++)
+        {
+            AAXWHSLabelTestHelper::createLicensePlateLabel(_prefix + int2Str(i), work.WorkId);
+        }
+
+        WHSLabelLayoutDataSource dataSource = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource(_prefix);
+
+        str template = AAXWHSLabelTestHelper::licensePlateTemplateZpl();
+
+        return AAXWHSLabelTestHelper::createLabelLayout(
+            template, WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true, dataSource.LabelLayoutDataSourceId);
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

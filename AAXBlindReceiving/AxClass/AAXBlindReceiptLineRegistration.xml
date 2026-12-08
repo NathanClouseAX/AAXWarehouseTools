@@ -1,0 +1,544 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptLineRegistration</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Registers purchase order lines one license plate per line at the warehouse's default receipt
+/// location and creates the standard purchase order put-away work, the way the standard Purchase
+/// order line receiving mobile flow does when a worker receives a whole line. Work templates,
+/// location directives, work policies and inventory status rules apply as for that flow.
+/// </summary>
+public final class AAXBlindReceiptLineRegistration
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>registerLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers the open quantity of a purchase order line onto a new license plate from the license
+    /// plate number sequence at the warehouse's default receipt location, and creates its put-away
+    /// work.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase order line to register.</param>
+    /// <param name = "_trackingDim">The batch and serial number the worker entered; empty values fall back to the order line's.</param>
+    /// <param name = "_userId">The mobile worker, stamped on the work.</param>
+    /// <param name = "_menuItemName">The mobile device menu item; its work template and container type defaults apply.</param>
+    /// <returns>The new license plate.</returns>
+    public static WHSLicensePlateId registerLine(
+        PurchLine       _purchLine,
+        InventDim       _trackingDim,
+        WHSUserId       _userId,
+        WHSMenuItemName _menuItemName)
+    {
+        PurchLine         purchLine;
+        WHSLicensePlateId licensePlateId;
+
+        ttsbegin;
+
+        // Locks the line, so two devices can't register the same open quantity
+        select firstonly pessimisticlock purchLine
+            where purchLine.InventTransId == _purchLine.InventTransId;
+
+        AAXBlindReceiptLineRegistration::checkLine(purchLine, _purchLine.InventTransId);
+
+        InventQty qty = AAXBlindReceiptLineRegistration::openInventQty(purchLine.InventTransId);
+
+        if (qty <= 0)
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrNothingToRegister",
+                AAXBlindReceiptLineRegistration::lineNumberText(purchLine),
+                purchLine.PurchId));
+        }
+
+        InventDim        lineDim     = purchLine.inventDim();
+        InventLocationId warehouse   = lineDim.InventLocationId;
+        WMSLocationId    locationId  = AAXBlindReceiptLineRegistration::receiptLocationId(warehouse);
+        InventDim        trackingDim = AAXBlindReceiptLineRegistration::trackingDimensions(purchLine, _trackingDim, qty);
+        UnitOfMeasureSymbol inventUnit = purchLine.inventTable().inventUnitId();
+
+        licensePlateId = WHSLicensePlate::generateLicensePlateId(purchLine.ItemId, inventUnit);
+
+        WHSLicensePlate::createLicensePlate(
+            licensePlateId,
+            true,
+            WHSLicensePlate::getDefaultContainerType(
+                licensePlateId,
+                _menuItemName,
+                _userId,
+                warehouse,
+                locationId,
+                purchLine.ItemId,
+                WHSInventTable::find(purchLine.ItemId).UOMSeqGroupId,
+                inventUnit));
+
+        WHSReceiptId receiptId = NumberSeq::newGetNum(WHSParameters::numRefWHSReceiptId()).num();
+
+        // Batch and serial reach registration through receipt details, as the mobile flow captures them;
+        // the work creation creates a batch or serial number that doesn't exist yet, as on standard receipt
+        if (trackingDim.InventBatchId || trackingDim.InventSerialId)
+        {
+            InventDim receiptDim = purchLine.inventDim();
+            receiptDim.InventBatchId  = trackingDim.InventBatchId;
+            receiptDim.InventSerialId = trackingDim.InventSerialId;
+            receiptDim.LicensePlateId = licensePlateId;
+            receiptDim.wMSLocationId  = locationId;
+            receiptDim = InventDim::findOrCreate(receiptDim);
+
+            WHSReceiptDetails::createOrUpdateReceiptDetails(receiptId, receiptDim.InventDimId, qty);
+        }
+
+        AAXBlindReceiptLineRegistrationWorkCreate workCreate = new AAXBlindReceiptLineRegistrationWorkCreate(purchLine);
+        workCreate.parmInventLocationId(warehouse);
+        workCreate.parmInventQty(qty);
+        workCreate.parmUnitizeQty(qty);
+        workCreate.parmLicensePlateGroupingPolicy(WHSLicensePlateGroupingPolicy::None);
+        workCreate.parmTargetLicensePlateId(licensePlateId);
+        workCreate.parmWorkTemplateCode(WHSRFMenuItemTable::find(_menuItemName).WorkTemplateCode);
+        workCreate.parmReceiptId(receiptId);
+        workCreate.parmStartLocationId(locationId);
+        workCreate.parmCreatedBy(_userId);
+        workCreate.createWork();
+
+        ttscommit;
+
+        return licensePlateId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers every device-added line of an order that has open quantity, each on its own license
+    /// plate and in its own transaction, so a line that fails leaves the others registered.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order.</param>
+    /// <param name = "_userId">The mobile worker, stamped on the work.</param>
+    /// <param name = "_menuItemName">The mobile device menu item.</param>
+    /// <returns>An empty string when every line was registered; otherwise, the errors, one line each.</returns>
+    /// <remarks>
+    /// Call outside a transaction: inside one, the first failure rolls back every line.
+    /// </remarks>
+    public static str registerOrder(PurchId _purchId, WHSUserId _userId, WHSMenuItemName _menuItemName)
+    {
+        PurchLine         purchLine;
+        InventTransOrigin inventTransOrigin;
+        InventTrans       inventTrans;
+        List              lines = new List(Types::String);
+        str               errors;
+
+        while select InventTransId from purchLine
+            order by LineNumber
+            where purchLine.PurchId               == _purchId
+               && purchLine.AAXBlindReceiptWorker != ''
+               && purchLine.IsDeleted             == NoYes::No
+            exists join inventTransOrigin
+                where inventTransOrigin.InventTransId == purchLine.InventTransId
+            exists join inventTrans
+                where inventTrans.InventTransOrigin == inventTransOrigin.RecId
+                   && inventTrans.Qty               >  0
+                   && (inventTrans.StatusReceipt    == StatusReceipt::Ordered
+                    || inventTrans.StatusReceipt    == StatusReceipt::Arrived)
+        {
+            lines.addEnd(purchLine.InventTransId);
+        }
+
+        ListEnumerator enumerator = lines.getEnumerator();
+
+        while (enumerator.moveNext())
+        {
+            str lineError = AAXBlindReceiptLineRegistration::tryRegisterLine(enumerator.current(), _userId, _menuItemName);
+
+            if (lineError)
+            {
+                errors += (errors ? '\n' : '') + lineError;
+            }
+        }
+
+        return errors;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>tryRegisterLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers one line in its own transaction with the batch and serial number on the order line,
+    /// retrying deadlocks and update conflicts a few times.
+    /// </summary>
+    /// <param name = "_inventTransId">The lot of the line.</param>
+    /// <param name = "_userId">The mobile worker.</param>
+    /// <param name = "_menuItemName">The mobile device menu item.</param>
+    /// <returns>An empty string when the line was registered; otherwise, the error.</returns>
+    private static str tryRegisterLine(InventTransId _inventTransId, WHSUserId _userId, WHSMenuItemName _menuItemName)
+    {
+        #OCCRetryCount
+        PurchLine purchLine    = PurchLine::findInventTransId(_inventTransId);
+        InventDim noTrackingDim;
+        int       infologStart = infologLine();
+        boolean   registered;
+
+        try
+        {
+            AAXBlindReceiptLineRegistration::registerLine(purchLine, noTrackingDim, _userId, _menuItemName);
+            registered = true;
+        }
+        catch (Exception::Deadlock)
+        {
+            if (xSession::currentRetryCount() < #RetryNum)
+            {
+                retry;
+            }
+        }
+        catch (Exception::UpdateConflict)
+        {
+            if (xSession::currentRetryCount() < #RetryNum)
+            {
+                retry;
+            }
+        }
+        catch
+        {
+            registered = false;
+        }
+
+        if (registered)
+        {
+            return '';
+        }
+
+        return strFmt("@AAXBlindReceiving:ErrRegisterLineFailed",
+            AAXBlindReceiptLineRegistration::lineNumberText(purchLine),
+            purchLine.ItemId,
+            AAXBlindReceiptLineRegistration::infologText(infologStart));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>checkLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Throws when a purchase order line can't be received: it doesn't exist, its order isn't
+    /// approved or confirmed, or its item isn't a warehouse management item or is catch weight.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase order line.</param>
+    /// <param name = "_inventTransId">The lot the caller asked for, for the message.</param>
+    private static void checkLine(PurchLine _purchLine, InventTransId _inventTransId)
+    {
+        if (!_purchLine.RecId || _purchLine.IsDeleted)
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrLineNotFound", _inventTransId));
+        }
+
+        PurchTable purchTable = _purchLine.purchTable();
+
+        // The same document state check as the mobile purchase order receiving flows
+        if (!WHSPurchaseOrderReceivingValidator::newFromPurchTable(purchTable).canReceivePurchaseOrder())
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrOrderNotReceivable", purchTable.PurchId, purchTable.DocumentState));
+        }
+
+        if (!WHSInventEnabled::exist(_purchLine.ItemId))
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrItemNotWarehouseManaged", _purchLine.ItemId));
+        }
+
+        // Catch weight needs the weight captured per plate, which this registration doesn't ask for
+        if (PdsGlobal::pdsIsCWItem(_purchLine.ItemId))
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrCatchWeightItem", _purchLine.ItemId));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>openInventQty</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the quantity of a purchase order line that is still ordered or arrived, so it can be
+    /// registered, in the inventory unit.
+    /// </summary>
+    /// <param name = "_inventTransId">The lot of the line.</param>
+    /// <returns>The open quantity in the inventory unit.</returns>
+    public static InventQty openInventQty(InventTransId _inventTransId)
+    {
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+
+        select sum(Qty) from inventTrans
+            where inventTrans.StatusReceipt == StatusReceipt::Ordered
+               || inventTrans.StatusReceipt == StatusReceipt::Arrived
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == _inventTransId;
+
+        return inventTrans.Qty;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiptLocationId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the default receipt location of a warehouse and checks that it holds license plates.
+    /// </summary>
+    /// <param name = "_warehouse">The warehouse of the order line.</param>
+    /// <returns>The default receipt location.</returns>
+    private static WMSLocationId receiptLocationId(InventLocationId _warehouse)
+    {
+        WMSLocationId locationId = InventLocation::find(_warehouse).WMSLocationIdDefaultReceipt;
+        WMSLocation   location   = WMSLocation::find(locationId, _warehouse);
+
+        if (!locationId || !location.RecId)
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrNoReceiptLocation", _warehouse));
+        }
+
+        // One plate per line only makes sense where plates are tracked
+        if (!location.whsLocationIsLPControlled())
+        {
+            throw error(strFmt("@AAXBlindReceiving:ErrReceiptLocationNotLP", locationId, _warehouse));
+        }
+
+        return locationId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>trackingDimensions</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves the batch and serial number to register a line with and throws when the item needs
+    /// one that nobody entered and no number group assigns.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase order line.</param>
+    /// <param name = "_trackingDim">The batch and serial number the worker entered.</param>
+    /// <param name = "_qty">The quantity to register in the inventory unit.</param>
+    /// <returns>An inventory dimension buffer, not saved, holding the batch and serial number to use.</returns>
+    private static InventDim trackingDimensions(PurchLine _purchLine, InventDim _trackingDim, InventQty _qty)
+    {
+        InventTable         inventTable = _purchLine.inventTable();
+        InventDimGroupSetup setup       = InventDimGroupSetup::newInventTable(inventTable);
+        InventDim           lineDim     = _purchLine.inventDim();
+        InventDim           trackingDim;
+        str                 lineNumber  = AAXBlindReceiptLineRegistration::lineNumberText(_purchLine);
+
+        // The worker's entry wins over a batch or serial number already on the order line
+        if (setup.isDimensionActive(fieldNum(InventDim, InventBatchId)))
+        {
+            trackingDim.InventBatchId = _trackingDim.InventBatchId ? _trackingDim.InventBatchId : lineDim.InventBatchId;
+
+            if (!trackingDim.InventBatchId
+                && AAXBlindReceiptLineRegistration::mustEnterTrackingDim(setup, fieldNum(InventDim, InventBatchId), inventTable.BatchNumGroupId))
+            {
+                throw error(strFmt("@AAXBlindReceiving:ErrBatchMissing", _purchLine.ItemId, lineNumber));
+            }
+        }
+
+        if (setup.isDimensionActive(fieldNum(InventDim, InventSerialId)))
+        {
+            trackingDim.InventSerialId = _trackingDim.InventSerialId ? _trackingDim.InventSerialId : lineDim.InventSerialId;
+
+            boolean mustEnterSerial = AAXBlindReceiptLineRegistration::mustEnterTrackingDim(setup, fieldNum(InventDim, InventSerialId), inventTable.SerialNumGroupId);
+
+            // One serial number covers one unit, and a line gets one plate with one set of dimensions
+            if ((trackingDim.InventSerialId || mustEnterSerial) && _qty != 1)
+            {
+                throw error(strFmt("@AAXBlindReceiving:ErrSerialQuantity", _purchLine.ItemId, lineNumber, _qty));
+            }
+
+            if (!trackingDim.InventSerialId && mustEnterSerial)
+            {
+                throw error(strFmt("@AAXBlindReceiving:ErrSerialMissing", _purchLine.ItemId, lineNumber));
+            }
+        }
+
+        return trackingDim;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mustEnterTrackingDim</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a tracking dimension must be entered to register a purchase receipt: it is
+    /// active, a blank receipt isn't allowed, and no number group assigns it at registration.
+    /// </summary>
+    /// <param name = "_setup">The dimension group setup of the item.</param>
+    /// <param name = "_dimFieldId">The tracking dimension field.</param>
+    /// <param name = "_numGroupId">The item's number group for the dimension.</param>
+    /// <returns>True if the dimension must be entered; otherwise, false.</returns>
+    private static boolean mustEnterTrackingDim(InventDimGroupSetup _setup, FieldId _dimFieldId, InventNumGroupId _numGroupId)
+    {
+        if (!_setup.isDimensionActive(_dimFieldId)
+            || _setup.getFieldSetup(_dimFieldId).isAllowBlankReceiptEnabled())
+        {
+            return false;
+        }
+
+        return !AAXBlindReceiptLineRegistration::isAssignedAtRegistration(_numGroupId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isAssignedAtRegistration</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a batch or serial number group assigns the number itself when a purchase
+    /// receipt is registered, so nobody has to enter it.
+    /// </summary>
+    /// <param name = "_numGroupId">The item's batch or serial number group.</param>
+    /// <returns>True if the number group assigns the number at registration; otherwise, false.</returns>
+    public static boolean isAssignedAtRegistration(InventNumGroupId _numGroupId)
+    {
+        InventNumGroup numGroup = InventNumGroup::find(_numGroupId);
+
+        // The conditions under which inventory update assigns the number itself at registration
+        return numGroup.RecId
+            && !numGroup.ManualAllocation
+            && numGroup.OnlyInventTransaction
+            && !numGroup.PhysicalUpdate
+            && numGroup.isTransTypeActivated(InventTransType::Purch);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>serialInUseError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the reason a serial number of an item can't be received: it is in physical inventory, as the
+    /// standard receiving serial number check finds it, or on another line of the order waiting for
+    /// registration. On request, a serial number staged on an open mixed license plate of any order is
+    /// refused too, as completing that plate registers it.
+    /// </summary>
+    /// <param name = "_itemId">The item being received.</param>
+    /// <param name = "_serialId">The serial number the worker entered.</param>
+    /// <param name = "_purchId">The order being received.</param>
+    /// <param name = "_includeOpenLicensePlates">True to also refuse a serial number on an open mixed license plate; optional.</param>
+    /// <returns>The message for the worker, or an empty string when the serial number can be received.</returns>
+    public static str serialInUseError(
+        ItemId         _itemId,
+        InventSerialId _serialId,
+        PurchId        _purchId,
+        boolean        _includeOpenLicensePlates = false)
+    {
+        str       error = strFmt("@AAXBlindReceiving:MobileSerialInUse", _serialId, _itemId);
+        InventSum inventSum;
+
+        // Physical inventory includes registered quantities, so a completed plate's serial number counts
+        select firstonly RecId from inventSum
+            where inventSum.ItemId         == _itemId
+               && inventSum.InventSerialId == _serialId
+               && inventSum.ClosedQty      == NoYes::No
+               && inventSum.PhysicalInvent != 0;
+
+        if (inventSum.RecId)
+        {
+            return error;
+        }
+
+        PurchLine purchLine;
+        InventDim inventDim;
+
+        select firstonly RecId from purchLine
+            where purchLine.PurchId   == _purchId
+               && purchLine.ItemId    == _itemId
+               && purchLine.IsDeleted == NoYes::No
+            exists join inventDim
+                where inventDim.inventDimId    == purchLine.InventDimId
+                   && inventDim.InventSerialId == _serialId;
+
+        if (purchLine.RecId)
+        {
+            return error;
+        }
+
+        if (_includeOpenLicensePlates)
+        {
+            WHSMixedLicensePlateReceiptLine receiptLine;
+            WHSMixedLicensePlateReceipt     receipt;
+            InventTransOrigin               inventTransOrigin;
+
+            // Staged lines aren't in inventory until the plate is completed
+            select firstonly RecId from receiptLine
+                where receiptLine.InventQty != 0
+                exists join receipt
+                    where receipt.RecId           == receiptLine.MixedLPReceivingTable
+                       && receipt.MixedLPComplete == NoYes::No
+                exists join inventDim
+                    where inventDim.inventDimId    == receiptLine.InventDimId
+                       && inventDim.InventSerialId == _serialId
+                exists join inventTransOrigin
+                    where inventTransOrigin.InventTransId == receiptLine.InventTransId
+                       && inventTransOrigin.ItemId        == _itemId;
+
+            if (receiptLine.RecId)
+            {
+                return error;
+            }
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineNumberText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the line number of a purchase order line as text without decimals.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase order line.</param>
+    /// <returns>The line number.</returns>
+    private static str lineNumberText(PurchLine _purchLine)
+    {
+        return int642Str(real2int(_purchLine.LineNumber));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Joins the infolog messages added after a given line into one text, without their context prefixes.
+    /// </summary>
+    /// <param name = "_fromLine">The last infolog line before the messages.</param>
+    /// <returns>The messages, separated by spaces.</returns>
+    private static str infologText(int _fromLine)
+    {
+        str text;
+
+        for (int i = _fromLine + 1; i <= infologLine(); i++)
+        {
+            // Nested messages carry their context before tabs
+            container parts   = str2con(infolog.text(i), '\t', false);
+            str       message = strLRTrim(conPeek(parts, conLen(parts)));
+
+            if (message)
+            {
+                text += (text ? ' ' : '') + message;
+            }
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

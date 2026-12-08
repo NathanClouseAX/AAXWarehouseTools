@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AAX Warehouse Tools — UDE Test Pipeline</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0 auto; padding: 2rem 2.5rem 4rem; max-width: 920px;
+  font-family: "Segoe UI", -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  font-size: 16px; line-height: 1.55; color: #1f2328; background: #ffffff; }
+h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; margin: 1.6em 0 0.6em; }
+h1 { font-size: 1.9em; border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; margin-top: 0.4em; }
+h2 { font-size: 1.45em; border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; }
+h3 { font-size: 1.2em; }
+p, ul, ol { margin: 0.5em 0 1em; }
+li { margin: 0.25em 0; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; font-size: 0.9em;
+  background: #f0f2f5; border-radius: 4px; padding: 0.15em 0.4em; }
+pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px;
+  padding: 12px 16px; overflow-x: auto; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 0.88em; }
+table { border-collapse: collapse; margin: 1em 0 1.4em; width: 100%; display: block; overflow-x: auto; }
+th, td { border: 1px solid #d1d9e0; padding: 7px 12px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; font-weight: 600; }
+tr:nth-child(even) td { background: #fafbfc; }
+blockquote { margin: 1em 0; padding: 0.2em 1em; border-left: 4px solid #d1d9e0; color: #59636e; }
+hr { border: none; border-top: 1px solid #d1d9e0; margin: 2em 0; }
+img { max-width: 100%; }
+@media print { body { max-width: none; padding: 0; font-size: 12px; } }
+</style>
+</head>
+<body>
+<h1 id="aax-warehouse-tools-ude-test-pipeline">AAX Warehouse Tools — UDE Test Pipeline</h1>
+<p>The UDE test pipeline runs the X++ test suite (the <code>AAXWarehouseToolsTests</code> package, 27 test classes) in the cloud. After each successful build of <code>main</code> it deploys the build's test package to the unified developer environment (UDE) <strong>nclouse-dev2</strong>, runs every test class there, publishes the results to the run's <strong>Tests</strong> tab and, when everything passed, hands the build to the UAT deploy. It runs in the <strong>MVP-FO</strong> Azure DevOps project beside the build and deploy pipelines. See also the <a href="BuildPipeline.html">build pipeline guide</a> and the <a href="DeployPipeline.html">deploy pipeline guide</a>.</p>
+<pre><code>build (NathanClouseAX.AAXWarehouseTools, azure-pipelines.yml)       drop + test-package
+  -&gt; AAXWarehouseTools - UDE tests (pipeline/ude-tests.yml)          deploy test-package, X++ tests, Promote
+  -&gt; AAXWarehouseTools - Deploy UAT (pipeline/deploy-uat.yml)        the tested build's drop on nclouse-uat
+</code></pre>
+<h2 id="what-is-in-the-repository">What is in the repository</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pipeline/ude-tests.yml</code></td>
+<td>The pipeline: deploy the test package, wait for the UDE, run the X++ tests, publish the results, promote.</td>
+</tr>
+<tr>
+<td><code>pipeline/scripts/Invoke-XppSysTestsRemote.ps1</code></td>
+<td>Starts the test run on the UDE, polls it and writes the JUnit results.</td>
+</tr>
+<tr>
+<td><code>pipeline/scripts/Assert-EnvironmentNotRedeployed.ps1</code></td>
+<td>Fails the test job when another run has deployed to the UDE since this run's deploy.</td>
+</tr>
+<tr>
+<td><code>tests/AAXWarehouseToolsTests</code></td>
+<td>The test package: the test classes and the remote test runner (<code>AAXXppTestRun*</code> objects). Its project, <code>Projects/AAXWarehouseToolsTests/AAXWarehouseToolsTests.rnrproj</code>, is what the build compiles.</td>
+</tr>
+<tr>
+<td><code>azure-pipelines.yml</code></td>
+<td>The build. After the <code>drop</code> it compiles the test package and publishes the <code>test-package</code> artifact: every package of the <code>drop</code> plus <code>AAXWarehouseToolsTests</code>. A deployment replaces an environment's custom packages, so the UDE gets all of them.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="how-it-runs">How it runs</h2>
+<ol>
+<li>The build pipeline finishes a successful build of <code>main</code> and triggers this pipeline. The run checks out the same commit as the build, so the test classes it runs match the deployed package.</li>
+<li><strong>Test</strong> stage, one hold of the <code>nclouse-dev2</code> environment's exclusive lock:
+<ul>
+<li><strong>Deploy test package</strong> downloads the build's <code>test-package</code> artifact, checks the <code>nclouse-dev2</code> service connection and deploys the package with <code>PowerPlatformDeployPackage@2</code>, waiting up to 4 hours for it to apply.</li>
+<li><strong>X++ tests</strong> checks that no other run has deployed since, waits until the UDE's OData endpoint answers (and prints the UDE's F&amp;O versions), then runs <code>Invoke-XppSysTestsRemote.ps1</code>, publishes the JUnit file and fails unless every class ran and passed.</li>
+</ul>
+</li>
+<li><strong>Promote</strong> stage, only in a full run (deploy on, class filter <code>*</code>) and only when the Test stage passed: republishes the build's <code>drop</code> artifact unchanged as this run's <code>drop</code> and tags the build <code>ude-passed</code>. The UAT deploy triggers on this stage and deploys that <code>drop</code>.</li>
+</ol>
+<h3 id="the-remote-x-runner">The remote X++ runner</h3>
+<p>SysTestConsole needs an AOS on the same machine, so it can't run against a cloud environment. The test package carries a test-only custom service instead:</p>
+<table>
+<thead>
+<tr>
+<th>Object</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AAXXppTestRunService</code> (service group <code>AAXXppTestRunServiceGroup</code>)</td>
+<td>The operations: <code>startXppTests</code>, <code>getXppTestRun</code>, <code>cancelXppTestRun</code>, <code>runXppTests</code>, <code>listXppTests</code>, <code>getHostVersions</code>.</td>
+</tr>
+<tr>
+<td><code>AAXXppTestRunTask</code></td>
+<td>The batch task that runs the queued classes one after another.</td>
+</tr>
+<tr>
+<td><code>AAXXppTestRunClass</code></td>
+<td>One row per class of a run: status, attempts, timings and the result as JSON. Rows older than a week are deleted when a run starts.</td>
+</tr>
+<tr>
+<td><code>AAXXppTestRunListener</code>, <code>AAXXppTestRunResult</code>, <code>AAXXppTestRunTestInfo</code>, ...</td>
+<td>The in-memory SysTest listener and the data contracts.</td>
+</tr>
+<tr>
+<td><code>AAXXppTestRunControl</code></td>
+<td>The negative control: one method passes, one fails an assertion, one throws.</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li><code>startXppTests</code> queues the negative control and every selected class in <strong>one batch job</strong> and returns at once. <code>ClassNames</code> takes names and patterns (<code>AAXBlindReceipt*</code>). On the service a pattern matches every concrete <code>AAX*Test</code> class on the environment, so the tests of the other AAX packages too; the script therefore sends an explicit list: the classes named <code>*Test</code> in the repository's test package, narrowed by <code>classFilter</code>.</li>
+<li>The batch task runs each class through <code>SysTestRunner</code>, the run SysTestConsole makes (each class's own suite, transaction mode and data dependencies), and stores every test method's result.</li>
+<li>The script polls <code>getXppTestRun</code> every 20 seconds and writes JUnit with the classname <code>Xpp.&lt;class&gt;</code>.</li>
+<li>The control runs first and must report one pass and two failures; otherwise the run fails, because a runner that reported everything as passed would make every class green.</li>
+</ol>
+<p>No request waits on a test: a cloud front end drops a response after about four minutes. Only concrete <code>SysTestCase</code> classes named <code>AAX*</code> run, and no privilege grants the operations, so only a system administrator can call them.</p>
+<table>
+<thead>
+<tr>
+<th>Runner setting</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>-ClassTimeoutMinutes</code></td>
+<td>45</td>
+<td>A class running longer stops the run; the classes not yet started are cancelled</td>
+</tr>
+<tr>
+<td><code>-StartTimeoutMinutes</code></td>
+<td>20</td>
+<td>The batch job must start within this</td>
+</tr>
+<tr>
+<td><code>-ThrottleBudgetMinutes</code></td>
+<td>90</td>
+<td>Total time the run may wait on HTTP 429 for its calls</td>
+</tr>
+<tr>
+<td><code>-PollThrottleLimitMinutes</code></td>
+<td>150</td>
+<td>Polls throttled this long in a row make the runner give up; poll waits don't use the budget</td>
+</tr>
+<tr>
+<td>AOS restart</td>
+<td></td>
+<td>The batch task is retryable and resumes: Done classes aren't repeated, an interrupted class runs once more, a second interruption reports it as failed</td>
+</tr>
+</tbody>
+</table>
+<h3 id="parameters-for-manual-runs">Parameters for manual runs</h3>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>deploy</code></td>
+<td>true</td>
+<td>Off tests what is already deployed</td>
+</tr>
+<tr>
+<td><code>classFilter</code></td>
+<td><code>*</code></td>
+<td>Class name patterns, separated by commas, such as <code>AAXWHSLabel*,AAXBlindReceiptBillToTest</code></td>
+</tr>
+<tr>
+<td><code>environmentName</code></td>
+<td><code>nclouse-dev2</code></td>
+<td>The ADO environment (lock and history)</td>
+</tr>
+<tr>
+<td><code>serviceConnectionName</code></td>
+<td><code>nclouse-dev2</code></td>
+<td>The Power Platform service connection to the UDE's Dataverse URL</td>
+</tr>
+<tr>
+<td><code>environmentUrl</code></td>
+<td>blank</td>
+<td>The UDE's finance and operations URL; blank uses <code>D365_ENVIRONMENT_URL</code> from the variable group</td>
+</tr>
+<tr>
+<td><code>maxDeployWaitMinutes</code></td>
+<td>240</td>
+<td></td>
+</tr>
+<tr>
+<td><code>readinessTimeoutMinutes</code></td>
+<td>45</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>A run with deploy off or a class filter other than <code>*</code> has no Promote stage, so it never reaches UAT. To test and promote an earlier build, run the pipeline manually and pick the build under <strong>Resources</strong>.</p>
+<h2 id="one-time-setup">One-time setup</h2>
+<p>Names in bold are the ones the YAML expects. Values (URLs, ids, secrets) live in Azure DevOps and the environments, never in the repository.</p>
+<ol>
+<li><strong>The UDE.</strong> In the Power Platform admin center, create the environment <strong>nclouse-dev2</strong>: type Sandbox, the Finance and Operations developer template with developer tools and demo data on, on the F&amp;O version the build packages in <code>pipeline/packages.config</code> target or newer. It must run the batch service (every UDE does). Note its two URLs: the <strong>Dataverse URL</strong> (<code>https://&lt;org&gt;.crm.dynamics.com</code>, the admin center's <em>Environment URL</em>) and the <strong>finance and operations URL</strong> (<code>https://&lt;org&gt;.operations.dynamics.com</code>). With an automatic domain both carry the org name, not the environment name. Keep developers off this UDE while runs use it: stopping a debugger restarts the runtime.</li>
+<li><strong>Power Platform service connection</strong> <strong>nclouse-dev2</strong> in MVP-FO (Project settings &gt; Service connections &gt; New &gt; Power Platform), pointing at the <strong>Dataverse URL</strong>, with an app registration and client secret. In the UDE's Dataverse environment that app must be an <strong>application user</strong> with the <strong>System Administrator</strong> role (admin center &gt; environment &gt; Settings &gt; Users + permissions &gt; Application users).</li>
+<li><strong>Test service principal.</strong> An app registration with a client secret (it may be the same app as step 2). In the UDE's finance and operations app open <strong>System administration &gt; Setup &gt; Microsoft Entra applications</strong> and add its client id, mapped to a user with the <strong>System administrator</strong> role. The runner's operations have no privilege, so nothing less works.</li>
+<li><strong>Variable group</strong> <strong>AAXWarehouseTools-Test-Auth</strong> in MVP-FO (Pipelines &gt; Library), the same shape as <code>Lattice-Test-Auth</code>:
+<ul>
+<li><code>D365_TENANT_ID</code> — the tenant of the test app</li>
+<li><code>D365_CLIENT_ID</code> — its client id</li>
+<li><code>D365_CLIENT_SECRET</code> — its secret (mark it secret)</li>
+<li><code>D365_ENVIRONMENT_URL</code> — the <strong>finance and operations URL</strong> of nclouse-dev2, <code>https://&lt;org&gt;.operations.dynamics.com</code>. This is where the F&amp;O URL goes; it is not the Dataverse URL.</li>
+</ul>
+</li>
+<li><strong>ADO environment</strong> <strong>nclouse-dev2</strong> in MVP-FO (Pipelines &gt; Environments &gt; New environment, no resource), then <strong>Approvals and checks &gt; Exclusive lock</strong>. The lock keeps the UDE for one run from its deploy to its last test. The build service needs Reader on it (Project Valid Users have it by default) for the redeploy check.</li>
+<li><strong>Register the pipeline.</strong> Pipelines &gt; New pipeline &gt; <strong>GitHub</strong> &gt; the repository &gt; <strong>Existing Azure Pipelines YAML file</strong> &gt; <code>/pipeline/ude-tests.yml</code>. Save it, then rename it to exactly <strong>AAXWarehouseTools - UDE tests</strong>: the deploy pipeline's <code>source:</code> uses that name.</li>
+<li><strong>Authorize resources.</strong> The pipeline needs the <code>nclouse-dev2</code> environment, the <code>nclouse-dev2</code> service connection and the <code>AAXWarehouseTools-Test-Auth</code> variable group: grant them on each resource's <strong>Security &gt; Pipeline permissions</strong>, or approve the prompts on the first run.</li>
+<li><strong>Optional:</strong> give the MVP-FO Build Service <strong>Update build information</strong> on the build pipeline, so Promote can tag builds <code>ude-passed</code>. Without it the step only warns.</li>
+</ol>
+<p>Then queue a manual run with the defaults. The first run shows whether the test package deploys (see Open risks below).</p>
+<h2 id="reading-the-results">Reading the results</h2>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>What it tells you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Run summary, <strong>Tests</strong> tab</td>
+<td>One line per test method, in the test run <em>AAXWarehouseTools X++ SysTest (UDE) *</em></td>
+</tr>
+<tr>
+<td>Run log, <em>Run the X++ test classes</em></td>
+<td>Each class as it finishes (<code>ok</code> or <code>FAIL</code>, with the first line of each failure), throttling waits, and the totals</td>
+</tr>
+<tr>
+<td>Run log, <em>Wait for the UDE to be ready</em></td>
+<td>The UDE's application and platform versions</td>
+</tr>
+<tr>
+<td><em>Deploy test package</em> log</td>
+<td>The package deployer's messages; a failed apply is reported here</td>
+</tr>
+<tr>
+<td>Build pipeline tags</td>
+<td><code>ude-passed</code> on each build that passed</td>
+</tr>
+<tr>
+<td>The UDE, table <code>AAXXppTestRunClass</code></td>
+<td>Every class of the last week's runs with its result JSON</td>
+</tr>
+</tbody>
+</table>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Cause and fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>The finance and operations URL is not set</em></td>
+<td>Set <code>D365_ENVIRONMENT_URL</code> in <code>AAXWarehouseTools-Test-Auth</code>, or pass <code>environmentUrl</code>.</td>
+</tr>
+<tr>
+<td><em>Wait for the UDE</em> fails with HTTP 401 or 403</td>
+<td>The test app isn't registered in the UDE's finance and operations app (setup step 3).</td>
+</tr>
+<tr>
+<td><em>Validate service connection</em> fails</td>
+<td>The <code>nclouse-dev2</code> connection's secret is wrong or expired, or its app isn't an application user in the UDE (setup step 2).</td>
+</tr>
+<tr>
+<td><em>Deploy test package</em> fails on a missing module such as <code>TestEssentials</code> or <code>AtlApplicationSuite</code></td>
+<td>The UDE doesn't carry Microsoft's test modules that the test package references. Report it; the test package can't be deployed there as it is.</td>
+</tr>
+<tr>
+<td><em>Check the test package</em> finds no package</td>
+<td>The build ran before the <code>test-package</code> artifact existed. Run the pipeline manually on a newer build.</td>
+</tr>
+<tr>
+<td><em>Another run deployed to nclouse-dev2</em></td>
+<td>Another run's deploy took the UDE after this run's deploy (for example before a rerun of failed jobs). Not a test failure: start a new run.</td>
+</tr>
+<tr>
+<td><em>Negative control ... did not report 1 passed and 2 failed</em></td>
+<td>The runner can't be trusted on this UDE; read the control's messages in the log.</td>
+</tr>
+<tr>
+<td><em>The batch job ... did not start within 20 min</em></td>
+<td>The UDE's batch service isn't running or is busy.</td>
+</tr>
+<tr>
+<td>Many calls throttled (HTTP 429), classes reported as failed</td>
+<td>The UDE throttled the run past its budget. Look for real failures in the classes that reported, then rerun.</td>
+</tr>
+<tr>
+<td>A class failed with demo data errors</td>
+<td>The tests assume Contoso demo data (companies, warehouses, items). Compare with a local run of the class.</td>
+</tr>
+<tr>
+<td>The pipeline isn't triggered by a build</td>
+<td>The build pipeline was renamed and no longer matches <code>source:</code> in <code>pipeline/ude-tests.yml</code>, or the build wasn't on <code>main</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="open-risks">Open risks</h2>
+<ul>
+<li><strong>Test modules on the UDE.</strong> The test package references Microsoft's test modules (<code>TestEssentials</code>, the <code>Atl*</code> acceptance test library, <code>DemoDataWellKnownValues</code> and others). The build packages contain them, so the build compiles; whether a UDE accepts a package that depends on them is only known from the first deploy.</li>
+<li><strong>Demo data.</strong> The tests run on the UDE's Contoso data; anything they assume beyond it fails there first.</li>
+<li><strong>Run time.</strong> The whole suite runs in one job with a 330-minute limit, after a deploy of up to 4 hours.</li>
+</ul>
+
+</body>
+</html>

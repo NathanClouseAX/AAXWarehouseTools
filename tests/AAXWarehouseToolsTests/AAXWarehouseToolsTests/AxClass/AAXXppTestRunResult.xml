@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunResult</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// The result of <c>AAXXppTestRunService.runXppTests</c>: the counts and every test method of one class. Success
+/// means the class ran, not that it passed. startXppTests and listXppTests fill RunId, ClassNames, Total, Success and
+/// Message only. Test-only, never shipped.
+/// </summary>
+[DataContract]
+public final class AAXXppTestRunResult
+{
+    private boolean success;
+    private str     message;
+    private str     infologText;
+    private str     className;
+    private str     company;
+    private int     total;
+    private int     passed;
+    private int     failed;
+    private int     skipped;
+    private int     durationMs;
+    private List    tests;
+    private str     runId;
+    private str     classNames;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes an empty result.
+    /// </summary>
+    public void new()
+    {
+        tests = new List(Types::Class);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmSuccess</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets whether the operation did its work.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Success')]
+    public boolean parmSuccess(boolean _value = success)
+    {
+        success = _value;
+        return success;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMessage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the summary, or the reason the operation failed.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Message')]
+    public str parmMessage(str _value = message)
+    {
+        message = _value;
+        return message;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmInfolog</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the infolog lines the operation wrote.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Infolog')]
+    public str parmInfolog(str _value = infologText)
+    {
+        infologText = _value;
+        return infologText;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmClassName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the test class.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ClassName')]
+    public str parmClassName(str _value = className)
+    {
+        className = _value;
+        return className;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmCompany</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the company the class ran in.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Company')]
+    public str parmCompany(str _value = company)
+    {
+        company = _value;
+        return company;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmTotal</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the number of test methods, or of classes for startXppTests and listXppTests.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Total')]
+    public int parmTotal(int _value = total)
+    {
+        total = _value;
+        return total;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmPassed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the number of test methods that passed.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Passed')]
+    public int parmPassed(int _value = passed)
+    {
+        passed = _value;
+        return passed;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmFailed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the number of test methods that failed.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Failed')]
+    public int parmFailed(int _value = failed)
+    {
+        failed = _value;
+        return failed;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmSkipped</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the number of test methods that were skipped.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Skipped')]
+    public int parmSkipped(int _value = skipped)
+    {
+        skipped = _value;
+        return skipped;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmDurationMs</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the run time of the test methods in milliseconds.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('DurationMs')]
+    public int parmDurationMs(int _value = durationMs)
+    {
+        durationMs = _value;
+        return durationMs;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmTests</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the test methods, a list of <c>AAXXppTestRunTestInfo</c>.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Tests'),
+        AifCollectionTypeAttribute('return', Types::Class, classStr(AAXXppTestRunTestInfo)),
+        DataCollectionAttribute(Types::Class, classStr(AAXXppTestRunTestInfo))]
+    public List parmTests(List _value = tests)
+    {
+        tests = _value;
+        return tests;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmRunId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the run startXppTests queued.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('RunId')]
+    public str parmRunId(str _value = runId)
+    {
+        runId = _value;
+        return runId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmClassNames</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the classes startXppTests queued or listXppTests found, separated by commas.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ClassNames')]
+    public str parmClassNames(str _value = classNames)
+    {
+        classNames = _value;
+        return classNames;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

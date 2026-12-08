@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunProof</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Checks the remote X++ test runner on a development box by calling <c>AAXXppTestRunService</c> the way
+/// pipeline/scripts/Invoke-XppSysTestsRemote.ps1 calls it over HTTP: it queues the negative control and one real
+/// class in one batch job, waits for the batch service to run them and checks the stored per-method results. When
+/// the batch service does not run the task (it has not loaded the rebuilt test assembly since its last restart), it
+/// runs the batch task in this session instead. Commits its run; its name does not end in Test, so the suite never
+/// includes it. Test-only, never shipped.
+/// </summary>
+[SysTestTransaction(TestTransactionMode::None)]
+public final class AAXXppTestRunProof extends SysTestCase
+{
+    #define.ControlClass('AAXXppTestRunControl')
+    #define.RealClass('AAXBlindReceiptBillToTest')
+    #define.StartMinutes(3)
+    #define.FinishMinutes(20)
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>testListResolvesNamesAndPatterns</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves a pattern to the suite's classes and keeps an explicit name, without running anything.
+    /// </summary>
+    [SysTestMethod]
+    public void testListResolvesNamesAndPatterns()
+    {
+        AAXXppTestRunRequest request = new AAXXppTestRunRequest();
+        request.parmClassNames(#ControlClass + ', AAXBlindReceiptBillTo*, AAXWHSLabelCapture*Test');
+
+        AAXXppTestRunResult result = new AAXXppTestRunService().listXppTests(request);
+
+        this.assertTrue(result.parmSuccess(), result.parmMessage());
+        this.assertEquals(#ControlClass + ',' + #RealClass
+            + ',AAXWHSLabelCaptureMobileFlowTest,AAXWHSLabelCaptureParametersTest,AAXWHSLabelCapturePurgeTest'
+            + ',AAXWHSLabelCaptureRenderTest,AAXWHSLabelCaptureRoutingTest,AAXWHSLabelCaptureScopeTest', result.parmClassNames());
+
+        // The whole suite: every AAX*Test class, never the control or this class
+        request.parmClassNames('');
+        result = new AAXXppTestRunService().listXppTests(request);
+        info(strFmt('Suite: %1 class(es): %2', result.parmTotal(), result.parmClassNames()));
+        this.assertTrue(result.parmTotal() >= 27, result.parmClassNames());
+        this.assertFalse(strScan(result.parmClassNames(), #ControlClass, 1, strLen(result.parmClassNames())) > 0);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testRefusesOtherClasses</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Refuses a class outside the AAX prefix, an abstract test class and a pattern that matches nothing.
+    /// </summary>
+    [SysTestMethod]
+    public void testRefusesOtherClasses()
+    {
+        AAXXppTestRunService service = new AAXXppTestRunService();
+        AAXXppTestRunRequest request = new AAXXppTestRunRequest();
+
+        request.parmClassNames(classStr(SysTestCase));
+        this.assertFalse(service.listXppTests(request).parmSuccess());
+
+        request.parmClassNames('AAXBlindReceiptTestBase');
+        this.assertFalse(service.listXppTests(request).parmSuccess());
+
+        request.parmClassNames('AAXNoSuchClass*');
+        this.assertFalse(service.listXppTests(request).parmSuccess());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testBatchRunReportsPerMethodResults</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Queues the negative control and a real class in one batch job, waits for both and checks their results.
+    /// </summary>
+    [SysTestMethod]
+    public void testBatchRunReportsPerMethodResults()
+    {
+        AAXXppTestRunService service = new AAXXppTestRunService();
+        AAXXppTestRunRequest request = new AAXXppTestRunRequest();
+        request.parmClassNames(#ControlClass + ',' + #RealClass);
+
+        AAXXppTestRunResult started = service.startXppTests(request);
+        this.assertTrue(started.parmSuccess(), started.parmMessage());
+        info(strFmt('Run %1: %2', started.parmRunId(), started.parmMessage()));
+
+        request.parmRunId(started.parmRunId());
+        AAXXppTestRunProgress progress = this.waitForRun(service, request);
+
+        this.assertTrue(progress.parmSuccess(), progress.parmMessage());
+        this.assertEquals(2, progress.parmClasses().elements());
+
+        ListEnumerator states = progress.parmClasses().getEnumerator();
+
+        while (states.moveNext())
+        {
+            AAXXppTestRunClassState state  = states.current();
+            AAXXppTestRunResult     result = FormJsonSerializer::deserializeObject(classNum(AAXXppTestRunResult), state.parmResultJson());
+
+            this.assertEquals('Done', state.parmStatus(), state.parmClassName());
+            this.assertTrue(result.parmSuccess(), result.parmMessage());
+            this.logResult(state, result);
+
+            if (state.parmClassName() == #ControlClass)
+            {
+                this.assertEquals(3, result.parmTotal(), 'The control has three test methods.');
+                this.assertEquals(1, result.parmPassed(), 'The control passes one test method.');
+                this.assertEquals(2, result.parmFailed(), 'The control fails two test methods.');
+            }
+            else
+            {
+                this.assertTrue(result.parmTotal() > 0, 'The real class ran test methods.');
+                this.assertEquals(result.parmTotal(), result.parmPassed(), result.parmMessage());
+            }
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>waitForRun</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Polls a run until every class is Done. When the batch job has not started within a few minutes, runs the
+    /// batch task in this session instead, through the same code path.
+    /// </summary>
+    /// <param name = "_service">The service.</param>
+    /// <param name = "_request">The request holding the run.</param>
+    /// <returns>The progress of the finished run.</returns>
+    private AAXXppTestRunProgress waitForRun(AAXXppTestRunService _service, AAXXppTestRunRequest _request)
+    {
+        utcdatetime startBy  = DateTimeUtil::addMinutes(DateTimeUtil::utcNow(), #StartMinutes);
+        utcdatetime finishBy = DateTimeUtil::addMinutes(DateTimeUtil::utcNow(), #FinishMinutes);
+        boolean     started;
+
+        while (DateTimeUtil::utcNow() < finishBy)
+        {
+            AAXXppTestRunProgress progress = _service.getXppTestRun(_request);
+            ListEnumerator        states   = progress.parmClasses().getEnumerator();
+            boolean               allDone  = progress.parmClasses().elements() > 0;
+
+            while (states.moveNext())
+            {
+                AAXXppTestRunClassState state = states.current();
+                allDone = allDone && state.parmStatus() == 'Done';
+                started = started || state.parmStatus() != 'Waiting';
+            }
+
+            if (allDone)
+            {
+                info(strFmt('Batch job status at the end: %1', progress.parmBatchJobStatus()));
+                return progress;
+            }
+
+            if (!started && (DateTimeUtil::utcNow() > startBy || progress.parmBatchJobStatus() == 'Error'))
+            {
+                // No batch service ran the job: run its task here so the code path is still proven
+                warning(strFmt('The batch job did not run its task (status %1 after up to %2 minutes); running the task in this session.',
+                    progress.parmBatchJobStatus(), #StartMinutes));
+                _service.cancelXppTestRun(_request);
+                this.requeueAndRunHere(_request.parmRunId());
+                return _service.getXppTestRun(_request);
+            }
+
+            sleep(5000);
+        }
+
+        throw error(strFmt('Run %1 did not finish within %2 minutes.', _request.parmRunId(), #FinishMinutes));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>requeueAndRunHere</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the cancelled classes of a run back to Waiting and runs the batch task in this session.
+    /// </summary>
+    /// <param name = "_runId">The run.</param>
+    private void requeueAndRunHere(str _runId)
+    {
+        AAXXppTestRunClass row;
+        Guid               runId = str2Guid(_runId);
+
+        ttsbegin;
+        update_recordset row
+            setting Status = 'Waiting'
+            where row.RunId == runId
+               && row.Status == 'Cancelled';
+        ttscommit;
+
+        // The nested run must not see this test's security context, or its suites refuse to start
+        SysTestSecurityContext context = SysTestSecurityContext::discoverCurrentContext();
+        SysTestSecurityContext::setCurrentContext(null);
+
+        try
+        {
+            AAXXppTestRunTask::construct(runId).run();
+        }
+        finally
+        {
+            SysTestSecurityContext::setCurrentContext(context);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>logResult</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Writes a class's result and each of its test methods to the infolog.
+    /// </summary>
+    /// <param name = "_state">The class state.</param>
+    /// <param name = "_result">The class result.</param>
+    private void logResult(AAXXppTestRunClassState _state, AAXXppTestRunResult _result)
+    {
+        info(strFmt('%1 (attempts %2, %3 s): %4', _state.parmClassName(), _state.parmAttempts(), _state.parmElapsedSeconds(),
+            _result.parmMessage()));
+
+        ListEnumerator tests = _result.parmTests().getEnumerator();
+
+        while (tests.moveNext())
+        {
+            AAXXppTestRunTestInfo test = tests.current();
+            info(strFmt('  %1 %2 (%3 ms) %4', test.parmStatus(), test.parmMethodName(), test.parmDurationMs(), test.parmMessage()));
+        }
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

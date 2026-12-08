@@ -1,0 +1,215 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityTestScreen</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Reads the item identity line from a mobile device screen as the framework returned it, so a test
+/// can assert the control, its caption, its value and that it is read-only.
+/// </summary>
+public final class AAXWHSItemIdentityTestScreen
+{
+    #WHSRF
+    #WHSWorkExecuteControlElements
+
+    // Controls start after the header and the pass
+    private const int FirstControl = 3;
+
+    private container formStateContainer;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes the reader on a screen.
+    /// </summary>
+    /// <param name = "_formStateContainer">The screen as the framework returned it.</param>
+    protected void new(container _formStateContainer)
+    {
+        formStateContainer = _formStateContainer;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>construct</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a reader on a screen.
+    /// </summary>
+    /// <param name = "_formStateContainer">The screen as the framework returned it.</param>
+    /// <returns>The reader.</returns>
+    public static AAXWHSItemIdentityTestScreen construct(container _formStateContainer)
+    {
+        return new AAXWHSItemIdentityTestScreen(_formStateContainer);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>identityControl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the item identity control of the screen.
+    /// </summary>
+    /// <returns>The control, or <c>conNull</c> when the screen has none.</returns>
+    public container identityControl()
+    {
+        for (int i = FirstControl; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            if (conPeek(element, #name) == AAXWHSItemIdentityInjectionService::ControlName)
+            {
+                return element;
+            }
+        }
+
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hasIdentityLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the screen shows the item identity line.
+    /// </summary>
+    /// <returns>True if the screen has the line.</returns>
+    public boolean hasIdentityLine()
+    {
+        return this.identityControl() != conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>identityCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the item identity controls of the screen; the line must never be added twice.
+    /// </summary>
+    /// <returns>The number of item identity controls.</returns>
+    public int identityCount()
+    {
+        int controls;
+
+        for (int i = FirstControl; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            if (conPeek(element, #name) == AAXWHSItemIdentityInjectionService::ControlName)
+            {
+                controls++;
+            }
+        }
+
+        return controls;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>identityLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the caption of the item identity line.
+    /// </summary>
+    /// <returns>The caption, or an empty string without a line.</returns>
+    public str identityLabel()
+    {
+        container element = this.identityControl();
+
+        return element == conNull() ? '' : conPeek(element, #label);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>identityValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the value of the item identity line.
+    /// </summary>
+    /// <returns>The value, or an empty string without a line.</returns>
+    public str identityValue()
+    {
+        container element = this.identityControl();
+
+        return element == conNull() ? '' : conPeek(element, #data);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>identityIsReadOnly</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the item identity line is a disabled text control typed with the identity data type.
+    /// </summary>
+    /// <returns>True if the line is read-only and typed for field priority.</returns>
+    public boolean identityIsReadOnly()
+    {
+        container element = this.identityControl();
+
+        return element != conNull()
+            && conPeek(element, #controlType) == #RFText
+            && conPeek(element, #enabled) == 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hasControl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the screen has a control.
+    /// </summary>
+    /// <param name = "_controlName">The name of the control.</param>
+    /// <returns>True if the screen has the control.</returns>
+    public boolean hasControl(str _controlName)
+    {
+        for (int i = FirstControl; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            if (conPeek(element, #name) == _controlName)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>screenText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Describes the screen in one line, so a failed assertion shows where the flow was.
+    /// </summary>
+    /// <returns>The name, caption and value of every control.</returns>
+    public str screenText()
+    {
+        str text;
+
+        for (int i = FirstControl; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            text += strFmt(' [%1 %2 "%3" "%4"]', conPeek(element, #controlType), conPeek(element, #name), conPeek(element, #label), conPeek(element, #data));
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

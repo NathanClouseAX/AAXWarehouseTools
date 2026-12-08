@@ -1,0 +1,844 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentitySetupTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the setup tables: the shipped defaults, the separator padding, sequence defaulting, the
+/// duplicate source warning, the profile version stamp, the parameter validation, the partner context
+/// derived from a menu item, which work execution menu items get the line, the no-partner warning on a
+/// menu item setting, and the registration of the item identity field for warehouse app field priority.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentitySetupTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId  = 'AAXIDSETUP';
+    private const AAXWHSItemIdentityProfileId ExtOnlyId  = 'AAXIDEXTONLY';
+    private const WHSWorkClassId              SalesClass = 'AAXIDSALES';
+    private const WHSWorkClassId              PurchClass = 'AAXIDPURCH';
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>version</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the version stamp of the test profile.
+    /// </summary>
+    /// <returns>The profile version.</returns>
+    private int version()
+    {
+        AAXWHSItemIdentityProfile profile;
+
+        select firstonly ProfileVersion from profile
+            where profile.ProfileId == ProfileId;
+
+        return profile.ProfileVersion;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineNums</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the sequences of the test profile's lines in order.
+    /// </summary>
+    /// <returns>The sequences, comma separated.</returns>
+    private str lineNums()
+    {
+        AAXWHSItemIdentityProfileLine profileLine;
+        str                           text;
+
+        while select LineNum from profileLine
+            order by LineNum
+            where profileLine.ProfileId == ProfileId
+        {
+            text += (text ? ',' : '') + num2Str(profileLine.LineNum, 0, 0, 1, 0);
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>workClass</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a work class of a work transaction type.
+    /// </summary>
+    /// <param name = "_workClassId">The work class.</param>
+    /// <param name = "_workTransType">The work transaction type.</param>
+    private void workClass(WHSWorkClassId _workClassId, WHSWorkTransType _workTransType)
+    {
+        WHSWorkClassTable workClassTable;
+
+        ttsbegin;
+
+        workClassTable.WorkClassId   = _workClassId;
+        workClassTable.Description   = _workClassId;
+        workClassTable.WorkTransType = _workTransType;
+        workClassTable.insert();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>menuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a mobile device menu item, a work menu item that executes existing work of the given
+    /// work classes, or an indirect one with a work creation process.
+    /// </summary>
+    /// <param name = "_name">The menu item name.</param>
+    /// <param name = "_workCreationProcess">The work creation process; none for a work menu item.</param>
+    /// <param name = "_workClasses">The work classes of a work menu item.</param>
+    /// <returns>The menu item name.</returns>
+    private WHSMenuItemName menuItem(WHSMenuItemName _name, WHSWorkCreationProcess _workCreationProcess, container _workClasses = conNull())
+    {
+        WHSRFMenuItemTable menuItemTable;
+
+        ttsbegin;
+
+        menuItemTable.MenuItemName        = _name;
+        menuItemTable.RFTitle             = _name;
+        menuItemTable.MenuItemMode        = WHSMenuItemMode::Work;
+        menuItemTable.UseExistingWork     = _workCreationProcess == WHSWorkCreationProcess::None;
+        menuItemTable.WorkCreationProcess = _workCreationProcess;
+        menuItemTable.insert();
+
+        for (int i = 1; i <= conLen(_workClasses); i++)
+        {
+            WHSRFMenuItemLine menuItemLine;
+            menuItemLine.MenuItemName = _name;
+            menuItemLine.WorkClassId  = conPeek(_workClasses, i);
+            menuItemLine.insert();
+        }
+
+        ttscommit;
+
+        return _name;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>existingWorkMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a work menu item that executes existing work directed a given way.
+    /// </summary>
+    /// <param name = "_name">The menu item name.</param>
+    /// <param name = "_directedBy">How the work is directed.</param>
+    /// <param name = "_pickPack">Yes for a pick and pack menu item.</param>
+    /// <returns>The menu item name.</returns>
+    private WHSMenuItemName existingWorkMenuItem(WHSMenuItemName _name, WHSMenuItemDirectedBy _directedBy, NoYes _pickPack = NoYes::No)
+    {
+        WHSRFMenuItemTable menuItemTable;
+
+        ttsbegin;
+
+        menuItemTable.MenuItemName       = _name;
+        menuItemTable.RFTitle            = _name;
+        menuItemTable.MenuItemMode       = WHSMenuItemMode::Work;
+        menuItemTable.UseExistingWork    = NoYes::Yes;
+        menuItemTable.MenuItemDirectedBy = _directedBy;
+        menuItemTable.PickPack           = _pickPack;
+        menuItemTable.insert();
+
+        ttscommit;
+
+        return _name;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>extOnlyProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a profile whose only line is the external item number.
+    /// </summary>
+    private void extOnlyProfile()
+    {
+        this.createProfile(ExtOnlyId);
+        this.addLine(ExtOnlyId, AAXWHSItemIdentitySource::ExternalItemNumber);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateSetting</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Validates an unsaved menu item setting and returns the warnings it raised.
+    /// </summary>
+    /// <param name = "_menuItemName">The menu item.</param>
+    /// <param name = "_profileId">The profile.</param>
+    /// <returns>The infolog text the validation added.</returns>
+    private str validateSetting(WHSMenuItemName _menuItemName, AAXWHSItemIdentityProfileId _profileId)
+    {
+        AAXWHSItemIdentityMenuItemSetting menuItemSetting;
+
+        menuItemSetting.initValue();
+        menuItemSetting.MenuItemName = _menuItemName;
+        menuItemSetting.ProfileId    = _profileId;
+
+        int infologStart = infologLine();
+
+        this.assertTrue(menuItemSetting.validateWrite(), 'The setting should always save.');
+
+        return this.infologText(infologStart);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>defaults_Parameters_MatchTheShippedValues</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new parameters record ships with the feature off, the Item identity caption, the Hide fallback,
+    /// the identifier as external content and a 30 minute cache.
+    /// </summary>
+    [SysTestMethod]
+    public void defaults_Parameters_MatchTheShippedValues()
+    {
+        // When
+        AAXWHSItemIdentityParameters parameters;
+        parameters.initValue();
+
+        // Then
+        this.assertEquals(NoYes::No, parameters.Enabled, 'The feature should ship off.');
+        this.assertEquals("@AAXWarehouseTools:IdentityDefaultLabelValue", parameters.DefaultLabel, 'The caption should ship as Item identity.');
+        this.assertEquals(AAXWHSItemIdentityFallback::Hide, parameters.FallbackBehavior, 'The fallback should ship as Hide.');
+        this.assertEquals(AAXWHSItemIdentityExtContent::Id, parameters.ExtContentDefault, 'The external content should ship as the identifier.');
+        this.assertEquals(30, parameters.CacheTtlMinutes, 'The cache should ship at 30 minutes.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>defaults_Profile_StartsAtVersionOneWithShippedSeparator</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new profile starts at version 1, first hit, with the separator '|' padded to ' | '.
+    /// </summary>
+    [SysTestMethod]
+    public void defaults_Profile_StartsAtVersionOneWithShippedSeparator()
+    {
+        // When
+        AAXWHSItemIdentityProfile profile;
+        profile.initValue();
+
+        // Then
+        this.assertEquals(1, profile.ProfileVersion, 'A new profile should start at version 1.');
+        this.assertEquals('|', profile.Separator, 'The separator should ship as \'|\'.');
+        this.assertEquals(NoYes::No, profile.SeparatorAsTyped, 'The separator should ship padded, not as typed.');
+        this.assertEquals(' | ', profile.effectiveSeparator(), 'The shipped separator should join as \' | \'.');
+        this.assertEquals(AAXWHSItemIdentityResolutionMode::FirstHit, profile.ResolutionMode, 'The resolution mode should ship as first hit.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>defaults_SavedProfile_SeparatorJoinsWithSpaces</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A saved profile joins with ' | ', also when it holds the right-trimmed ' |' an earlier version
+    /// saved, because the stored separator is trimmed and padded with one space on each side.
+    /// </summary>
+    [SysTestMethod]
+    public void defaults_SavedProfile_SeparatorJoinsWithSpaces()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.createProfile('AAXIDLEGACY');
+        this.storeSeparator('AAXIDLEGACY', ' |');
+
+        // When
+        str separator       = AAXWHSItemIdentityProfile::find(ProfileId).effectiveSeparator();
+        str legacySeparator = AAXWHSItemIdentityProfile::find('AAXIDLEGACY').effectiveSeparator();
+
+        // Then
+        this.assertEquals(' | ', separator, 'A saved profile should join with \' | \'.');
+        this.assertEquals(' | ', legacySeparator, 'A profile saved with \' |\' should join with \' | \'.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>separator_AsTyped_IsUsedExactly</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A separator used as typed joins without padding, including its leading space; a blank padded
+    /// separator joins with one space.
+    /// </summary>
+    [SysTestMethod]
+    public void separator_AsTyped_IsUsedExactly()
+    {
+        // Given
+        this.createProfile('AAXIDTYPED', AAXWHSItemIdentityResolutionMode::Concatenate, ' /', NoYes::Yes);
+        this.createProfile('AAXIDBLANK', AAXWHSItemIdentityResolutionMode::Concatenate);
+        this.storeSeparator('AAXIDBLANK', '');
+
+        // When
+        str typed = AAXWHSItemIdentityProfile::find('AAXIDTYPED').effectiveSeparator();
+        str blank = AAXWHSItemIdentityProfile::find('AAXIDBLANK').effectiveSeparator();
+
+        // Then
+        this.assertEquals(' /', typed, 'A separator used as typed should not be padded.');
+        this.assertEquals(' ', blank, 'A blank padded separator should join with one space.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>defaults_MenuItemSetting_StartsEnabled</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new menu item setting starts enabled.
+    /// </summary>
+    [SysTestMethod]
+    public void defaults_MenuItemSetting_StartsEnabled()
+    {
+        // When
+        AAXWHSItemIdentityMenuItemSetting menuItemSetting;
+        menuItemSetting.initValue();
+
+        // Then
+        this.assertEquals(NoYes::Yes, menuItemSetting.Enabled, 'A new setting should be enabled.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sequence_NewLines_NumberThemselvesInTens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// New lines get sequences 10, 20, 30 without touching the sequence.
+    /// </summary>
+    [SysTestMethod]
+    public void sequence_NewLines_NumberThemselvesInTens()
+    {
+        // Given
+        this.createProfile(ProfileId);
+
+        // When
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        // Then
+        this.assertEquals('10,20,30', this.lineNums(), 'The lines should be numbered in tens.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sequence_AfterDeletingMiddleLine_GapIsNotReused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// After the middle line is deleted the next line gets the highest sequence plus ten.
+    /// </summary>
+    [SysTestMethod]
+    public void sequence_AfterDeletingMiddleLine_GapIsNotReused()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        AAXWHSItemIdentityProfileLine middleLine = this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine deletedLine;
+        select forupdate deletedLine
+            where deletedLine.RecId == middleLine.RecId;
+        deletedLine.delete();
+        ttscommit;
+
+        // When
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::GTIN);
+
+        // Then
+        this.assertEquals('10,30,40', this.lineNums(), 'The new line should get 40.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sequence_InitValue_DefaultsTheNextSequence</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new line initialized for a profile shows the next sequence, as the form does.
+    /// </summary>
+    [SysTestMethod]
+    public void sequence_InitValue_DefaultsTheNextSequence()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+
+        // When
+        AAXWHSItemIdentityProfileLine profileLine;
+        profileLine.ProfileId = ProfileId;
+        profileLine.initValue();
+
+        // Then
+        this.assertEquals(20, profileLine.LineNum, 'The next sequence should be 20.');
+        this.assertEquals(20, AAXWHSItemIdentityProfileLine::nextLineNum(ProfileId), 'nextLineNum should be the highest plus ten.');
+        this.assertEquals(10, AAXWHSItemIdentityProfileLine::nextLineNum('AAXEMPTY'), 'An empty profile should start at 10.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>sequence_ExplicitSequence_IsKept</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An overtyped sequence is kept.
+    /// </summary>
+    [SysTestMethod]
+    public void sequence_ExplicitSequence_IsKept()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+
+        // When
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber, NoYes::No, AAXWHSItemIdentityExtContent::Default, 5);
+
+        // Then
+        this.assertEquals('5,10', this.lineNums(), 'The overtyped sequence should be kept.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>duplicateSource_Warns_ButSaves</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Using a source again warns, naming the source and the sequence that already uses it, and the
+    /// line still saves.
+    /// </summary>
+    [SysTestMethod]
+    public void duplicateSource_Warns_ButSaves()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        AAXWHSItemIdentityProfileLine profileLine;
+        profileLine.ProfileId = ProfileId;
+        profileLine.initValue();
+        profileLine.Source = AAXWHSItemIdentitySource::ExternalItemNumber;
+        int infologStart = infologLine();
+
+        // When
+        boolean ok = profileLine.validateWrite();
+
+        // Then
+        this.assertTrue(ok, 'A repeated source should still save.');
+        this.assertEquals(1, this.warningCount(infologStart), 'One warning should be raised: ' + this.infologText(infologStart));
+        this.assertTrue(
+            strContains(this.infologText(infologStart), strFmt("@AAXWarehouseTools:IdentitySetupWarnDuplicateSource", enum2Str(AAXWHSItemIdentitySource::ExternalItemNumber), '10')),
+            'The warning should name the source and sequence 10: ' + this.infologText(infologStart));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>duplicateSource_DistinctSources_DoNotWarn</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A line with a new source raises no warning, and neither does saving an existing line again.
+    /// </summary>
+    [SysTestMethod]
+    public void duplicateSource_DistinctSources_DoNotWarn()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        AAXWHSItemIdentityProfileLine existingLine = this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+
+        AAXWHSItemIdentityProfileLine profileLine;
+        profileLine.ProfileId = ProfileId;
+        profileLine.initValue();
+        profileLine.Source = AAXWHSItemIdentitySource::GTIN;
+        int infologStart = infologLine();
+
+        // When
+        boolean ok         = profileLine.validateWrite();
+        boolean existingOk = existingLine.validateWrite();
+
+        // Then
+        this.assertTrue(ok && existingOk, 'Both lines should save.');
+        this.assertEquals(0, this.warningCount(infologStart), 'No warning should be raised: ' + this.infologText(infologStart));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>version_EveryEdit_BumpsTheVersion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Inserting, editing and deleting a line and editing the header each bump the profile version.
+    /// </summary>
+    [SysTestMethod]
+    public void version_EveryEdit_BumpsTheVersion()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        int created = this.version();
+
+        // When
+        AAXWHSItemIdentityProfileLine profileLine = this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+        int afterInsert = this.version();
+
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine editedLine;
+        select forupdate editedLine
+            where editedLine.RecId == profileLine.RecId;
+        editedLine.AppendDimensionSummary = NoYes::Yes;
+        editedLine.update();
+        ttscommit;
+        int afterUpdate = this.version();
+
+        ttsbegin;
+        AAXWHSItemIdentityProfile profile = AAXWHSItemIdentityProfile::find(ProfileId, true);
+        profile.Description = 'Edited';
+        profile.update();
+        ttscommit;
+        int afterHeader = this.version();
+
+        ttsbegin;
+        select forupdate editedLine
+            where editedLine.RecId == profileLine.RecId;
+        editedLine.delete();
+        ttscommit;
+        int afterDelete = this.version();
+
+        // Then
+        this.assertEquals(1, created, 'A new profile should be version 1.');
+        this.assertEquals(created + 1, afterInsert, 'A new line should bump the version.');
+        this.assertEquals(afterInsert + 1, afterUpdate, 'A line edit should bump the version.');
+        this.assertEquals(afterUpdate + 1, afterHeader, 'A header edit should bump the version.');
+        this.assertEquals(afterHeader + 1, afterDelete, 'A line delete should bump the version.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parameters_DefaultExternalContent_IsRejected</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The parameters can't defer the external content to a default; that option is for profile lines.
+    /// </summary>
+    [SysTestMethod]
+    public void parameters_DefaultExternalContent_IsRejected()
+    {
+        // Given
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find();
+        parameters.ExtContentDefault = AAXWHSItemIdentityExtContent::Default;
+
+        // When
+        boolean rejected = !parameters.validateWrite();
+
+        parameters.ExtContentDefault = AAXWHSItemIdentityExtContent::Description;
+        boolean accepted = parameters.validateWrite();
+
+        // Then
+        this.assertTrue(rejected, 'Parameter default as the parameter value should be rejected.');
+        this.assertTrue(accepted, 'A concrete content option should be accepted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partnerContext_PurchaseAndLoadReceiving_IsVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Purchase order line and item receiving, their and-locate variants, and load item receiving derive
+    /// the vendor context.
+    /// </summary>
+    [SysTestMethod]
+    public void partnerContext_PurchaseAndLoadReceiving_IsVendor()
+    {
+        // Given
+        container processes = [WHSWorkCreationProcess::PurchaseOrderLineReceiving,
+                               WHSWorkCreationProcess::PurchaseOrderLineReceivingAndLocate,
+                               WHSWorkCreationProcess::PurchaseOrderItemReceiving,
+                               WHSWorkCreationProcess::PurchaseOrderItemReceivingAndLocate,
+                               WHSWorkCreationProcess::LoadItemReceiving,
+                               WHSWorkCreationProcess::LoadItemReceivingAndLocate];
+
+        for (int i = 1; i <= conLen(processes); i++)
+        {
+            WHSWorkCreationProcess process = conPeek(processes, i);
+
+            // When
+            WHSMenuItemName name = this.menuItem(strFmt('AAX identity rcv %1', i), process);
+
+            // Then
+            this.assertEquals(AAXWHSItemIdentityPartnerContext::Vendor, AAXWHSItemIdentityMenuItemSetting::partnerContextForMenuItem(name), strFmt('%1 should derive the vendor context.', process));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partnerContext_SalesWorkMenuItem_IsCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A work menu item with a sales work class derives the customer context, also when it mixes in
+    /// other work classes.
+    /// </summary>
+    [SysTestMethod]
+    public void partnerContext_SalesWorkMenuItem_IsCustomer()
+    {
+        // Given
+        this.workClass(SalesClass, WHSWorkTransType::Sales);
+        this.workClass(PurchClass, WHSWorkTransType::Purch);
+
+        // When
+        WHSMenuItemName salesOnly = this.menuItem('AAX identity sales', WHSWorkCreationProcess::None, [SalesClass]);
+        WHSMenuItemName mixed     = this.menuItem('AAX identity mixed', WHSWorkCreationProcess::None, [PurchClass, SalesClass]);
+
+        // Then
+        this.assertEquals(AAXWHSItemIdentityPartnerContext::Customer, AAXWHSItemIdentityMenuItemSetting::partnerContextForMenuItem(salesOnly), 'Sales picking should derive the customer context.');
+        this.assertEquals(AAXWHSItemIdentityPartnerContext::Customer, AAXWHSItemIdentityMenuItemSetting::partnerContextForMenuItem(mixed), 'A mixed work menu item should derive the customer context.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partnerContext_NonSalesWorkAndMovement_IsNone</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A work menu item without sales work classes, a movement menu item, and an unknown menu item
+    /// derive no partner context.
+    /// </summary>
+    [SysTestMethod]
+    public void partnerContext_NonSalesWorkAndMovement_IsNone()
+    {
+        // Given
+        this.workClass(PurchClass, WHSWorkTransType::Purch);
+
+        // When
+        WHSMenuItemName putaway  = this.menuItem('AAX identity putaway', WHSWorkCreationProcess::None, [PurchClass]);
+        WHSMenuItemName movement = this.menuItem('AAX identity movement', WHSWorkCreationProcess::Movement);
+
+        // Then
+        this.assertEquals(AAXWHSItemIdentityPartnerContext::None, AAXWHSItemIdentityMenuItemSetting::partnerContextForMenuItem(putaway), 'Purchase put-away should derive no context.');
+        this.assertEquals(AAXWHSItemIdentityPartnerContext::None, AAXWHSItemIdentityMenuItemSetting::partnerContextForMenuItem(movement), 'Movement should derive no context.');
+        this.assertEquals(AAXWHSItemIdentityPartnerContext::None, AAXWHSItemIdentityMenuItemSetting::partnerContextForMenuItem('AAX no such menu item'), 'An unknown menu item should derive no context.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partnerWarning_ExternalOnlyProfileWithoutContext_WarnsButSaves</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile with only the external item number on a menu item without a partner context warns,
+    /// naming the menu item, and still saves.
+    /// </summary>
+    [SysTestMethod]
+    public void partnerWarning_ExternalOnlyProfileWithoutContext_WarnsButSaves()
+    {
+        // Given
+        this.extOnlyProfile();
+        WHSMenuItemName movement = this.menuItem('AAX identity movement', WHSWorkCreationProcess::Movement);
+
+        // When
+        str warnings = this.validateSetting(movement, ExtOnlyId);
+
+        // Then
+        this.assertTrue(strContains(warnings, strFmt("@AAXWarehouseTools:IdentitySetupWarnPartner", movement)), 'The no-partner warning should name the menu item: ' + warnings);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partnerWarning_ContextAvailable_DoesNotWarn</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The same profile on menu items that derive a customer or vendor context doesn't warn.
+    /// </summary>
+    [SysTestMethod]
+    public void partnerWarning_ContextAvailable_DoesNotWarn()
+    {
+        // Given
+        this.extOnlyProfile();
+        this.workClass(SalesClass, WHSWorkTransType::Sales);
+        WHSMenuItemName picking   = this.menuItem('AAX identity sales', WHSWorkCreationProcess::None, [SalesClass]);
+        WHSMenuItemName receiving = this.menuItem('AAX identity rcv', WHSWorkCreationProcess::LoadItemReceiving);
+
+        // When
+        str pickingWarnings   = this.validateSetting(picking, ExtOnlyId);
+        str receivingWarnings = this.validateSetting(receiving, ExtOnlyId);
+
+        // Then
+        this.assertEquals('', pickingWarnings, 'Sales picking supplies a customer.');
+        this.assertEquals('', receivingWarnings, 'Load receiving supplies a vendor.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partnerWarning_ProfileWithOtherSources_DoesNotWarn</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile that has any source besides the external item number doesn't warn, and neither does
+    /// an empty profile.
+    /// </summary>
+    [SysTestMethod]
+    public void partnerWarning_ProfileWithOtherSources_DoesNotWarn()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+        this.createProfile('AAXIDEMPTY');
+        WHSMenuItemName movement = this.menuItem('AAX identity movement', WHSWorkCreationProcess::Movement);
+
+        // When
+        str mixedWarnings = this.validateSetting(movement, ProfileId);
+        str emptyWarnings = this.validateSetting(movement, 'AAXIDEMPTY');
+
+        // Then
+        this.assertEquals('', mixedWarnings, 'A profile with a partner-free source should not warn.');
+        this.assertEquals('', emptyWarnings, 'An empty profile should not warn.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>workExecution_ListedFlows_GetTheLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The work execution flows the setup guide lists get the line on their pick and put screens: user
+    /// directed (also with no direction set, and validated), system directed, user and system grouping,
+    /// cluster picking (user and system directed), and pick and pack.
+    /// </summary>
+    [SysTestMethod]
+    public void workExecution_ListedFlows_GetTheLine()
+    {
+        // Given
+        container menuItems = [this.existingWorkMenuItem('AAX identity none', WHSMenuItemDirectedBy::None),
+                               this.existingWorkMenuItem('AAX identity user', WHSMenuItemDirectedBy::UserDirected),
+                               this.existingWorkMenuItem('AAX identity validated', WHSMenuItemDirectedBy::ValidatedUserDirected),
+                               this.existingWorkMenuItem('AAX identity system', WHSMenuItemDirectedBy::SystemDirected),
+                               this.existingWorkMenuItem('AAX identity user group', WHSMenuItemDirectedBy::UserGrouping),
+                               this.existingWorkMenuItem('AAX identity system group', WHSMenuItemDirectedBy::SystemGrouping),
+                               this.existingWorkMenuItem('AAX identity cluster', WHSMenuItemDirectedBy::ClusterPicking),
+                               this.existingWorkMenuItem('AAX identity system cluster', WHSMenuItemDirectedBy::SystemDirectedClusterPicking),
+                               this.existingWorkMenuItem('AAX identity pick pack', WHSMenuItemDirectedBy::UserDirected, NoYes::Yes)];
+
+        for (int i = 1; i <= conLen(menuItems); i++)
+        {
+            WHSMenuItemName name = conPeek(menuItems, i);
+
+            // Then
+            this.assertTrue(AAXWHSItemIdentityMenuItemSetting::isWorkExecutionMenuItem(name), strFmt('%1 should get the line on its pick and put screens.', name));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>workExecution_OtherFlows_DoNotGetTheLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Flows that reach the pick and put screen builders without being listed don't get the line: the
+    /// put steps of every "and locate" receiving flow, movement by template, report as finished, kanban
+    /// put, cluster put-away, cycle count grouping, transport loading, and an unknown menu item.
+    /// </summary>
+    [SysTestMethod]
+    public void workExecution_OtherFlows_DoNotGetTheLine()
+    {
+        // Given
+        container processes = [WHSWorkCreationProcess::TransferOrderItemReceivingAndLocate,
+                               WHSWorkCreationProcess::TransferOrderLineReceivingAndLocate,
+                               WHSWorkCreationProcess::LicensePlateReceivingAndLocate,
+                               WHSWorkCreationProcess::MixedLPReceivingAndLocate,
+                               WHSWorkCreationProcess::ReturnOrderAndLocate,
+                               WHSWorkCreationProcess::PurchaseOrderItemReceivingAndLocate,
+                               WHSWorkCreationProcess::LoadItemReceivingAndLocate,
+                               WHSWorkCreationProcess::MovementByTemplate,
+                               WHSWorkCreationProcess::ReportAsFinishedAndLocate,
+                               WHSWorkCreationProcess::KanbanPutAndLocate];
+        container menuItems;
+
+        for (int i = 1; i <= conLen(processes); i++)
+        {
+            menuItems += this.menuItem(strFmt('AAX identity other %1', i), conPeek(processes, i));
+        }
+
+        menuItems += this.existingWorkMenuItem('AAX identity cluster put', WHSMenuItemDirectedBy::ClusterPutaway);
+        menuItems += this.existingWorkMenuItem('AAX identity count group', WHSMenuItemDirectedBy::CycleCountGrouping);
+        menuItems += this.existingWorkMenuItem('AAX identity loading', WHSMenuItemDirectedBy::TransportLoading);
+        menuItems += 'AAX no such menu item';
+
+        for (int j = 1; j <= conLen(menuItems); j++)
+        {
+            WHSMenuItemName name = conPeek(menuItems, j);
+
+            // Then
+            this.assertFalse(AAXWHSItemIdentityMenuItemSetting::isWorkExecutionMenuItem(name), strFmt('%1 should not get the line.', name));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>field_ItemIdentity_HasItsPriorityDefaults</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item identity field carries its caption and its default priority right below the item.
+    /// </summary>
+    [SysTestMethod]
+    public void field_ItemIdentity_HasItsPriorityDefaults()
+    {
+        // When
+        WHSField field = new AAXWHSFieldItemIdentity();
+
+        // Then
+        this.assertEquals("@AAXWarehouseTools:IdentityDefaultLabelValue", field.getName(), 'The field should be named Item identity.');
+        this.assertEquals(30, field.getPriority(), 'The field should default to priority 30.');
+        this.assertEquals(20, field.getSubPriority(), 'The field should default to sub-priority 20.');
+        this.assertEquals(WHSFieldInputType::Alpha, field.getInputType(), 'The field should be alphanumeric.');
+        this.assertEquals(WHSFieldInputMode::Manual, field.getInputMode(), 'The read-only line should never be a scan target.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>field_DefaultFieldCreation_RegistersItemIdentity</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creating the default warehouse app fields, as opening field priority does, registers the item
+    /// identity field.
+    /// </summary>
+    [SysTestMethod]
+    public void field_DefaultFieldCreation_RegistersItemIdentity()
+    {
+        // When
+        WHSMobileAppDefaultDataCreator::createDefaultMobileAppFields();
+
+        // Then
+        WHSMobileAppField mobileAppField = WHSMobileAppField::findByClassName(classStr(AAXWHSFieldItemIdentity));
+        this.assertTrue(mobileAppField.RecId != 0, 'The item identity field should be registered.');
+        this.assertEquals(WHSFieldInputType::Alpha, mobileAppField.InputType, 'The registered field should be alphanumeric.');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

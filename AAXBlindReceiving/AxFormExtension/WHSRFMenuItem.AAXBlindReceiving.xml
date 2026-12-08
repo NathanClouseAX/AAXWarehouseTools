@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxFormExtension xmlns:i="http://www.w3.org/2001/XMLSchema-instance" xmlns="Microsoft.Dynamics.AX.Metadata.V6">
+	<Name>WHSRFMenuItem.AAXBlindReceiving</Name>
+	<ControlModifications />
+	<Controls>
+		<AxFormExtensionControl xmlns="">
+			<Name>AAXBlindReceiptProfileIdExtension</Name>
+			<FormControl xmlns=""
+				i:type="AxFormStringControl">
+				<Name>WHSRFMenuItemTable_AAXBlindReceiptProfileId</Name>
+				<Type>String</Type>
+				<FormControlExtension
+					i:nil="true" />
+				<DataField>AAXBlindReceiptProfileId</DataField>
+				<DataSource>WHSRFMenuItemTable</DataSource>
+			</FormControl>
+			<Parent>General</Parent>
+			<PositionType>AfterItem</PositionType>
+			<PreviousSibling>WHSRFMenuItemTable_MixedLPRegistering</PreviousSibling>
+		</AxFormExtensionControl>
+	</Controls>
+	<DataSourceModifications />
+	<DataSourceReferences />
+	<DataSources />
+	<Parts />
+	<PropertyModifications />
+</AxFormExtension>

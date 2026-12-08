@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunTestInfo</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// One test method of an X++ test run: Status is Passed, Failed or Skipped, Message holds every failure and Infolog
+/// what the method logged. Test-only, never shipped.
+/// </summary>
+[DataContract]
+public final class AAXXppTestRunTestInfo
+{
+    private str className;
+    private str methodName;
+    private str status;
+    private int durationMs;
+    private str message;
+    private str infologText;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>parmClassName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the test class.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ClassName')]
+    public str parmClassName(str _value = className)
+    {
+        className = _value;
+        return className;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMethodName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the test method; (class) for a failure outside any method.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('MethodName')]
+    public str parmMethodName(str _value = methodName)
+    {
+        methodName = _value;
+        return methodName;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmStatus</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the outcome: Passed, Failed, Skipped or NotRun.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Status')]
+    public str parmStatus(str _value = status)
+    {
+        status = _value;
+        return status;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmDurationMs</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the duration in milliseconds.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('DurationMs')]
+    public int parmDurationMs(int _value = durationMs)
+    {
+        durationMs = _value;
+        return durationMs;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMessage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets every failure message of the method.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Message')]
+    public str parmMessage(str _value = message)
+    {
+        message = _value;
+        return message;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmInfolog</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets what the method logged.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Infolog')]
+    public str parmInfolog(str _value = infologText)
+    {
+        infologText = _value;
+        return infologText;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>
