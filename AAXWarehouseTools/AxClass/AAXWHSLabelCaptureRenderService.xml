@@ -6,7 +6,8 @@
 /// <summary>
 /// Service class for the label capture render batch. Renders pending captured ZPL staging rows to
 /// PNG images and attaches them to the originating Work record. Rows are picked up across companies
-/// and processed one at a time in the row's company so a failure isolates to that row.
+/// and processed one at a time in the row's company so a failure isolates to that row. The same
+/// pipeline renders the rows a session staged right after the step that staged them.
 /// </summary>
 public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 {
@@ -17,7 +18,9 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 				<Name>process</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Renders and attaches all currently <c>Pending</c> captured labels across every legal entity.
+    /// Resets the rows stuck in <c>Processing</c> past the processing time-out, then renders and
+    /// attaches all currently <c>Pending</c> captured labels across every legal entity, and retries
+    /// the <c>Error</c> ones.
     /// </summary>
     /// <param name = "_contract">The data contract containing the chunk size and maximum retry count.</param>
     public void process(AAXWHSLabelCaptureRenderContract _contract)
@@ -25,35 +28,85 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
         int chunkSize  = _contract.parmChunkSize() > 0 ? _contract.parmChunkSize() : 50;
         int maxRetries = _contract.parmMaxRetries() > 0 ? _contract.parmMaxRetries() : 3;
 
-        // Collect the pending rows per company before any work runs
-        Map companyToRecIds = this.collectPendingRecIdsByCompany();
+        // A render that stopped leaves its row in Processing; count it as a failed attempt
+        this.resetTimedOutRows(maxRetries);
+
+        // Collect at most one chunk of rows per run, oldest first; the rest wait for the next run
+        Map companyToRecIds = this.collectPendingRecIdsByCompany(chunkSize);
 
         MapEnumerator companyEnumerator = companyToRecIds.getEnumerator();
         while (companyEnumerator.moveNext())
         {
-            this.processCompany(companyEnumerator.currentKey(), companyEnumerator.currentValue(), chunkSize, maxRetries);
+            this.processCompany(companyEnumerator.currentKey(), companyEnumerator.currentValue(), maxRetries, false);
         }
     }
 
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>renderPendingInline</Name>
+				<Name>renderSessionStaged</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Renders and attaches the currently pending captured rows immediately after a label print
-    /// transaction commits. Reuses the batch pipeline, and any row it cannot complete stays pending
-    /// for the scheduled render batch. Errors are swallowed so the warehouse flow is never disrupted.
+    /// Renders and attaches the rows this session staged, once no transaction is open, such as right
+    /// after a mobile device step has been saved. Only the session's own rows are rendered, never the
+    /// backlog. Skipped where capture renders in batch only; any row it cannot complete stays for the
+    /// render batch. Errors are swallowed so the warehouse flow is never disrupted.
     /// </summary>
-    public static void renderPendingInline()
+    public static void renderSessionStaged()
     {
+        // Rendering waits until the transaction that staged the rows has committed
+        if (appl.ttsLevel() != 0 || !AAXWHSLabelCaptureScope::hasSessionStaged())
+        {
+            return;
+        }
+
+        List staged = AAXWHSLabelCaptureScope::takeSessionStaged();
+
         try
         {
-            new AAXWHSLabelCaptureRenderService().process(new AAXWHSLabelCaptureRenderContract());
+            new AAXWHSLabelCaptureRenderService().processStaged(staged, new AAXWHSLabelCaptureRenderContract());
         }
         catch
         {
-            // Leftover rows remain pending for the scheduled render batch
+            // Leftover rows remain for the scheduled render batch
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processStaged</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Renders and attaches the given staging rows, grouped by company.
+    /// </summary>
+    /// <param name = "_staged">A <c>List</c> of containers holding the <c>DataAreaId</c> and the RecId of each row.</param>
+    /// <param name = "_contract">The data contract containing the chunk size and maximum retry count.</param>
+    private void processStaged(List _staged, AAXWHSLabelCaptureRenderContract _contract)
+    {
+        Map             companyToRecIds = new Map(Types::String, Types::Class);
+        ListEnumerator  stagedEnum      = _staged.getEnumerator();
+        DataAreaId      dataAreaId;
+        RecId           stagingRecId;
+
+        while (stagedEnum.moveNext())
+        {
+            [dataAreaId, stagingRecId] = stagedEnum.current();
+
+            if (!companyToRecIds.exists(dataAreaId))
+            {
+                companyToRecIds.insert(dataAreaId, new List(Types::Int64));
+            }
+
+            List recIds = companyToRecIds.lookup(dataAreaId);
+            recIds.addEnd(stagingRecId);
+        }
+
+        MapEnumerator companyEnumerator = companyToRecIds.getEnumerator();
+        while (companyEnumerator.moveNext())
+        {
+            this.processCompany(companyEnumerator.currentKey(), companyEnumerator.currentValue(),
+                _contract.parmMaxRetries(), true);
         }
     }
 
@@ -68,14 +121,21 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
     /// </summary>
     /// <param name = "_dataAreaId">The legal entity to switch into.</param>
     /// <param name = "_recIds">The staging RecIds captured in that company, in pickup order.</param>
-    /// <param name = "_chunkSize">The maximum number of rows per processing pass.</param>
     /// <param name = "_maxRetries">The maximum number of render attempts before a row becomes Poison.</param>
-    private void processCompany(DataAreaId _dataAreaId, List _recIds, int _chunkSize, int _maxRetries)
+    /// <param name = "_afterStep">True when rendering right after a step, which the company may leave to the batch.</param>
+    private void processCompany(DataAreaId _dataAreaId, List _recIds, int _maxRetries, boolean _afterStep)
     {
         changecompany (_dataAreaId)
         {
+            WHSParameters parameters = WHSParameters::find();
+
             // Re-check the parameter per company, which also turns off an expired toggle
-            if (!WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled())
+            if (!parameters.aaxIsPreviewToWorkAttachmentEnabled())
+            {
+                return;
+            }
+
+            if (_afterStep && parameters.AAXPreviewRenderInBatchOnly)
             {
                 return;
             }
@@ -83,7 +143,7 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
             // Create the document type in this company if it is missing
             AAXWHSLabelAttachmentService::ensureDocuType();
 
-            this.processCompanyRows(_recIds, _chunkSize, _maxRetries);
+            this.processCompanyRows(_recIds, _maxRetries);
         }
     }
 
@@ -93,32 +153,30 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 				<Name>collectPendingRecIdsByCompany</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Collects the RecIds of all pending staging rows across companies, ordered by RecId, and groups
-    /// them by <c>DataAreaId</c>.
+    /// Collects the RecIds of the oldest pending and failed staging rows across companies, ordered by
+    /// RecId, up to the chunk size, and groups them by <c>DataAreaId</c>. Failed rows are retried until
+    /// they become Poison.
     /// </summary>
+    /// <param name = "_maxRows">The most rows to collect for one run.</param>
     /// <returns>A <c>Map</c> of <c>DataAreaId</c> to a <c>List</c> of staging RecIds.</returns>
-    private Map collectPendingRecIdsByCompany()
+    private Map collectPendingRecIdsByCompany(int _maxRows)
     {
         Map                         companyToRecIds = new Map(Types::String, Types::Class);
         AAXWHSLabelCaptureStaging   staging;
+        int                         collected;
 
         while select crosscompany RecId, DataAreaId from staging
             order by RecId asc
             where staging.Status == AAXWHSLabelCaptureStatus::Pending
+               || staging.Status == AAXWHSLabelCaptureStatus::Error
         {
-            List recIds;
+            AAXWHSLabelCaptureRenderService::addToCompanyList(companyToRecIds, staging.DataAreaId, staging.RecId);
 
-            if (companyToRecIds.exists(staging.DataAreaId))
+            collected++;
+            if (collected >= _maxRows)
             {
-                recIds = companyToRecIds.lookup(staging.DataAreaId);
+                break;
             }
-            else
-            {
-                recIds = new List(Types::Int64);
-                companyToRecIds.insert(staging.DataAreaId, recIds);
-            }
-
-            recIds.addEnd(staging.RecId);
         }
 
         return companyToRecIds;
@@ -127,19 +185,154 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 ]]></Source>
 			</Method>
 			<Method>
+				<Name>addToCompanyList</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds a staging RecId to the list of its company.
+    /// </summary>
+    /// <param name = "_companyToRecIds">A <c>Map</c> of <c>DataAreaId</c> to a <c>List</c> of staging RecIds.</param>
+    /// <param name = "_dataAreaId">The company of the row.</param>
+    /// <param name = "_recId">The RecId of the row.</param>
+    private static void addToCompanyList(Map _companyToRecIds, DataAreaId _dataAreaId, RecId _recId)
+    {
+        List recIds;
+
+        if (_companyToRecIds.exists(_dataAreaId))
+        {
+            recIds = _companyToRecIds.lookup(_dataAreaId);
+        }
+        else
+        {
+            recIds = new List(Types::Int64);
+            _companyToRecIds.insert(_dataAreaId, recIds);
+        }
+
+        recIds.addEnd(_recId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resetTimedOutRows</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the rows that have been in <c>Processing</c> longer than their company's processing
+    /// time-out back to <c>Error</c>, or to <c>Poison</c> at the retry limit, so a render that stopped
+    /// is retried. The reset counts as a failed attempt.
+    /// </summary>
+    /// <param name = "_maxRetries">The maximum number of render attempts before a row becomes Poison.</param>
+    private void resetTimedOutRows(int _maxRetries)
+    {
+        Map                         companyToRecIds = new Map(Types::String, Types::Class);
+        AAXWHSLabelCaptureStaging   staging;
+
+        while select crosscompany RecId, DataAreaId from staging
+            order by RecId asc
+            where staging.Status == AAXWHSLabelCaptureStatus::Processing
+        {
+            AAXWHSLabelCaptureRenderService::addToCompanyList(companyToRecIds, staging.DataAreaId, staging.RecId);
+        }
+
+        MapEnumerator companyEnumerator = companyToRecIds.getEnumerator();
+        while (companyEnumerator.moveNext())
+        {
+            changecompany (companyEnumerator.currentKey())
+            {
+                // Each company has its own time-out
+                utcDateTime cutoff = DateTimeUtil::addMinutes(
+                    DateTimeUtil::utcNow(),
+                    -WHSParameters::find().aaxPreviewProcessingTimeoutMinutes());
+
+                List           recIds    = companyEnumerator.currentValue();
+                ListEnumerator recIdEnum = recIds.getEnumerator();
+
+                while (recIdEnum.moveNext())
+                {
+                    this.resetRowIfTimedOut(recIdEnum.current(), cutoff, _maxRetries);
+                }
+            }
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resetRowIfTimedOut</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resets one row still in <c>Processing</c> whose processing started before the cutoff, in a
+    /// short retryable transaction. A row without a start time uses its creation time.
+    /// </summary>
+    /// <param name = "_stagingRecId">The RecId of the staging row.</param>
+    /// <param name = "_cutoff">The time before which a processing row counts as stopped.</param>
+    /// <param name = "_maxRetries">The maximum number of render attempts before the row becomes Poison.</param>
+    private void resetRowIfTimedOut(RecId _stagingRecId, utcDateTime _cutoff, int _maxRetries)
+    {
+        #OCCRetryCount
+
+        try
+        {
+            AAXWHSLabelCaptureStaging staging;
+
+            ttsbegin;
+            select forupdate staging
+                where staging.RecId  == _stagingRecId
+                   && staging.Status == AAXWHSLabelCaptureStatus::Processing;
+
+            utcDateTime started = staging.ProcessedDateTime != utcDateTimeNull()
+                ? staging.ProcessedDateTime
+                : staging.CreatedDateTime;
+
+            if (staging && started < _cutoff)
+            {
+                staging.RetryCount        = staging.RetryCount + 1;
+                staging.ErrorMessage      = "@AAXWarehouseTools:CaptureProcessingTimedOut";
+                staging.ProcessedDateTime = DateTimeUtil::utcNow();
+                staging.Status            = staging.RetryCount >= _maxRetries
+                    ? AAXWHSLabelCaptureStatus::Poison
+                    : AAXWHSLabelCaptureStatus::Error;
+                staging.update();
+            }
+            ttscommit;
+        }
+        catch (Exception::Deadlock)
+        {
+            retry;
+        }
+        catch (Exception::UpdateConflict)
+        {
+            if (appl.ttsLevel() == 0)
+            {
+                if (xSession::currentRetryCount() >= #RetryNum)
+                {
+                    throw Exception::UpdateConflictNotRecovered;
+                }
+                else
+                {
+                    retry;
+                }
+            }
+            else
+            {
+                throw;
+            }
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
 				<Name>processCompanyRows</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Processes the supplied staging RecIds in the current company in chunk-sized passes.
-    /// Each row is processed independently so a failure isolates to that row.
+    /// Processes the supplied staging RecIds in the current company. Each row is processed
+    /// independently so a failure isolates to that row.
     /// </summary>
     /// <param name = "_recIds">The staging RecIds to process, in pickup order.</param>
-    /// <param name = "_chunkSize">The maximum number of rows to process per pass.</param>
     /// <param name = "_maxRetries">The maximum number of render attempts before a row becomes Poison.</param>
-    private void processCompanyRows(List _recIds, int _chunkSize, int _maxRetries)
+    private void processCompanyRows(List _recIds, int _maxRetries)
     {
         ListEnumerator recIdEnumerator = _recIds.getEnumerator();
-        int            processedInChunk;
 
         while (recIdEnumerator.moveNext())
         {
@@ -154,13 +347,6 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
             {
                 this.markRowError(stagingRecId, _maxRetries, AAXWHSLabelCaptureRenderService::lastErrorText());
             }
-
-            // Bound the number of rows handled per pass
-            processedInChunk++;
-            if (processedInChunk >= _chunkSize)
-            {
-                processedInChunk = 0;
-            }
         }
     }
 
@@ -172,7 +358,8 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
     /// <summary>
     /// Renders and attaches a single captured label and advances its status. State transitions use
     /// short retryable transactions, and rendering and attachment run outside any transaction so the
-    /// caller can isolate failures.
+    /// caller can isolate failures. The row's stored size is the fallback for label blocks that
+    /// declare none.
     /// </summary>
     /// <param name = "_stagingRecId">The RecId of the staging row.</param>
     /// <param name = "_maxRetries">The maximum number of render attempts before a row becomes Poison.</param>
@@ -188,6 +375,13 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
         AAXWHSLabelCaptureStaging staging = AAXWHSLabelCaptureStaging::find(_stagingRecId);
         if (!staging)
         {
+            return;
+        }
+
+        // An empty label has nothing to render, which is not a failure to retry
+        if (System.String::IsNullOrWhiteSpace(staging.FinalZpl))
+        {
+            this.markRowDone(_stagingRecId, "@AAXWarehouseTools:CaptureEmptyZpl");
             return;
         }
 
@@ -207,6 +401,8 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
             staging.WorkId,
             staging.LayoutId,
             staging.Dpmm,
+            0,
+            0,
             staging.WidthMm,
             staging.HeightMm);
 
@@ -229,18 +425,22 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
     /// <param name = "_hash">The SHA-256 hash of the ZPL, used for the duplicate check and the attachment notes.</param>
     /// <param name = "_workId">The Work id used in the file name.</param>
     /// <param name = "_layoutId">The layout id used in the file name; may be empty.</param>
-    /// <param name = "_dpmm">The render density, or 0 to use the size declared in the ZPL with the parameter fallback.</param>
-    /// <param name = "_widthMm">The render width in millimeters, or 0.</param>
-    /// <param name = "_heightMm">The render height in millimeters, or 0.</param>
+    /// <param name = "_dpmm">The render density, or 0 to use the parameter density.</param>
+    /// <param name = "_widthMm">The render width in millimeters for every block, or 0 to use each block's own size.</param>
+    /// <param name = "_heightMm">The render height in millimeters for every block, or 0 to use each block's own size.</param>
+    /// <param name = "_fallbackWidthMm">The width for a label that declares none, or 0 for the parameter default.</param>
+    /// <param name = "_fallbackHeightMm">The height for a label that declares none, or 0 for the parameter default.</param>
     public static void renderAndAttach(
         WHSWorkTable    _work,
         str             _finalZpl,
         AAXWHSZplHash   _hash,
         WHSWorkId       _workId,
-        str             _layoutId = '',
-        int             _dpmm     = 0,
-        real            _widthMm  = 0,
-        real            _heightMm = 0)
+        str             _layoutId         = '',
+        int             _dpmm             = 0,
+        real            _widthMm          = 0,
+        real            _heightMm         = 0,
+        real            _fallbackWidthMm  = 0,
+        real            _fallbackHeightMm = 0)
     {
         if (!_work.RecId || !_finalZpl)
         {
@@ -253,7 +453,7 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
             return;
         }
 
-        List pngs = AAXZplRenderService::renderToPngList(_finalZpl, _dpmm, _widthMm, _heightMm);
+        List pngs = AAXZplRenderService::renderToPngList(_finalZpl, _dpmm, _widthMm, _heightMm, _fallbackWidthMm, _fallbackHeightMm);
 
         if (!pngs || pngs.elements() == 0)
         {
@@ -285,7 +485,8 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 				<Name>markRowProcessing</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Moves a pending row to Processing in a short retryable transaction.
+    /// Moves a pending or failed row to Processing in a short retryable transaction and stamps the
+    /// start of the attempt, which the processing time-out is measured from.
     /// </summary>
     /// <param name = "_stagingRecId">The RecId of the staging row.</param>
     /// <returns>True if this call moved the row to Processing; otherwise false.</returns>
@@ -302,10 +503,12 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
             ttsbegin;
             select forupdate staging
                 where staging.RecId == _stagingRecId
-                   && staging.Status == AAXWHSLabelCaptureStatus::Pending;
+                   && (staging.Status == AAXWHSLabelCaptureStatus::Pending
+                    || staging.Status == AAXWHSLabelCaptureStatus::Error);
             if (staging)
             {
-                staging.Status = AAXWHSLabelCaptureStatus::Processing;
+                staging.Status            = AAXWHSLabelCaptureStatus::Processing;
+                staging.ProcessedDateTime = DateTimeUtil::utcNow();
                 staging.update();
                 claimed = true;
             }

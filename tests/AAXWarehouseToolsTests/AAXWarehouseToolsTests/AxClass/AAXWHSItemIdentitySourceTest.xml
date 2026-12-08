@@ -1,0 +1,560 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentitySourceTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests each identity source on its own: item number, search name, variant product name with its
+/// language fallback and dimension summary, GTIN and item barcode with their variant, item-level and
+/// unit or scanning preferences, and the miss reason each source reports.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentitySourceTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId = 'AAXIDSRC';
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>singleSourceProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the test profile with one source line.
+    /// </summary>
+    /// <param name = "_source">The source.</param>
+    /// <param name = "_appendDims">Yes to append the dimension summary.</param>
+    private void singleSourceProfile(AAXWHSItemIdentitySource _source, NoYes _appendDims = NoYes::No)
+    {
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, _source, _appendDims);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveTraced</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves the test profile with the trace on.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The inventory dimensions; none by default.</param>
+    /// <param name = "_languageId">The language; the session language when empty.</param>
+    /// <returns>The outcome.</returns>
+    private AAXWHSItemIdentityResult resolveTraced(ItemId _itemId, InventDimId _inventDimId = '', LanguageId _languageId = '')
+    {
+        AAXWHSItemIdentityRequest request = this.newRequest(ProfileId, _itemId, _inventDimId);
+
+        request.parmCollectTrace(true);
+
+        if (_languageId)
+        {
+            request.parmLanguageId(_languageId);
+        }
+
+        return this.resolve(request);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertMiss</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts that a single-source resolution missed for the expected reason.
+    /// </summary>
+    /// <param name = "_result">The outcome.</param>
+    /// <param name = "_source">The source that should have missed.</param>
+    /// <param name = "_reason">The expected miss reason.</param>
+    private void assertMiss(AAXWHSItemIdentityResult _result, AAXWHSItemIdentitySource _source, str _reason)
+    {
+        this.assertFalse(_result.parmFound(), 'Nothing should resolve: ' + _result.parmValue());
+        this.assertEquals('', _result.parmValue(), 'A miss should have no value.');
+        this.assertEquals(this.missText(_source, _reason) + '\n', this.traceText(_result), 'The trace should give the miss reason.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemNumber_AnyItem_ResolvesItemNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item number source always resolves to the released product number and reports itself as the source.
+    /// </summary>
+    [SysTestMethod]
+    public void itemNumber_AnyItem_ResolvesItemNumber()
+    {
+        // Given
+        InventTable inventTable = this.plainItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::ItemNumber);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId);
+
+        // Then
+        this.assertTrue(result.parmFound(), 'The item number should always resolve.');
+        this.assertEquals(inventTable.ItemId, result.parmValue(), 'The value should be the item number.');
+        this.assertEquals(AAXWHSItemIdentitySource::ItemNumber, result.parmSource(), 'The item number should be the source.');
+        this.assertEquals(this.hitText(AAXWHSItemIdentitySource::ItemNumber, inventTable.ItemId) + '\n', this.traceText(result), 'The trace should show the hit.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>searchName_Filled_ResolvesSearchName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The search name source resolves to the released product's search name.
+    /// </summary>
+    [SysTestMethod]
+    public void searchName_Filled_ResolvesSearchName()
+    {
+        // Given
+        InventTable inventTable = this.plainItem('AAX Search Cable');
+        this.singleSourceProfile(AAXWHSItemIdentitySource::SearchName);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId);
+
+        // Then
+        this.assertTrue(result.parmFound(), 'The search name should resolve.');
+        this.assertEquals('AAX Search Cable', result.parmValue(), 'The value should be the search name.');
+        this.assertEquals(AAXWHSItemIdentitySource::SearchName, result.parmSource(), 'The search name should be the source.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>searchName_Empty_MissesWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item without a search name makes the source miss with 'empty search name'.
+    /// </summary>
+    [SysTestMethod]
+    public void searchName_Empty_MissesWithReason()
+    {
+        // Given
+        InventTable inventTable = this.plainItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::SearchName);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId);
+
+        // Then
+        this.assertMiss(result, AAXWHSItemIdentitySource::SearchName, 'empty search name');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_PlainItem_MissesWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item without product dimensions skips the variant product name with 'no product dimensions'.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_PlainItem_MissesWithReason()
+    {
+        // Given
+        InventTable inventTable = this.plainItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, InventDim::inventDimIdBlank());
+
+        // Then
+        this.assertMiss(result, AAXWHSItemIdentitySource::VariantProductName, 'no product dimensions');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_UnreleasedVariant_MissesWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Product dimensions that match no released variant make the source miss with 'no product variant'.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_UnreleasedVariant_MissesWithReason()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, this.productDimId('AAXXXL', ColorBlack));
+
+        // Then
+        this.assertMiss(result, AAXWHSItemIdentitySource::VariantProductName, 'no product variant');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_VariantTranslation_WinsOverMaster</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The variant's own translation in the request language wins over the product master's.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_VariantTranslation_WinsOverMaster()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName);
+        this.setTranslation(this.variantRecId(inventTable, SizeSmall, ColorRed), 'fr', 'Casque filaire rouge S');
+        this.setTranslation(inventTable.Product, 'fr', 'Casque filaire');
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'fr');
+
+        // Then
+        this.assertTrue(result.parmFound(), 'The variant name should resolve: ' + this.traceText(result));
+        this.assertEquals('Casque filaire rouge S', result.parmValue(), 'The variant translation should win.');
+        this.assertEquals(AAXWHSItemIdentitySource::VariantProductName, result.parmSource(), 'The variant name should be the source.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_NoVariantTranslation_UsesMasterTranslation</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a variant translation in the request language, the product master's translation is used.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_NoVariantTranslation_UsesMasterTranslation()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName);
+        this.setTranslation(inventTable.Product, 'fr', 'Casque filaire');
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'fr').parmValue();
+
+        // Then
+        this.assertEquals('Casque filaire', value, 'The master translation should be the fallback.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_NoTranslation_UsesReleasedProductName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without any translation in the request language, the released product name is used.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_NoTranslation_UsesReleasedProductName()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName);
+        this.setTranslation(this.variantRecId(inventTable, SizeSmall, ColorRed), 'fr', 'Casque filaire rouge S');
+        str releasedName = inventTable.defaultProductName();
+        this.assertNotEqual('', releasedName, 'The test item should have a released product name.');
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'de').parmValue();
+
+        // Then
+        this.assertEquals(releasedName, value, 'A language without translations should fall back to the released product name.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_AppendDimensionSummary_SizeBeforeColor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The dimension summary appends the dimension codes in configuration, size, color, style, version
+    /// order, untranslated.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_AppendDimensionSummary_SizeBeforeColor()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes);
+        this.setTranslation(this.variantRecId(inventTable, SizeSmall, ColorRed), 'fr', 'Casque filaire rouge S');
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'fr').parmValue();
+
+        // Then
+        this.assertEquals(strFmt('Casque filaire rouge S - %1 / %2', SizeSmall, ColorRed), value, 'The summary should follow the name, size before color.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantName_StorageDimensions_ResolveTheVariant</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Dimensions that also carry a warehouse and location, as a work line's do, resolve the variant
+    /// and the summary shows the product dimensions only.
+    /// </summary>
+    [SysTestMethod]
+    public void variantName_StorageDimensions_ResolveTheVariant()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes);
+        this.setTranslation(this.variantRecId(inventTable, SizeLarge, ColorBlack), 'fr', 'Casque noir L');
+        InventLocation inventLocation = whs.warehouses().whs();
+        InventDimId    workLineDimId  = this.storageDimId(SizeLarge, ColorBlack, whs.locations(inventLocation).bulk());
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, workLineDimId, 'fr').parmValue();
+
+        // Then
+        this.assertEquals(strFmt('Casque noir L - %1 / %2', SizeLarge, ColorBlack), value, 'Storage dimensions should neither block the variant nor show in the summary.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>gtin_ExactVariant_WinsOverItemLevel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A GTIN registered for the exact variant wins over an item-level GTIN.
+    /// </summary>
+    [SysTestMethod]
+    public void gtin_ExactVariant_WinsOverItemLevel()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::GTIN);
+        this.addGtin(inventTable.ItemId, '', '0614141000210');
+        this.addGtin(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), '0614141000104');
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack));
+
+        // Then
+        this.assertEquals('0614141000104', result.parmValue(), 'The exact variant GTIN should win.');
+        this.assertEquals(AAXWHSItemIdentitySource::GTIN, result.parmSource(), 'GTIN should be the source.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>gtin_NoVariantRegistration_FallsBackToItemLevel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a GTIN for the variant, the item-level GTIN is used.
+    /// </summary>
+    [SysTestMethod]
+    public void gtin_NoVariantRegistration_FallsBackToItemLevel()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::GTIN);
+        this.addGtin(inventTable.ItemId, '', '0614141000210');
+        this.addGtin(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), '0614141000111');
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack)).parmValue();
+
+        // Then
+        this.assertEquals('0614141000210', value, 'The item-level GTIN should be the fallback, never another variant\'s.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>gtin_UnitBlankRegistration_WinsOverUnitSpecific</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A unit-blank GTIN wins over a unit-specific GTIN for the same variant, whatever the order they
+    /// were registered in.
+    /// </summary>
+    [SysTestMethod]
+    public void gtin_UnitBlankRegistration_WinsOverUnitSpecific()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::GTIN);
+        this.addGtin(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), '0614141000999', inventTable.inventUnitId());
+        this.addGtin(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), '0614141000104');
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack)).parmValue();
+
+        // Then
+        this.assertEquals('0614141000104', value, 'The unit-blank GTIN should win.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>gtin_OnlyUnitSpecificRegistration_IsUsed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A unit-specific GTIN is used when it is the only registration.
+    /// </summary>
+    [SysTestMethod]
+    public void gtin_OnlyUnitSpecificRegistration_IsUsed()
+    {
+        // Given
+        InventTable inventTable = this.plainItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::GTIN);
+        this.addGtin(inventTable.ItemId, '', '0614141000203', inventTable.inventUnitId());
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, InventDim::inventDimIdBlank()).parmValue();
+
+        // Then
+        this.assertEquals('0614141000203', value, 'The only GTIN should be used.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>gtin_StorageDimensions_FindTheVariantRegistration</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Dimensions that also carry a warehouse and location find the variant's GTIN.
+    /// </summary>
+    [SysTestMethod]
+    public void gtin_StorageDimensions_FindTheVariantRegistration()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::GTIN);
+        this.addGtin(inventTable.ItemId, '', '0614141000210');
+        this.addGtin(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), '0614141000104');
+        InventLocation inventLocation = whs.warehouses().whs();
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.storageDimId(SizeLarge, ColorBlack, whs.locations(inventLocation).bulk())).parmValue();
+
+        // Then
+        this.assertEquals('0614141000104', value, 'Storage dimensions should not hide the variant GTIN.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>gtin_NoRegistration_MissesWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item without any GTIN makes the source miss with 'no GTIN record'.
+    /// </summary>
+    [SysTestMethod]
+    public void gtin_NoRegistration_MissesWithReason()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::GTIN);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack));
+
+        // Then
+        this.assertMiss(result, AAXWHSItemIdentitySource::GTIN, 'no GTIN record');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>barcode_ScanningEnabled_WinsOverOthers</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A scanning-enabled barcode wins over a barcode not used for input for the same variant.
+    /// </summary>
+    [SysTestMethod]
+    public void barcode_ScanningEnabled_WinsOverOthers()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::ItemBarcode);
+        this.addBarcode(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'AAXBC-PRINT-1', NoYes::No);
+        this.addBarcode(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'AAXBC-SCAN-1', NoYes::Yes);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed));
+
+        // Then
+        this.assertEquals('AAXBC-SCAN-1', result.parmValue(), 'The scanning barcode should win.');
+        this.assertEquals(AAXWHSItemIdentitySource::ItemBarcode, result.parmSource(), 'Item barcode should be the source.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>barcode_OnlyNonScanningBarcode_IsUsed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A barcode not used for input is used when it is the variant's only barcode.
+    /// </summary>
+    [SysTestMethod]
+    public void barcode_OnlyNonScanningBarcode_IsUsed()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::ItemBarcode);
+        this.addBarcode(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed), 'AAXBC-PRINT-2', NoYes::No);
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorRed)).parmValue();
+
+        // Then
+        this.assertEquals('AAXBC-PRINT-2', value, 'The only barcode should be used.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>barcode_NoVariantBarcode_FallsBackToItemLevel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a barcode for the variant, the item-level barcode is used, never another variant's.
+    /// </summary>
+    [SysTestMethod]
+    public void barcode_NoVariantBarcode_FallsBackToItemLevel()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::ItemBarcode);
+        this.addBarcode(inventTable.ItemId, '', 'AAXBC-ITEM-3', NoYes::Yes);
+        this.addBarcode(inventTable.ItemId, this.productDimId(SizeLarge, ColorRed), 'AAXBC-OTHER-3', NoYes::Yes);
+
+        // When
+        str value = this.resolveTraced(inventTable.ItemId, this.productDimId(SizeSmall, ColorBlack)).parmValue();
+
+        // Then
+        this.assertEquals('AAXBC-ITEM-3', value, 'The item-level barcode should be the fallback.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>barcode_NoBarcode_MissesWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item without any barcode makes the source miss with 'no barcode record'.
+    /// </summary>
+    [SysTestMethod]
+    public void barcode_NoBarcode_MissesWithReason()
+    {
+        // Given
+        InventTable inventTable = this.plainItem();
+        this.singleSourceProfile(AAXWHSItemIdentitySource::ItemBarcode);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(inventTable.ItemId, InventDim::inventDimIdBlank());
+
+        // Then
+        this.assertMiss(result, AAXWHSItemIdentitySource::ItemBarcode, 'no barcode record');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

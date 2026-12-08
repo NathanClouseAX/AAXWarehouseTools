@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityMobileReceivingTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Drives purchase order item receiving, purchase order line receiving and load item receiving through
+/// the mobile framework and checks the identity line on the quantity screen: the purchase order
+/// vendor's number, never a customer's, with the menu item caption; the variant of the order line;
+/// no line before the item is known or on an unconfigured menu item. The receipt always completes.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId  = 'AAXIDRCV';
+    private const Qty                         ReceiveQty = 5;
+
+    private InventLocation     warehouse;
+    private WHSRFMenuItemTable itemReceiving;
+    private WHSRFMenuItemTable lineReceiving;
+    private WHSRFMenuItemTable loadReceiving;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a warehouse that can receive purchase orders, the purchase order item, line and load item
+    /// receiving menu items on the default menu, and a profile with the external item number then the
+    /// variant name with its summary.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        ttsbegin;
+
+        warehouse = whs.warehouses().whs();
+        purch.purchaseOrders().ensureCanCreate();
+        whs.helpers().ensureCanReceivePurchase(warehouse);
+        whs.rf().ensureCanExecuteReceiveWork();
+
+        itemReceiving = rf.menuItems().purchaseOrderItemReceiving();
+        lineReceiving = rf.menuItems().purchaseOrderLineReceiving();
+        loadReceiving = rf.menuItems().loadItemReceiving();
+        rf.menus().default().addMenuItem(itemReceiving).addMenuItem(lineReceiving).addMenuItem(loadReceiving);
+
+        ttscommit;
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>purchaseOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a purchase order with one line to the test warehouse.
+    /// </summary>
+    /// <param name = "_item">The item.</param>
+    /// <param name = "_productDims">The product dimension records of the line; none for a plain item.</param>
+    /// <returns>The purchase order.</returns>
+    private AtlEntityPurchaseOrder purchaseOrder(InventTable _item, container _productDims = conNull())
+    {
+        ttsbegin;
+
+        AtlEntityPurchaseOrder purchOrder = purch.purchaseOrders().createDefault();
+        purchOrder.addLine().setItem(_item).setQuantity(ReceiveQty).setInventDims([warehouse] + _productDims).save();
+
+        ttscommit;
+
+        return purchOrder;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorOf</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the vendor account of a purchase order.
+    /// </summary>
+    /// <param name = "_order">The purchase order.</param>
+    /// <returns>The vendor account.</returns>
+    private VendAccount vendorOf(AtlEntityPurchaseOrder _order)
+    {
+        return PurchTable::find(_order.parmPurchId()).OrderAccount;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the line of a purchase order.
+    /// </summary>
+    /// <param name = "_order">The purchase order.</param>
+    /// <returns>The purchase line.</returns>
+    private PurchLine firstLine(AtlEntityPurchaseOrder _order)
+    {
+        PurchLine purchLine;
+
+        select firstonly purchLine
+            order by LineNumber
+            where purchLine.PurchId == _order.parmPurchId();
+
+        return purchLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertIdentity</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts the identity line of a screen.
+    /// </summary>
+    /// <param name = "_screen">The screen.</param>
+    /// <param name = "_label">The expected caption.</param>
+    /// <param name = "_value">The expected value.</param>
+    private void assertIdentity(AAXWHSItemIdentityTestScreen _screen, str _label, str _value)
+    {
+        this.assertEquals(1, _screen.identityCount(), 'The screen should show the line once:' + _screen.screenText());
+        this.assertEquals(_label, _screen.identityLabel(), 'Unexpected caption:' + _screen.screenText());
+        this.assertEquals(_value, _screen.identityValue(), 'Unexpected value:' + _screen.screenText());
+        this.assertTrue(_screen.identityIsReadOnly(), 'The line should be a read-only text:' + _screen.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemReceiving_QuantityScreen_ShowsVendorNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Purchase order item receiving shows no line before the item is scanned, then the order vendor's
+    /// number with the menu item caption, never a customer's; the receipt completes.
+    /// </summary>
+    [SysTestMethod]
+    public void itemReceiving_QuantityScreen_ShowsVendorNumber()
+    {
+        // Given
+        InventTable            inventTable = this.plainItem();
+        AtlEntityPurchaseOrder purchOrder  = this.purchaseOrder(inventTable);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, this.vendorOf(purchOrder), inventTable.ItemId, '', 'FAB-RCV-1');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, this.newCustomer(), inventTable.ItemId, '', 'CUST-NEVER');
+        this.createSetting(itemReceiving.MenuItemName, ProfileId, 'Vendor item');
+
+        // When
+        AtlWhsWorkExecutePOItemReceiving receiving = rf.login().purchaseOrderItemReceiving();
+        receiving.setPurchaseOrder(purchOrder);
+        AAXWHSItemIdentityTestScreen itemScreen = AAXWHSItemIdentityTestScreen::construct(receiving.stateContainer());
+        receiving.setItem(inventTable);
+        AAXWHSItemIdentityTestScreen qtyScreen = AAXWHSItemIdentityTestScreen::construct(receiving.stateContainer());
+
+        // Then
+        this.assertFalse(itemScreen.hasIdentityLine(), 'Before the item is known there should be no line:' + itemScreen.screenText());
+        this.assertIdentity(qtyScreen, 'Vendor item', 'FAB-RCV-1');
+
+        receiving.setQuantity(ReceiveQty).confirmUnitSelection();
+        receiving.assertWorkCompleted();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemReceiving_UnconfiguredMenuItem_ScreensStayStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the feature on but no setting for the receiving menu item, the screens show no line.
+    /// </summary>
+    [SysTestMethod]
+    public void itemReceiving_UnconfiguredMenuItem_ScreensStayStandard()
+    {
+        // Given
+        InventTable            inventTable = this.plainItem();
+        AtlEntityPurchaseOrder purchOrder  = this.purchaseOrder(inventTable);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, this.vendorOf(purchOrder), inventTable.ItemId, '', 'FAB-RCV-2');
+        this.createSetting(lineReceiving.MenuItemName, ProfileId);
+
+        // When
+        AtlWhsWorkExecutePOItemReceiving receiving = rf.login().purchaseOrderItemReceiving();
+        receiving.setPurchaseOrder(purchOrder).setItem(inventTable);
+        AAXWHSItemIdentityTestScreen qtyScreen = AAXWHSItemIdentityTestScreen::construct(receiving.stateContainer());
+
+        // Then
+        this.assertFalse(qtyScreen.hasIdentityLine(), 'An unconfigured menu item should show no line:' + qtyScreen.screenText());
+
+        receiving.setQuantity(ReceiveQty).confirmUnitSelection();
+        receiving.assertWorkCompleted();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineReceiving_Variant_ShowsVendorVariantNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Purchase order line receiving of a variant line shows the vendor's number for that variant,
+    /// not the item-level one.
+    /// </summary>
+    [SysTestMethod]
+    public void lineReceiving_Variant_ShowsVendorVariantNumber()
+    {
+        // Given
+        InventTable            inventTable = this.variantItem();
+        AtlEntityPurchaseOrder purchOrder  = this.purchaseOrder(
+            inventTable,
+            [data.products().sizes().findOrCreate(SizeLarge), data.products().colors().findOrCreate(ColorBlack)]);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, this.vendorOf(purchOrder), inventTable.ItemId, '', 'FAB-HS200');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, this.vendorOf(purchOrder), inventTable.ItemId, this.productDimId(SizeLarge, ColorBlack), 'FAB-HS200-BK-L');
+        this.createSetting(lineReceiving.MenuItemName, ProfileId);
+
+        // When
+        AtlWhsWorkExecutePOLineReceiving receiving = rf.login().purchaseOrderLineReceiving();
+        receiving.setPurchaseOrder(purchOrder).setPurchaseOrderLineNumber(this.firstLine(purchOrder).LineNumber);
+        AAXWHSItemIdentityTestScreen qtyScreen = AAXWHSItemIdentityTestScreen::construct(receiving.stateContainer());
+
+        // Then
+        this.assertIdentity(qtyScreen, "@AAXWarehouseTools:IdentityDefaultLabelValue", 'FAB-HS200-BK-L');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineReceiving_VendorWithoutNumber_ShowsVariantName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// For a vendor without a number the line falls through to the variant name with its summary.
+    /// </summary>
+    [SysTestMethod]
+    public void lineReceiving_VendorWithoutNumber_ShowsVariantName()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.setTranslation(this.variantRecId(inventTable, SizeLarge, ColorBlack), currentUserLanguage(), 'AAX Wired Headset');
+        AtlEntityPurchaseOrder purchOrder = this.purchaseOrder(
+            inventTable,
+            [data.products().sizes().findOrCreate(SizeLarge), data.products().colors().findOrCreate(ColorBlack)]);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, this.newVendor(), inventTable.ItemId, '', 'OTHER-VENDOR');
+        this.createSetting(lineReceiving.MenuItemName, ProfileId);
+
+        // When
+        AtlWhsWorkExecutePOLineReceiving receiving = rf.login().purchaseOrderLineReceiving();
+        receiving.setPurchaseOrder(purchOrder).setPurchaseOrderLineNumber(this.firstLine(purchOrder).LineNumber);
+        AAXWHSItemIdentityTestScreen qtyScreen = AAXWHSItemIdentityTestScreen::construct(receiving.stateContainer());
+
+        // Then
+        this.assertIdentity(qtyScreen, "@AAXWarehouseTools:IdentityDefaultLabelValue", strFmt('AAX Wired Headset - %1 / %2', SizeLarge, ColorBlack));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>loadReceiving_QuantityScreen_ShowsVendorNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Load item receiving of a load built from a purchase order line shows that order vendor's number.
+    /// </summary>
+    [SysTestMethod]
+    public void loadReceiving_QuantityScreen_ShowsVendorNumber()
+    {
+        // Given
+        InventTable inventTable = this.plainItem();
+
+        ttsbegin;
+        AtlEntityPurchaseOrder purchOrder = purch.purchaseOrders().createDefault();
+        AtlEntityWHSLoad inboundLoad = whs.loads().addPurchaseOrderLinesToNewLoad(
+            purchOrder.addLine().setItem(inventTable).setQuantity(ReceiveQty).setInventDims([warehouse]).save());
+        ttscommit;
+
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, this.vendorOf(purchOrder), inventTable.ItemId, '', 'FAB-LOAD-1');
+        this.createSetting(loadReceiving.MenuItemName, ProfileId, 'Vendor item');
+
+        // When
+        AtlWhsWorkExecuteLoadItemReceiving receiving = rf.login().loadItemReceiving();
+        receiving.setLoad(inboundLoad).setItem(inventTable);
+        AAXWHSItemIdentityTestScreen qtyScreen = AAXWHSItemIdentityTestScreen::construct(receiving.stateContainer());
+
+        // Then
+        this.assertIdentity(qtyScreen, 'Vendor item', 'FAB-LOAD-1');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

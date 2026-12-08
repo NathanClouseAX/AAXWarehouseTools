@@ -1,0 +1,475 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityChainTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests how a profile walks its source chain: sequence order, first hit wins, misses traced before
+/// the hit, concatenation with the padded or as-typed separator, the dimension summary on any source, and the empty or
+/// missing profile.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityChainTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId = 'AAXIDCHAIN';
+
+    private InventTable inventTable;
+    private CustAccount custAccount;
+    private InventDimId blackLarge;
+    private str         variantName;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a variant item with a search name, a customer with a number for Black/Large, and a
+    /// variant name in the session language.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        inventTable = this.variantItem();
+        custAccount = this.newCustomer();
+        blackLarge  = this.productDimId(SizeLarge, ColorBlack);
+
+        ttsbegin;
+        InventTable searchItem = InventTable::find(inventTable.ItemId, true);
+        searchItem.NameAlias = 'AAXHeadset';
+        searchItem.doUpdate();
+        ttscommit;
+
+        variantName = 'AAX Wired Headset';
+        this.setTranslation(this.variantRecId(inventTable, SizeLarge, ColorBlack), currentUserLanguage(), variantName);
+
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveTraced</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves the test profile for Black/Large and the customer with the trace on.
+    /// </summary>
+    /// <param name = "_custAccount">The customer; the test customer by default.</param>
+    /// <returns>The outcome.</returns>
+    private AAXWHSItemIdentityResult resolveTraced(CustAccount _custAccount = custAccount)
+    {
+        AAXWHSItemIdentityRequest request = this.newRequest(ProfileId, inventTable.ItemId, blackLarge, AAXWHSItemIdentityPartnerContext::Customer, _custAccount);
+
+        request.parmCollectTrace(true);
+
+        return this.resolve(request);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mainProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the recommended starting profile: external item number, variant name with the dimension
+    /// summary, item number.
+    /// </summary>
+    /// <param name = "_mode">The resolution mode.</param>
+    /// <param name = "_separator">The separator; the shipped one when empty.</param>
+    private void mainProfile(AAXWHSItemIdentityResolutionMode _mode = AAXWHSItemIdentityResolutionMode::FirstHit, str _separator = '')
+    {
+        this.createProfile(ProfileId, _mode, _separator);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the Black/Large dimension summary suffix.
+    /// </summary>
+    /// <returns>The suffix.</returns>
+    private str summary()
+    {
+        return strFmt(' - %1 / %2', SizeLarge, ColorBlack);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstHit_FirstResolvingLine_Wins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The first line that resolves supplies the value and the later lines are not walked.
+    /// </summary>
+    [SysTestMethod]
+    public void firstHit_FirstResolvingLine_Wins()
+    {
+        // Given
+        this.mainProfile();
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced();
+
+        // Then
+        this.assertEquals('CR-4471-BL', result.parmValue(), 'The external number on line 10 should win.');
+        this.assertEquals(AAXWHSItemIdentitySource::ExternalItemNumber, result.parmSource(), 'The external item number should be the source.');
+        this.assertEquals(this.hitText(AAXWHSItemIdentitySource::ExternalItemNumber, 'CR-4471-BL') + '\n', this.traceText(result), 'Later lines should not be walked after the hit.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstHit_EarlierMisses_AreTracedBeforeTheHit</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lines that miss are traced with their reason and the walk continues to the first hit.
+    /// </summary>
+    [SysTestMethod]
+    public void firstHit_EarlierMisses_AreTracedBeforeTheHit()
+    {
+        // Given
+        this.mainProfile();
+        CustAccount otherCustomer = this.newCustomer();
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(otherCustomer);
+
+        // Then
+        this.assertEquals(variantName + this.summary(), result.parmValue(), 'The variant name on line 20 should win.');
+        this.assertEquals(AAXWHSItemIdentitySource::VariantProductName, result.parmSource(), 'The variant name should be the source.');
+        this.assertEquals(
+            this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no external item record') + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::VariantProductName, variantName + this.summary()) + '\n',
+            this.traceText(result),
+            'The trace should list the miss, then the hit.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstHit_SequenceDecides_NotInsertionOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The sequence decides the order of the walk, not the order the lines were created in.
+    /// </summary>
+    [SysTestMethod]
+    public void firstHit_SequenceDecides_NotInsertionOrder()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber, NoYes::No, AAXWHSItemIdentityExtContent::Default, 20);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes, AAXWHSItemIdentityExtContent::Default, 5);
+
+        // When
+        str value = this.resolveTraced().parmValue();
+
+        // Then
+        this.assertEquals(variantName + this.summary(), value, 'The line with sequence 5 should run first.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstHit_ResequencedLine_ChangesTheWinner</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Moving a line ahead by changing its sequence changes the winner on the next resolution.
+    /// </summary>
+    [SysTestMethod]
+    public void firstHit_ResequencedLine_ChangesTheWinner()
+    {
+        // Given
+        this.mainProfile();
+        this.assertEquals('CR-4471-BL', this.resolveTraced().parmValue(), 'Before the change the external number should win.');
+
+        // When
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine profileLine;
+        select forupdate firstonly profileLine
+            where profileLine.ProfileId == ProfileId
+               && profileLine.Source    == AAXWHSItemIdentitySource::VariantProductName;
+        profileLine.LineNum = 5;
+        profileLine.update();
+        ttscommit;
+
+        // Then
+        this.assertEquals(variantName + this.summary(), this.resolveTraced().parmValue(), 'After the change the variant name should win.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstHit_NothingResolves_NotFound</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When every line misses, the outcome is not found and every miss is traced.
+    /// </summary>
+    [SysTestMethod]
+    public void firstHit_NothingResolves_NotFound()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::GTIN);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemBarcode);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced();
+
+        // Then
+        this.assertFalse(result.parmFound(), 'Nothing should resolve.');
+        this.assertEquals('', result.parmValue(), 'There should be no value.');
+        this.assertEquals(
+            this.missText(AAXWHSItemIdentitySource::GTIN, 'no GTIN record') + '\n'
+                + this.missText(AAXWHSItemIdentitySource::ItemBarcode, 'no barcode record') + '\n',
+            this.traceText(result),
+            'Every miss should be traced in sequence.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>concatenate_AllResolvingSources_JoinedWithSeparator</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A concatenating profile joins every resolving source with its separator, and the first
+    /// contributor is the reported source.
+    /// </summary>
+    [SysTestMethod]
+    public void concatenate_AllResolvingSources_JoinedWithSeparator()
+    {
+        // Given
+        this.mainProfile(AAXWHSItemIdentityResolutionMode::Concatenate, ' #');
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced();
+
+        // Then
+        this.assertEquals(strFmt('CR-4471-BL # %1%2 # %3', variantName, this.summary(), inventTable.ItemId), result.parmValue(), 'Every source should contribute, joined by the padded separator.');
+        this.assertEquals(AAXWHSItemIdentitySource::ExternalItemNumber, result.parmSource(), 'The first contributor should be the reported source.');
+        this.assertEquals(
+            this.hitText(AAXWHSItemIdentitySource::ExternalItemNumber, 'CR-4471-BL') + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::VariantProductName, variantName + this.summary()) + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::ItemNumber, inventTable.ItemId) + '\n',
+            this.traceText(result),
+            'Every contributor should be traced.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>concatenate_CustomSeparatorAsTyped_IsUsedExactly</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A custom separator used as typed joins the contributors without padding.
+    /// </summary>
+    [SysTestMethod]
+    public void concatenate_CustomSeparatorAsTyped_IsUsedExactly()
+    {
+        // Given
+        this.createProfile(ProfileId, AAXWHSItemIdentityResolutionMode::Concatenate, '#', NoYes::Yes);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::SearchName);
+
+        // When
+        str value = this.resolveTraced().parmValue();
+
+        // Then
+        this.assertEquals('CR-4471-BL#AAXHeadset', value, 'The separator used as typed should join the values unpadded.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>concatenate_MissingSources_LeaveNoEmptySegment</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sources that miss add nothing, not even a separator.
+    /// </summary>
+    [SysTestMethod]
+    public void concatenate_MissingSources_LeaveNoEmptySegment()
+    {
+        // Given
+        this.mainProfile(AAXWHSItemIdentityResolutionMode::Concatenate, ' #');
+        CustAccount otherCustomer = this.newCustomer();
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced(otherCustomer);
+
+        // Then
+        this.assertEquals(strFmt('%1%2 # %3', variantName, this.summary(), inventTable.ItemId), result.parmValue(), 'The missing external number should leave no segment.');
+        this.assertEquals(AAXWHSItemIdentitySource::VariantProductName, result.parmSource(), 'The first contributor should be the reported source.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>concatenate_ShippedSeparator_JoinsWithSpaces</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The shipped separator joins as the documented 'A | B', also on a profile that an earlier version
+    /// saved with the right-trimmed ' |'.
+    /// </summary>
+    [SysTestMethod]
+    public void concatenate_ShippedSeparator_JoinsWithSpaces()
+    {
+        // Given
+        this.mainProfile(AAXWHSItemIdentityResolutionMode::Concatenate);
+        str expected = strFmt('CR-4471-BL | %1%2 | %3', variantName, this.summary(), inventTable.ItemId);
+
+        // When
+        str value = this.resolveTraced().parmValue();
+        this.storeSeparator(ProfileId, ' |');
+        str legacyValue = this.resolveTraced().parmValue();
+
+        // Then
+        this.assertEquals(expected, value, 'The shipped separator should join with a space on each side.');
+        this.assertEquals(expected, legacyValue, 'A separator saved as \' |\' should join with a space on each side.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>concatenate_SingleContributor_HasNoSeparator</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A single contributor stands alone.
+    /// </summary>
+    [SysTestMethod]
+    public void concatenate_SingleContributor_HasNoSeparator()
+    {
+        // Given
+        this.mainProfile(AAXWHSItemIdentityResolutionMode::Concatenate);
+        InventTable plain = this.plainItem();
+
+        // When
+        str value = this.resolveValue(ProfileId, plain.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // Then
+        this.assertEquals(plain.ItemId, value, 'Only the item number should resolve for a plain item without records.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summary_OnItemNumberLine_AppendsDimensions</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The dimension summary can be appended to any source, here the item number.
+    /// </summary>
+    [SysTestMethod]
+    public void summary_OnItemNumberLine_AppendsDimensions()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber, NoYes::Yes);
+
+        // When
+        str value = this.resolveTraced().parmValue();
+
+        // Then
+        this.assertEquals(inventTable.ItemId + this.summary(), value, 'The summary should follow the item number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summary_PlainItem_AppendsNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The dimension summary of an item without product dimensions is empty.
+    /// </summary>
+    [SysTestMethod]
+    public void summary_PlainItem_AppendsNothing()
+    {
+        // Given
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber, NoYes::Yes);
+        InventTable plain = this.plainItem();
+
+        // When
+        str value = this.resolveValue(ProfileId, plain.ItemId, InventDim::inventDimIdBlank());
+
+        // Then
+        this.assertEquals(plain.ItemId, value, 'A plain item should get no suffix.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>profile_WithoutLines_NeverResolves</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile without lines is a valid always-miss case.
+    /// </summary>
+    [SysTestMethod]
+    public void profile_WithoutLines_NeverResolves()
+    {
+        // Given
+        this.createProfile(ProfileId);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveTraced();
+
+        // Then
+        this.assertFalse(result.parmFound(), 'An empty profile should not resolve.');
+        this.assertEquals('', this.traceText(result), 'An empty profile should trace nothing.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>profile_Missing_NeverResolves</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile id that doesn't exist resolves nothing and raises no error.
+    /// </summary>
+    [SysTestMethod]
+    public void profile_Missing_NeverResolves()
+    {
+        // Given
+        int infologStart = infologLine();
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolve(this.newRequest('AAXNOSUCH', inventTable.ItemId, blackLarge));
+
+        // Then
+        this.assertFalse(result.parmFound(), 'A missing profile should not resolve.');
+        this.assertEquals(infologStart, infologLine(), 'A missing profile should add nothing to the infolog: ' + this.infologText(infologStart));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>trace_NotRequested_IsNull</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The trace is only collected when asked for, as on the device.
+    /// </summary>
+    [SysTestMethod]
+    public void trace_NotRequested_IsNull()
+    {
+        // Given
+        this.mainProfile();
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolve(this.newRequest(ProfileId, inventTable.ItemId, blackLarge, AAXWHSItemIdentityPartnerContext::Customer, custAccount));
+
+        // Then
+        this.assertEquals('CR-4471-BL', result.parmValue(), 'The value should resolve.');
+        this.assertNull(result.parmTrace(), 'No trace should be collected on the device path.');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

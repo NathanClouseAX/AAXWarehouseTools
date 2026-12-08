@@ -1,92 +1,99 @@
 # AAX Warehouse Tools — Blind PO Receiving User Guide
 
-This guide is for the people who receive freight that arrives with no purchase order or advance notice: the **lead** who opens the order, and the **warehouse workers** who receive it on the mobile app. For first-time setup, start with the [setup guide](BlindReceivingSetup.md).
+This guide is for the people who receive freight that arrives with no purchase order or advance notice: the **warehouse workers** who receive it on the mobile app, and the **lead or supervisor** who helps when the device stops. For first-time setup, start with the [setup guide](BlindReceivingSetup.md).
 
 ## 1. How it works
 
-Vendors ship and drop off goods without notice, so orders can't be opened ahead of time. Instead:
+Your administrator sets each blind receiving menu item up one of these ways:
 
-1. **The lead** creates one empty purchase order per arrival, in the warehouse's blind receipt pool, and passes its number to the worker with the paperwork.
-2. **The worker** scans a license plate and the order number on the mobile device, then identifies each item as it comes off the truck.
-3. **Each confirmed item** adds a zero-price line to the order and puts the quantity on the license plate.
-4. **LP Complete** registers the plate, creates its put-away work and prints its label.
-5. **A nightly batch** posts the product receipt for what was registered. Workers can still add lines to the same order the next day.
+- **Who creates the order.** Either you create the purchase order on the device by picking the vendor, or the lead creates an empty order and gives you its number.
+- **License plates.** Either you scan a license plate and build a pallet, or the device gives each line its own license plate.
+- **When the receipt is registered.** With one license plate per line: when you confirm the order, or as soon as you enter each line.
 
-Freight from a sender nobody can identify waits in the physical hold area until the lead knows whose it is.
+In every case you identify each item as it comes off the truck, enter its quantity, review the order and confirm it. The confirmed order is then put away with the standard put-away work.
 
-## 2. For the lead: create a blind receipt order
+## 2. Create the order on the device
 
-When a shipment arrives:
+1. Open the menu item.
+2. **License plate** (pallet menu items only). Scan or enter the pallet's license plate.
+3. **Vendor.** Scan, type or look up the vendor. The device refuses a vendor that is on hold, unknown, or has no items it may supply.
+4. **Customer.** If the vendor bills more than one customer, pick the customer. If the vendor has one, the device uses it without asking. If none is set up, the device tells you to contact a supervisor.
+5. The device creates the order and shows its number.
 
-1. Go to **Procurement and sourcing > Purchase orders > All purchase orders** and create a purchase order.
-2. Set the **vendor account** to the client the goods belong to.
-3. Set the **site and warehouse** to the warehouse that receives the goods.
-4. Set the order's **purchase pool** to that warehouse's blind receipt pool. Ask your administrator which pool it is.
-5. Add **no lines**. Change management must be off on the order, or it can't be saved.
-6. Save the order and pass its number to the worker with the paperwork.
+To continue an order you started earlier, select **Resume order** on the vendor screen and enter the order number.
 
-One order covers one arrival at one warehouse. If a client's goods arrive at two warehouses, create an order for each.
+If the lead created the order instead, enter the order number the lead gave you in place of steps 3 to 5.
 
-## 3. For the worker: receive on the device
+## 3. Add lines
 
-Open the **Blind PO receiving** menu item. Your administrator may have given it another name.
+1. **Item.** Scan the item. Without a barcode, type part of the item number or name: the device lists the items you're allowed to receive for this vendor, and you pick one. An item that isn't allowed for the vendor is refused; set it aside and ask a supervisor.
+2. **Dimensions.** If the item has product dimensions, such as size or color, enter them.
+3. **Quantity and unit.** The unit is the purchase unit by default. Batch or serial number screens appear when the item needs them. A serial-numbered item is one unit per line.
+4. **OK.** The device adds a line to the order. With one license plate per line, registering during entry, it also shows the line's new license plate.
 
-1. **License plate.** Scan or enter the pallet's license plate. Use a new one, or an open plate you are still building.
-2. **PO number.** Scan or key the number the lead gave you. The device checks the order before you receive anything (see section 6, Messages). An order whose earlier lines were already posted overnight is still accepted.
-3. **Item.** Scan the item. Its primary vendor must be the order's vendor. Any other item is refused.
-4. **Dimensions, quantity and unit.** If the item has product dimensions, such as size or color, enter them. Then enter the quantity and unit. The unit is the purchase unit by default. Batch, serial number or expiry date screens appear when the item's tracking requires them.
-5. **OK.** The device adds a line to the order at zero price, with no discount or charges. It records you and the time on the line, and puts the quantity on the license plate.
+Repeat for each item. The same item can be on several lines.
 
-Repeat steps 3 to 5 for each item on the pallet. Each confirmation adds its own line, even for the same item.
-
-6. **Show list.** Lists the lines on the plate. To fix a quantity, select the line and choose **Modify**. The order line is resized to match, in the item's inventory unit. Quantity 0 removes the line from the plate. The nightly run deletes its empty order line.
-7. **LP Complete.** Registers everything on the plate, creates one put-away work for the plate and prints its label. Put the pallet away with your usual put-away menu item.
-
-A pallet holds items of one order only. Start a new license plate for the next order.
-
-## 4. After receiving
-
-| Topic | What happens |
+| Button | What it does |
 |---|---|
-| **Put-away** | The put-away work from **LP Complete** is done with the standard put-away flow. |
-| **Posting** | A nightly batch posts a product receipt for the registered quantity of each order. Receipts are numbered after the order: `<PO number>-1` for the first night, `<PO number>-2` for the next. Nobody needs to post at month end. |
-| **Adding more later** | Workers can add lines to the same order on a later day. The next nightly run posts them as a new product receipt. |
+| **Show list** | Lists the lines. To change one, enter its number in **Line to change** and the quantity in **New quantity**; quantity 0 removes the line. |
+| **Change vendor** | Starts over with another vendor. Only before the first line is added; the empty order is deleted. |
+| **Purchase order complete** | Opens the summary. |
 
-## 5. Corrections
+## 4. Review and confirm
+
+**Purchase order complete** shows the summary: the order number, vendor, customer and every line with its item, dimensions, quantity and unit. **Confirm** appears only when the order has lines.
+
+| Button | What it does |
+|---|---|
+| **Confirm** | Confirms the order. With one license plate per line registering at confirmation, the device then registers every line, each on its own license plate, and creates their put-away work. |
+| **Back** | Returns to adding lines. |
+| **Cancel order** | Deletes the order. Only while it's unconfirmed and nothing on it is registered. |
+
+If confirmation fails, the device shows the error and the order stays open. Contact a supervisor, who can correct it or finish it in the web client. If an order needs approval first, the device says so.
+
+If registration fails for some lines after confirmation, the device shows which ones. Select **Retry registration**, or ask a supervisor to receive them with a standard receiving menu item.
+
+After confirming, select **New order** to start the next order. On a pallet menu item you can keep building the same pallet with another order.
+
+## 5. Pallets (mixed license plate menu items)
+
+On a pallet menu item, lines are put on the license plate you scanned. Select **LP Complete** to register everything on the pallet and create its put-away work. One pallet can hold lines of several orders.
+
+After **LP Complete**, if the pallet held lines of only one order you created on the device and that order isn't confirmed yet, the device stays on that order: it shows *The license plate is complete. Continuing purchase order ...* and asks for the next license plate. Scan a new plate to add more lines to the order, or select **Purchase order complete** to review and confirm it.
+
+If the pallet held lines of several orders, or the order is already confirmed, the device returns to the vendor screen; use **Resume order** there to continue an earlier order. When the lead created the order, the device asks for the next order number.
+
+## 6. Put-away and labels
+
+Put-away work appears in the standard work list. Complete it with your usual put-away menu item; the location comes from the location directives as always. License plate labels print as your administrator has set up the standard printing, at receipt or at put-away.
+
+## 7. Corrections
 
 | Situation | What to do |
 |---|---|
-| Wrong quantity or item, plate not complete yet | Use **Show list** and **Modify**. Set the quantity to 0 to take an item off the plate. |
-| Plate completed, product receipt not posted yet | Cancel the plate's put-away work. If your administrator turned on **Unregister receipt when canceling work**, this unregisters the receipt and deletes the lines the device added. Then receive the pallet again. |
-| Receipt unregistered another way, for example from the registration form | Nothing more to do. The empty line stays on the order until the next nightly run deletes it. |
+| Wrong quantity or item, order not confirmed yet | Use **Show list** and change the quantity, or set it to 0. |
+| Wrong pallet line, pallet not complete yet | Use **Show list** on the pallet and **Modify**. |
+| Registered, product receipt not posted yet | Ask a supervisor to cancel the put-away work. If **Unregister receipt when canceling work** is on, this unregisters the line and deletes it. |
 | Product receipt already posted | Cancel or correct the product receipt first, as standard. |
 
-**Audit.** Each line the device added records the mobile worker who added it, in **Blind receipt worker**, and when, in **Blind receipt added**. Both show on the purchase order line under **Line details > General > Blind receipt**. The purchase line's standard *created by* shows the shared mobile account.
+**Audit.** Each line the device added records the mobile worker who added it, in **Blind receipt worker**, and when, in **Blind receipt added**, under **Line details > General > Blind receipt** on the purchase order line. The bill-to customer is on the order header as **Bill-to customer (mobile receipt)**.
 
-## 6. Messages
-
-The device checks the order number, the license plate and each item before anything is received. Each refusal names the problem:
+## 8. Messages
 
 | Message | Cause | What to do |
 |---|---|---|
-| *Blind PO receiving isn't enabled for warehouse ...* | Your warehouse doesn't use blind PO receiving. | Ask your administrator to turn on **Enabled** for the warehouse. |
-| *Set a blind receipt pool on warehouse ...* | The warehouse has the feature on but no pool. | Ask your administrator to set the warehouse's **Blind receipt pool**. |
-| *The purchase order number is not valid.* | The number was mistyped, or the order wasn't created. | Check the paperwork, then ask the lead. |
-| *Purchase order ... has no warehouse. Ask the lead.* | The order has no warehouse set. | The lead sets the order's site and warehouse. |
-| *Purchase order ... is for warehouse ..., not warehouse ... Ask the lead.* | The order is for another warehouse. | The lead creates an order for your warehouse. |
-| *Purchase order ... isn't a blind receipt order. Ask the lead.* | The order isn't in your warehouse's blind receipt pool, or isn't a regular purchase order. | The lead creates the order in the right pool. |
-| *The purchase order is not open and cannot be received.* | The order was cancelled or closed. | The lead creates a new order. |
-| *License plate ... already holds items of purchase order .... Complete it or use another license plate.* | The plate is being built for another order. | Complete that plate, or start a new license plate for this order. |
-| *Item ... doesn't belong to vendor ..., the vendor on this order. Set it aside and ask the lead.* | The item's primary vendor isn't the order's vendor. | Set the item aside. The lead finds out whose it is. |
-| *Item ... is a catch weight item. Blind PO receiving can't receive it. Ask the lead.* | Catch weight items can't be received with this flow. | The lead receives the item another way. |
-
-Leads can see one more message, when saving an order:
-
-| Message | Cause | What to do |
-|---|---|---|
-| *Blind receipt orders can't use change management. Turn off change management on purchase order ...* | The order is in a blind receipt pool and has change management on. | Turn change management off on the order. If you can't, ask your administrator (see *Change management* in the [setup guide](BlindReceivingSetup.md)). |
-
-## 7. Good to know
-
-- Catch weight items can't be received with this flow; the device refuses them.
-- **Modify** resizes the order line only while nothing on it is registered. After **LP Complete**, correct the receipt as described in section 5.
+| *Mobile device menu item ... has no blind receipt profile.* | The menu item isn't set up. | Ask a supervisor to set the profile on the menu item. |
+| *Blind PO receiving isn't enabled for warehouse ...* | Your warehouse doesn't use blind PO receiving. | Ask your administrator. |
+| *Vendor ... has no items it's approved to supply.* | No item the vendor delivers is set up for receiving. | Contact a supervisor. |
+| *No bill-to customer is set up for vendor ...* | The vendor has no customer mapped. | Contact a supervisor. |
+| *Blind receipt profile ... uses the approved vendor list item rule, but the approved vendor list is turned off.* | The menu item's setup doesn't match the system configuration. | Contact a supervisor. |
+| *Item ... isn't on the approved vendor list for vendor ...* | The item isn't approved for this vendor. | Set it aside and ask a supervisor. |
+| *Item ... doesn't belong to vendor ...* | The item's primary vendor is another vendor. | Set it aside and ask a supervisor. |
+| *Item ... is stopped for purchasing.* / *doesn't use warehouse management processes.* | The item can't be received this way. | Set it aside and ask a supervisor. |
+| *Item ... is a catch weight item.* | This menu item can't receive catch weight items. | Ask a supervisor. |
+| *Purchase order ... must be approved through change management before it can be confirmed.* | The order is waiting for approval. | Contact a supervisor. The order stays open. |
+| *Purchase order ... wasn't confirmed. The order stays open.* | Confirmation failed; the reason is shown with it. | Contact a supervisor. |
+| *Item ... on line ... needs a batch number.* / *serial number* | A tracked item is missing its number. | Enter it, or ask a supervisor. |
+| *Serial number ... of item ... is already in inventory or entered on another line.* | The serial number was scanned twice, is on an open license plate, or is already received. | Check the label and scan the right serial number. |
+| *Purchase order ... is under change management, so it can't be received blind.* | The lead's order is for a vendor with change management. | The lead creates the order for a vendor without change management, or it's received with a standard receiving menu item. |
+| *Purchase order ... isn't a blind receipt order.* / *is for warehouse ...* | The lead's order is in the wrong pool or warehouse. | The lead corrects the order. |

@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunHostInfo</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// The result of <c>AAXXppTestRunService.getHostVersions</c>: the finance and operations versions of the environment
+/// that served the call, as its About page shows them. Success means they were read. Test-only, never shipped.
+/// </summary>
+[DataContract]
+public final class AAXXppTestRunHostInfo
+{
+    private boolean success;
+    private str     message;
+    private str     applicationVersion;
+    private str     applicationBuildVersion;
+    private str     platformBuildVersion;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>parmSuccess</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets whether the versions were read.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Success')]
+    public boolean parmSuccess(boolean _value = success)
+    {
+        success = _value;
+        return success;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMessage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the reason the versions could not be read.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Message')]
+    public str parmMessage(str _value = message)
+    {
+        message = _value;
+        return message;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmApplicationVersion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the application version, such as 10.0.44.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ApplicationVersion')]
+    public str parmApplicationVersion(str _value = applicationVersion)
+    {
+        applicationVersion = _value;
+        return applicationVersion;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmApplicationBuildVersion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the application build.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('ApplicationBuildVersion')]
+    public str parmApplicationBuildVersion(str _value = applicationBuildVersion)
+    {
+        applicationBuildVersion = _value;
+        return applicationBuildVersion;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmPlatformBuildVersion</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the platform build.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('PlatformBuildVersion')]
+    public str parmPlatformBuildVersion(str _value = platformBuildVersion)
+    {
+        platformBuildVersion = _value;
+        return platformBuildVersion;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

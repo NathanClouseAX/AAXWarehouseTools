@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AAX Warehouse Tools — Blind PO Receiving Device Smoke Test</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0 auto; padding: 2rem 2.5rem 4rem; max-width: 920px;
+  font-family: "Segoe UI", -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  font-size: 16px; line-height: 1.55; color: #1f2328; background: #ffffff; }
+h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; margin: 1.6em 0 0.6em; }
+h1 { font-size: 1.9em; border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; margin-top: 0.4em; }
+h2 { font-size: 1.45em; border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; }
+h3 { font-size: 1.2em; }
+p, ul, ol { margin: 0.5em 0 1em; }
+li { margin: 0.25em 0; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; font-size: 0.9em;
+  background: #f0f2f5; border-radius: 4px; padding: 0.15em 0.4em; }
+pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px;
+  padding: 12px 16px; overflow-x: auto; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 0.88em; }
+table { border-collapse: collapse; margin: 1em 0 1.4em; width: 100%; display: block; overflow-x: auto; }
+th, td { border: 1px solid #d1d9e0; padding: 7px 12px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; font-weight: 600; }
+tr:nth-child(even) td { background: #fafbfc; }
+blockquote { margin: 1em 0; padding: 0.2em 1em; border-left: 4px solid #d1d9e0; color: #59636e; }
+hr { border: none; border-top: 1px solid #d1d9e0; margin: 2em 0; }
+img { max-width: 100%; }
+@media print { body { max-width: none; padding: 0; font-size: 12px; } }
+</style>
+</head>
+<body>
+<h1 id="aax-warehouse-tools-blind-po-receiving-device-smoke-test">AAX Warehouse Tools — Blind PO Receiving Device Smoke Test</h1>
+<p>Run this on the client's UAT environment right after the package is deployed. It is for the implementer, working with a handheld running the <strong>Warehouse Management</strong> mobile app and a web client session side by side.</p>
+<p>The automated tests drive the mobile flows in code. They don't show what only a device and a real environment show: the screen layout, the combo boxes (bill-to customer, item list, unit), the message texts and colors, which button the Enter key presses, scanned barcodes, printed labels, put-away with the standard menu items, and configuration keys. Nothing in this feature has run on a real device yet, so treat every unexpected screen as a finding, even when the order ends up right.</p>
+<p>Plan for half a day: about an hour for test data, then roughly three hours of tests. Sections 4.A to 4.E are the core run. Sections 4.F to 4.M can be run in any order afterwards. Section 4.H switches a configuration key and is optional.</p>
+<p>Exact message texts and UI names come from the <a href="BlindReceivingSetup.html">setup guide</a> and the <a href="BlindReceivingUserGuide.html">user guide</a>. Where this test quotes a message, <code>...</code> stands for the order, item, vendor or other value the device fills in.</p>
+<hr />
+<h2 id="what-you-need">1. What you need</h2>
+<ul>
+<li>A handheld with the Warehouse Management mobile app connected to the UAT environment, and a barcode scanner (built in or paired).</li>
+<li>A mobile device user (worker) whose <strong>default warehouse</strong> is the test warehouse, linked to a worker record so the order's orderer can be checked.</li>
+<li>A web client user with the <strong>Maintain blind receipt setup</strong> and <strong>Post blind receipts</strong> duties, plus rights to maintain purchase orders, vendors, customers, items, warehouses and mobile device menu items.</li>
+<li>A label printer reachable from UAT, or label capture to work attachments (Feature B) switched on as a stand-in (see 4.A step 22).</li>
+<li>Printed barcodes for the test vendor accounts, item numbers, the item barcode that carries a quantity, the serial numbers and four or five new license plate numbers. A sheet of Code 128 barcodes is enough.</li>
+</ul>
+<h2 id="pre-flight-checks">2. Pre-flight checks</h2>
+<p>Run these in order. Don't continue past a failed check.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Check</th>
+<th>How to verify</th>
+<th>If it fails</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P1</td>
+<td><strong>Model deployed</strong></td>
+<td><strong>Warehouse management &gt; Setup &gt; Mobile device</strong> shows <strong>Blind receipt profiles</strong> and <strong>Vendor bill-to customers</strong>. <strong>Warehouse management &gt; Periodic tasks</strong> shows <strong>Post blind receipts</strong>.</td>
+<td>The package or its <code>AAXBlindReceiving</code> model isn't deployed, or your role lacks the duties (P4). Redeploy and restart the AOS.</td>
+</tr>
+<tr>
+<td>P2</td>
+<td><strong>Database synchronized</strong></td>
+<td><strong>Warehouses</strong> form, <strong>Warehouse</strong> FastTab: the <strong>Blind PO receiving</strong> group with <strong>Enabled</strong> is there and saves. <strong>Blind receipt profiles</strong> opens and saves a new record.</td>
+<td>A SQL error about a missing table or column means the sync didn't run for this model. Run a database synchronization.</td>
+</tr>
+<tr>
+<td>P3</td>
+<td><strong>AOS restarted after deployment</strong></td>
+<td>Captions read as text (&quot;Blind receipt profiles&quot;, &quot;Order start&quot;), not as label IDs (<code>@AAXBlindReceiving:...</code>).</td>
+<td>Restart the AOS. Do this before any device test: the device shows the same label IDs.</td>
+</tr>
+<tr>
+<td>P4</td>
+<td><strong>Duties</strong></td>
+<td>The duty <strong>Maintain blind receipt setup</strong> is on the role that sets up mobile receiving and <strong>Post blind receipts</strong> on the role that schedules the batch. Log on as a user with only that role and open both setup forms.</td>
+<td>Neither duty is on a role by default. Assign them in <strong>System administration &gt; Security &gt; Security configuration</strong> and publish.</td>
+</tr>
+<tr>
+<td>P5</td>
+<td><strong>New enum values</strong></td>
+<td>On <strong>Mobile device menu items</strong>, <strong>Work creation process</strong> lists <strong>Blind PO receiving (license plate per line)</strong>. With <strong>Mixed license plate receiving</strong>, <strong>Source document line identification method</strong> lists <strong>Blind PO receiving</strong>.</td>
+<td>Stale enum cache or a partial deployment. Restart the AOS.</td>
+</tr>
+<tr>
+<td>P6</td>
+<td><strong>Menu item fields</strong></td>
+<td><strong>Mobile device menu items</strong>, <strong>General</strong> FastTab: <strong>Blind receipt profile</strong> shows. With the per-line process, the <strong>Work template</strong> field shows.</td>
+<td>Same as P5.</td>
+</tr>
+<tr>
+<td>P7</td>
+<td><strong>Purchase order fields</strong></td>
+<td>Open any purchase order. The header shows <strong>Bill-to customer (mobile receipt)</strong> after the invoice account. <strong>Line details &gt; General</strong> shows the <strong>Blind receipt</strong> group with <strong>Blind receipt worker</strong> and <strong>Blind receipt added</strong>.</td>
+<td>Same as P3.</td>
+</tr>
+<tr>
+<td>P8</td>
+<td><strong>Approved vendor list key</strong></td>
+<td><strong>Procurement and sourcing &gt; Vendors &gt; Approved vendor list by vendor</strong> opens.</td>
+<td>The <strong>Approved vendor list</strong> configuration key (under <strong>Process Distribution</strong>) is off. Either turn it on or run the core tests with the <strong>Primary vendor</strong> item rule.</td>
+</tr>
+<tr>
+<td>P9</td>
+<td><strong>Legal entity and warehouse</strong></td>
+<td>Note the worker's default company and warehouse. All setup below goes in that company, and the warehouse is the one the device session runs in.</td>
+<td>Profiles, mappings and orders are per company; orders are created for the worker's current warehouse.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="test-data">3. Test data</h2>
+<p>Create the data below before you start. The IDs are suggestions; write your real values in the <strong>Your value</strong> column and use them wherever this test names the suggestion.</p>
+<h3 id="warehouse-and-pools">3.1 Warehouse and pools</h3>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Setup</th>
+<th>Your value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Warehouse <code>W</code></td>
+<td>The test warehouse. <strong>Blind PO receiving &gt; Enabled</strong> = Yes. A <strong>default receipt location</strong> that is license plate controlled. Put-away location directives and a purchase order put-away work template that work for it.</td>
+<td></td>
+</tr>
+<tr>
+<td>Pool <code>BLIND</code></td>
+<td><strong>Purchase pools</strong>: <em>Blind receipt orders</em>, used by the device-created profiles.</td>
+<td></td>
+</tr>
+<tr>
+<td>Pool <code>BLINDLEAD</code></td>
+<td><strong>Purchase pools</strong>: <em>Blind receipt orders (lead)</em>, used by the lead-created profile only.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="vendors-and-customers">3.2 Vendors and customers</h3>
+<p>Every vendor the device accepts needs at least one item the item rule allows, so give each one (except <code>V-NOITEMS</code>) an approved vendor list entry for <code>I-PLAIN</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Vendor</th>
+<th>Setup</th>
+<th>Bill-to customers (<strong>Vendor bill-to customers</strong>)</th>
+<th>Your value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>V1</code></td>
+<td>Main vendor. Approved vendor list entries for the items in 3.3. Primary vendor of <code>I-PLAIN</code>.</td>
+<td><code>C1</code> and <code>C2</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>V2</code></td>
+<td>Approved for <code>I-PLAIN</code>.</td>
+<td><code>C3</code> only</td>
+<td></td>
+</tr>
+<tr>
+<td><code>V3</code></td>
+<td>Approved for <code>I-PLAIN</code>.</td>
+<td>none</td>
+<td></td>
+</tr>
+<tr>
+<td><code>VCM</code></td>
+<td>Approved for <code>I-PLAIN</code>. <strong>Change management</strong> on (needs <strong>Activate change management</strong> and <strong>Allow override of settings per vendor</strong> in <strong>Procurement and sourcing parameters</strong>, and an active purchase order workflow). Only for 4.E step 7 and 4.F.</td>
+<td><code>C1</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>VHOLD</code></td>
+<td>Approved for <code>I-PLAIN</code>. <strong>On hold</strong> = <em>Purchase order</em> or <em>All</em>.</td>
+<td><code>C1</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>V-NOITEMS</code></td>
+<td>No approved vendor list entries, no items with it as primary vendor.</td>
+<td><code>C1</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>V-DEL</code></td>
+<td>Throwaway vendor with no transactions, for 4.K.</td>
+<td><code>C-DEL</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>C1</code>, <code>C2</code>, <code>C3</code></td>
+<td>Ordinary customers.</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><code>C-DEL</code></td>
+<td>Throwaway customer with no transactions, for 4.K.</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>If the client doesn't use change management, turning it on in <strong>Procurement and sourcing parameters</strong> affects every new purchase order in the company. Agree this with the client first, or skip 4.E step 7 and 4.F and mark them <em>Skipped</em> in the results.</p>
+<h3 id="items">3.3 Items</h3>
+<p>All items are warehouse-managed (storage dimension group uses warehouse management processes), have a unit sequence group with at least two units (for example <code>ea</code> and <code>box</code>) and a purchase unit, and have <strong>SMOKE</strong> in their product name so a search finds them all. Approved vendor list entries are for <code>V1</code> unless the table says otherwise.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Setup</th>
+<th>Your value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>I-PLAIN</code></td>
+<td>Plain item. Approved for every vendor in 3.2 except <code>V-NOITEMS</code>. Primary vendor <code>V1</code>. A barcode (<strong>Item - bar code</strong>) that carries a quantity, for example 6 <code>ea</code>.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-VARIANT</code></td>
+<td>Product master with two product dimensions (for example size and color), a few released variants. Approved for <code>V1</code>.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-BATCH</code></td>
+<td>Batch-tracked. Batch number group doesn't assign the number on receipt. One existing batch <code>EXISTB</code> for the item.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-SERIAL</code></td>
+<td>Serial-tracked, serial captured at receipt. Serial number group doesn't assign the number on receipt. One unit on hand with serial <code>SN-STOCK</code>.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-NOTAVL</code></td>
+<td>No approved vendor list entry for <code>V1</code>. Primary vendor blank or another vendor.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-EXPIRED</code></td>
+<td>Approved vendor list entry for <code>V1</code> that ended yesterday.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-FUTURE</code></td>
+<td>Approved vendor list entry for <code>V1</code> that starts tomorrow.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-STOPPED</code></td>
+<td>Approved for <code>V1</code>, <strong>Stopped</strong> for purchasing in the default order settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-NONWHS</code></td>
+<td>Not warehouse-managed. Approved for <code>V1</code>.</td>
+<td></td>
+</tr>
+<tr>
+<td><code>I-CW</code></td>
+<td>Catch weight item, warehouse-managed. Approved for <code>V1</code>.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="profiles">3.4 Profiles</h3>
+<p><strong>Warehouse management &gt; Setup &gt; Mobile device &gt; Blind receipt profiles</strong></p>
+<table>
+<thead>
+<tr>
+<th>Profile</th>
+<th>Order start</th>
+<th>Pool</th>
+<th>Approval handling</th>
+<th>Bill-to method</th>
+<th>Item rule</th>
+<th>Line pricing</th>
+<th>Refuse catch weight items</th>
+<th>Registration timing</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>P-CONF</code></td>
+<td>Created on the device</td>
+<td><code>BLIND</code></td>
+<td>Leave open for approval</td>
+<td>Fixed per vendor</td>
+<td>Approved vendor list</td>
+<td>Standard price search</td>
+<td>Yes</td>
+<td>At confirmation</td>
+</tr>
+<tr>
+<td><code>P-ENTRY</code></td>
+<td>Created on the device</td>
+<td><code>BLIND</code></td>
+<td>Skip change management</td>
+<td>Fixed per vendor</td>
+<td>Approved vendor list</td>
+<td>Zero price</td>
+<td>Yes</td>
+<td>During entry</td>
+</tr>
+<tr>
+<td><code>P-PALLET</code></td>
+<td>Created on the device</td>
+<td><code>BLIND</code></td>
+<td>Leave open for approval</td>
+<td>Fixed per vendor</td>
+<td>Approved vendor list</td>
+<td>Standard price search</td>
+<td>No</td>
+<td>At confirmation</td>
+</tr>
+<tr>
+<td><code>P-LEAD</code></td>
+<td>Created by the lead</td>
+<td><code>BLINDLEAD</code></td>
+<td>Leave open for approval</td>
+<td>None</td>
+<td>Approved vendor list</td>
+<td>Standard price search</td>
+<td>Yes</td>
+<td>At confirmation</td>
+</tr>
+</tbody>
+</table>
+<h3 id="mobile-device-menu-items">3.5 Mobile device menu items</h3>
+<p>All with <strong>Mode</strong> = <strong>Indirect</strong>, added to the worker's <strong>Mobile device menu</strong>. Give each a distinct <strong>Title</strong> so the device shows which one is open.</p>
+<table>
+<thead>
+<tr>
+<th>Menu item</th>
+<th>Work creation process</th>
+<th>Other setup</th>
+<th>Profile</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BR-CONF</code></td>
+<td>Blind PO receiving (license plate per line)</td>
+<td><strong>Work template</strong>: purchase order put-away template with a <strong>Print</strong> line for the license plate label</td>
+<td><code>P-CONF</code></td>
+</tr>
+<tr>
+<td><code>BR-ENTRY</code></td>
+<td>Blind PO receiving (license plate per line)</td>
+<td><strong>Work template</strong>: same as above</td>
+<td><code>P-ENTRY</code></td>
+</tr>
+<tr>
+<td><code>BR-PALLET</code></td>
+<td>Mixed license plate receiving</td>
+<td><strong>Source document line identification method</strong> = Blind PO receiving</td>
+<td><code>P-PALLET</code></td>
+</tr>
+<tr>
+<td><code>BR-LEAD</code></td>
+<td>Blind PO receiving (license plate per line)</td>
+<td><strong>Work template</strong>: same as above</td>
+<td><code>P-LEAD</code></td>
+</tr>
+</tbody>
+</table>
+<p>You also need the standard put-away menu item the client uses for purchase put-away, and <strong>License plate inquiry</strong> (or any menu item that scans a license plate) to check printed labels.</p>
+<h2 id="tests">4. Tests</h2>
+<p>Each step gives what to do and, after the arrow, what you should see. Unless a step says otherwise, a message shows at the top of the screen in red for an error and green for a success, and the screen keeps what you entered.</p>
+<h3 id="a-per-line-menu-item-registration-at-confirmation-br-conf">4.A Per-line menu item, registration at confirmation (<code>BR-CONF</code>)</h3>
+<p>Vendor and customer</p>
+<ol>
+<li>Open <code>BR-CONF</code>. → The menu item title, a <strong>Vendor</strong> field, and the buttons <strong>OK</strong>, <strong>Resume order</strong> and <strong>Cancel</strong>. The cursor is in <strong>Vendor</strong>.</li>
+<li>Type <code>XXXX</code> and press Enter. → <em>Vendor XXXX doesn't exist. Check the vendor account or contact a supervisor.</em> Still on the vendor screen.</li>
+<li>Enter <code>VHOLD</code>. → The standard on-hold message for the vendor. No order is created.</li>
+<li>Enter <code>V3</code>. → <em>No bill-to customer is set up for vendor V3. Contact a supervisor.</em></li>
+<li>Scan the <code>V1</code> barcode. → Customer screen: <strong>Vendor</strong> <code>V1</code> read-only, <em>Pick the bill-to customer for vendor V1.</em>, one line per customer (<code>C1 - &lt;name&gt;</code>, <code>C2 - &lt;name&gt;</code>), and a <strong>Bill-to customer</strong> combo box with <code>C1</code> preselected. Buttons <strong>OK</strong> (Enter), <strong>Back</strong>, <strong>Cancel</strong>.</li>
+<li>Select <strong>Back</strong>. → The vendor screen again.</li>
+<li>Enter <code>V1</code>, open the combo box, pick <code>C2</code>, select <strong>OK</strong>. → Green <em>Purchase order ... is created for vendor V1.</em> The screen shows <strong>Purchase order</strong> and <strong>Vendor</strong> read-only, an <strong>Item</strong> field, and <strong>OK</strong>, <strong>Change vendor</strong>, <strong>Cancel</strong>. Write down the order number (<code>PO-A0</code>).</li>
+<li>Select <strong>Change vendor</strong>. → The vendor screen. In the web client, <code>PO-A0</code> no longer exists.</li>
+<li>Enter <code>V2</code>. → No customer screen: the order is created at once (<code>C3</code> is the only customer). Write down the number (<code>PO-A1</code>).</li>
+<li>Select <strong>Change vendor</strong>, enter <code>V1</code>, leave <code>C1</code> preselected and press Enter. → New order created. Write down the number (<code>PO-A</code>). In the web client, <code>PO-A1</code> no longer exists either.</li>
+</ol>
+<p>Lines</p>
+<ol start="11">
+<li>Type <code>smoke</code> (part of the name, not an item number) and press Enter. → <em>Items matching smoke. Pick one.</em>, one line per allowed item (<code>&lt;item&gt; - &lt;name&gt;</code>), and an <strong>Item</strong> combo box with the first item preselected. The list holds <code>I-PLAIN</code>, <code>I-VARIANT</code>, <code>I-BATCH</code>, <code>I-SERIAL</code>, and not <code>I-NOTAVL</code>, <code>I-EXPIRED</code>, <code>I-FUTURE</code>, <code>I-STOPPED</code>, <code>I-NONWHS</code> or <code>I-CW</code>.</li>
+<li>Select <strong>Back</strong>. → The item screen. Type <code>smoke</code> again and pick <code>I-PLAIN</code> from the combo box (not the preselected entry if it isn't <code>I-PLAIN</code>), <strong>OK</strong>. → Quantity screen: order header, <strong>Item</strong> <code>I-PLAIN</code> read-only with its description, <strong>Quantity</strong>, a <strong>Unit</strong> combo box set to the purchase unit and listing the item's units, <strong>OK</strong>, <strong>Back</strong>.</li>
+<li>Enter quantity <code>0</code>, <strong>OK</strong>. → The standard &quot;quantity must be greater than zero&quot; message.</li>
+<li>Enter <code>5</code>, pick the other unit in <strong>Unit</strong>, <strong>OK</strong>. → Green <em>Line 1 is added: I-PLAIN, 5 <unit>.</em> The item screen now has <strong>Show list</strong> and <strong>Purchase order complete</strong>; <strong>Change vendor</strong> is gone.</li>
+<li>Scan the <code>I-PLAIN</code> barcode that carries a quantity. → Quantity screen with the barcode's quantity and unit filled in. <strong>OK</strong>. → <em>Line 2 is added: ...</em></li>
+<li>Scan <code>I-VARIANT</code>. → Product dimension screen with one field per dimension. Enter a combination that isn't released, <strong>OK</strong>. → <em>Item I-VARIANT has no product variant with these dimensions.</em> Enter a released one. → Quantity screen showing the dimensions read-only. Enter <code>3</code>, <strong>OK</strong>. → <em>Line 3 is added: ...</em></li>
+<li>Scan <code>I-NOTAVL</code>. → <em>Item I-NOTAVL isn't on the approved vendor list for vendor V1. Set it aside and ask a supervisor.</em> Still on the item screen, the <strong>Item</strong> field is empty.</li>
+<li>Add <code>I-PLAIN</code> quantity 1 as line 4.</li>
+</ol>
+<p>Show list</p>
+<ol start="19">
+<li>Select <strong>Show list</strong>. → <em>Lines of purchase order PO-A</em>, one line per order line (<code>Line 1: I-PLAIN &lt;name&gt;, 5 &lt;unit&gt;</code>; line 3 shows its dimensions on a second row), then <strong>Line to change</strong>, <strong>New quantity (0 removes the line)</strong>, <strong>OK</strong>, <strong>Back</strong>.
+<ul>
+<li>Line <code>1</code>, quantity <code>7</code>. → <em>Line 1 is now 7 <unit>.</em> The list shows the new quantity.</li>
+<li>Line <code>4</code>, quantity <code>0</code>. → <em>Line 4 is removed.</em> The line is gone from the list.</li>
+<li>Line <code>99</code>, quantity <code>1</code>. → <em>Line 99 isn't on purchase order PO-A.</em></li>
+<li>Leave <strong>Line to change</strong> empty, <strong>OK</strong>. → Back on the item screen.</li>
+</ul>
+</li>
+</ol>
+<p>Summary, Cancel and Resume</p>
+<ol start="20">
+<li>Select <strong>Purchase order complete</strong>. → <em>Check values, then confirm</em>, <em>Purchase order PO-A, vendor V1 <name></em>, <em>Bill-to customer C1 <name></em>, the three lines, and the buttons <strong>Confirm</strong>, <strong>Back</strong>, <strong>Cancel order</strong>.
+<ul>
+<li>Press the Enter key (not a button). → <strong>Back</strong> runs: you're on the item screen and the order isn't confirmed. Enter must never confirm an order.</li>
+</ul>
+</li>
+<li>Select <strong>Cancel</strong> (the app's cancel). → The main menu. Open <code>BR-CONF</code> again. → The vendor screen. Select <strong>Resume order</strong>. → <strong>Purchase order</strong> field with <strong>OK</strong>, <strong>Back</strong>, <strong>Cancel</strong>. Enter <code>PO-A</code>. → <em>Continuing purchase order PO-A.</em> and the item screen with <strong>Show list</strong> and <strong>Purchase order complete</strong>.</li>
+<li>In the web client, open <code>PO-A</code> before confirming. → Pool <code>BLIND</code>, warehouse <code>W</code>, <strong>Bill-to customer (mobile receipt)</strong> = <code>C1</code>, orderer = the worker, status <em>Open order</em>, approval status <em>Approved</em>, not confirmed. Each line has <strong>Blind receipt worker</strong> and <strong>Blind receipt added</strong> filled in and a price from the trade agreements (Standard price search). No line 4.</li>
+</ol>
+<p>Confirm, put-away and label</p>
+<ol start="23">
+<li><strong>Purchase order complete</strong> &gt; <strong>Confirm</strong>. → Green <em>Purchase order PO-A is confirmed and registered. Put the goods away from the work list.</em> Buttons <strong>New order</strong> (Enter) and <strong>Cancel</strong>.</li>
+<li>In the web client: <code>PO-A</code> is confirmed, its lines are registered, and <strong>All work</strong> shows open put-away work for each line, each on its own new license plate at the default receipt location.</li>
+<li>On the device, open the standard put-away menu item and put away one of the plates. → The put location comes from the location directives. At the <strong>Print</strong> line of the work template, the license plate label prints. (No printer: turn on <strong>Print label preview to work attachment</strong> in <strong>Warehouse management parameters</strong> before this step; the label then shows as an attachment on the work.)</li>
+<li>Scan the printed label's barcode in <strong>License plate inquiry</strong>. → The plate is found with the item and quantity.</li>
+<li>Back in <code>BR-CONF</code>, select <strong>New order</strong>. → The empty vendor screen.</li>
+</ol>
+<p>Cancel order</p>
+<ol start="28">
+<li>Create an order for <code>V1</code> with one <code>I-PLAIN</code> line. <strong>Purchase order complete</strong> &gt; <strong>Cancel order</strong>. → <em>Purchase order ... is cancelled.</em> and the vendor screen. In the web client the order no longer exists.</li>
+</ol>
+<h3 id="b-per-line-menu-item-registration-during-entry-br-entry">4.B Per-line menu item, registration during entry (<code>BR-ENTRY</code>)</h3>
+<ol>
+<li>Open <code>BR-ENTRY</code>, enter <code>V1</code>, pick <code>C2</code>. → Order created (<code>PO-B</code>).</li>
+<li>Add <code>I-PLAIN</code> quantity 2. → Green <em>Line 1 is added and registered on license plate ...</em>. Write down the plate.</li>
+<li>In the web client, before confirming: line 1 is registered and its put-away work is open on that plate. The line price is zero (Zero price).</li>
+<li><strong>Show list</strong>, line <code>1</code>, quantity <code>5</code>. → <em>Line 1 is registered or wasn't added on the device, so it can't be changed here. Contact a supervisor.</em> Same with quantity <code>0</code>.</li>
+<li>Add <code>I-VARIANT</code> quantity 1. → Registered on a second new plate.</li>
+<li><strong>Purchase order complete</strong> &gt; <strong>Confirm</strong>. → <em>Purchase order PO-B is confirmed.</em> (without &quot;and registered&quot;). <strong>New order</strong> is the Enter default.</li>
+<li>Put away the first plate with the standard put-away menu item. → As in 4.A steps 25 and 26.</li>
+<li>Optional correction check: with <strong>Unregister receipt when canceling work</strong> on in <strong>Warehouse management parameters</strong>, cancel the second plate's put-away work in the web client. → The receipt is unregistered and line 2 is deleted from <code>PO-B</code>.</li>
+</ol>
+<h3 id="c-batch-and-serial-numbers-on-per-line-menu-items">4.C Batch and serial numbers on per-line menu items</h3>
+<p>At confirmation (<code>BR-CONF</code>)</p>
+<ol>
+<li>New order for <code>V1</code>. Scan <code>I-BATCH</code>, quantity 10, <strong>OK</strong>. → Tracking screen: item, <strong>Quantity</strong> <code>10 &lt;unit&gt;</code> read-only, <strong>Batch number</strong>, <strong>OK</strong>, <strong>Back</strong>.</li>
+<li><strong>OK</strong> with <strong>Batch number</strong> empty. → <em>Enter the batch number.</em></li>
+<li>Enter a new batch <code>NEWB1</code>. → <em>Line 1 is added: ...</em> In the web client, batch <code>NEWB1</code> exists for <code>I-BATCH</code> and line 1 carries it.</li>
+<li>Add <code>I-BATCH</code> quantity 5 with existing batch <code>EXISTB</code>. → Line 2 added.</li>
+<li>Add <code>I-BATCH</code> quantity 2 with new batch <code>NEWB2</code>. → Line 3 added.</li>
+<li><strong>Show list</strong>: line <code>1</code>, quantity <code>0</code>. → <em>Line 1 is removed.</em> In the web client, batch <code>NEWB1</code> is deleted.</li>
+<li><strong>Show list</strong>: line <code>2</code>, quantity <code>0</code>. → <em>Line 2 is removed.</em> Batch <code>EXISTB</code> still exists.</li>
+<li><strong>Purchase order complete</strong> &gt; <strong>Cancel order</strong>. → Order cancelled. Batch <code>NEWB2</code> is deleted.</li>
+<li>New order for <code>V1</code>. Scan <code>I-SERIAL</code>, quantity 2. → <em>Item I-SERIAL has serial numbers. Receive one unit per line.</em></li>
+<li>Quantity 1. → Tracking screen with <strong>Serial number</strong>. <strong>OK</strong> empty. → <em>Enter the serial number.</em></li>
+<li>Enter <code>SN-STOCK</code>. → <em>Serial number SN-STOCK of item I-SERIAL is already in inventory or entered on another line.</em></li>
+<li>Enter <code>SN-NEW1</code>. → Line added.</li>
+<li>Add <code>I-SERIAL</code> again with <code>SN-NEW1</code>. → The same &quot;already in inventory or on another line&quot; message. Enter <code>SN-NEW2</code>. → Line added.</li>
+<li><strong>Show list</strong>: the <code>SN-NEW1</code> line, quantity <code>2</code>. → <em>Item I-SERIAL has serial numbers. Receive one unit per line.</em></li>
+<li>Add <code>I-BATCH</code> with new batch <code>NEWB3</code>. <strong>Confirm</strong>. → Confirmed and registered. In the web client each plate holds its line with the batch or serial number entered.</li>
+</ol>
+<p>During entry (<code>BR-ENTRY</code>)</p>
+<ol start="16">
+<li>New order for <code>V1</code>. Add <code>I-BATCH</code> with new batch <code>NEWB4</code>. → <em>Line 1 is added and registered on license plate ...</em>. The plate holds <code>NEWB4</code>.</li>
+<li><strong>Show list</strong>, line <code>1</code>, quantity <code>0</code>. → <em>Line 1 is registered or wasn't added on the device, so it can't be changed here. Contact a supervisor.</em> (Lines register at once during entry, so batch clean-up on removal doesn't apply here.)</li>
+<li>Add <code>I-SERIAL</code> with <code>SN-NEW2</code> (registered in step 15). → The &quot;already in inventory or on another line&quot; message. Enter <code>SN-NEW3</code>. → Registered on its own plate.</li>
+<li><strong>Confirm</strong>. → <em>Purchase order ... is confirmed.</em></li>
+</ol>
+<h3 id="d-pallet-menu-item-orders-created-on-the-device-br-pallet">4.D Pallet menu item, orders created on the device (<code>BR-PALLET</code>)</h3>
+<ol>
+<li>Open <code>BR-PALLET</code>. → The standard license plate prompt.</li>
+<li>Scan a new plate <code>LP-1</code>. → Vendor screen: the plate in the header, <strong>Vendor</strong>, <strong>OK</strong>, <strong>Resume order</strong>, <strong>Cancel</strong>.</li>
+<li>Enter <code>V1</code>, pick <code>C1</code>. → <em>Purchase order ... is created for vendor V1.</em> (<code>PO-D</code>) and the item prompt with the plate and the order. <strong>Change vendor</strong> shows; the standard button that changes the purchase order doesn't.</li>
+<li>Type <code>smoke</code>. → The item list as in 4.A step 11. Pick <code>I-PLAIN</code>. → Quantity screen with the plate, order, item and description, <strong>Quantity</strong>, the unit and <strong>OK</strong>. Enter 4, <strong>OK</strong>. → Back on the item prompt for the next item, now with <strong>Purchase order complete</strong> and without <strong>Change vendor</strong>.</li>
+<li>Add <code>I-VARIANT</code> with its dimensions, quantity 2.</li>
+<li>Scan <code>I-NOTAVL</code>. → <em>Item I-NOTAVL isn't on the approved vendor list for vendor V1. Set it aside and ask a supervisor.</em></li>
+<li>Use the pallet's list button and modify the <code>I-PLAIN</code> line to 6. → In the web client the <code>PO-D</code> line for <code>I-PLAIN</code> is now 6.</li>
+<li>Select <strong>LP Complete</strong>. → <em>The license plate is complete. Continuing purchase order PO-D.</em> and the prompt for the next plate, with the order shown and <strong>Purchase order complete</strong>. (If the menu item runs put-away right after the plate, the put-away screens come first and this message after them.) In the web client, <code>LP-1</code> is registered with put-away work.</li>
+<li>Scan <code>LP-2</code>, add <code>I-PLAIN</code> quantity 1 to <code>PO-D</code>.</li>
+<li><strong>Purchase order complete</strong>. → The summary lists the lines of both plates. Select <strong>Cancel order</strong>. → <em>Purchase order PO-D still has items on license plate LP-2. Set their quantity to 0 with Show list first.</em></li>
+<li>Select <strong>Confirm</strong>. → <em>Purchase order PO-D is confirmed.</em> and the vendor screen, still on <code>LP-2</code>.</li>
+<li>Enter <code>V2</code>. → Order <code>PO-E</code> created for <code>C3</code>. Add <code>I-PLAIN</code> quantity 2 on <code>LP-2</code>.</li>
+<li><strong>LP Complete</strong>. → The device returns to the vendor screen (the plate held two orders), not to an order.</li>
+<li>In the web client, <code>LP-2</code>'s put-away work holds lines of <code>PO-D</code> and <code>PO-E</code>. <code>PO-D</code> is confirmed, <code>PO-E</code> isn't.</li>
+<li><strong>Resume order</strong>, <code>PO-E</code>. → <em>Continuing purchase order PO-E.</em> <strong>Purchase order complete</strong> &gt; <strong>Confirm</strong>.</li>
+<li>Serial on a pallet: new plate <code>LP-3</code>, new order for <code>V1</code>, scan <code>I-SERIAL</code>. At the serial number, enter <code>SN-STOCK</code>. → <em>Serial number SN-STOCK of item I-SERIAL is already in inventory or entered on another line.</em> Enter <code>SN-NEW3</code> (registered in 4.C). → Same message. Enter <code>SN-P1</code>. → Accepted.</li>
+<li>Add <code>I-SERIAL</code> again on <code>LP-3</code> with <code>SN-P1</code>. → Same message (it is on the open plate). Enter <code>SN-P2</code>. → Accepted.</li>
+<li>Batch on a pallet: add <code>I-BATCH</code> with a new batch <code>NEWB5</code>. → Accepted (a new batch doesn't have to exist).</li>
+<li><strong>LP Complete</strong>, then <strong>Purchase order complete</strong> &gt; <strong>Confirm</strong>. Put away <code>LP-1</code> with the standard put-away menu item. → Normal put-away.</li>
+</ol>
+<h3 id="e-lead-created-menu-item-br-lead">4.E Lead-created menu item (<code>BR-LEAD</code>)</h3>
+<ol>
+<li>In the web client, as the lead, create a purchase order for <code>V1</code>, warehouse <code>W</code>, pool <code>BLINDLEAD</code>, with no lines (<code>PO-L</code>).</li>
+<li>Open <code>BR-LEAD</code>. → <strong>Purchase order</strong> field, <strong>OK</strong>, <strong>Cancel</strong>. No vendor screen and no <strong>Resume order</strong>.</li>
+<li>Enter <code>NOPE</code>. → <em>Purchase order NOPE doesn't exist. Ask the lead for the order number.</em></li>
+<li>Enter <code>PO-A</code> (pool <code>BLIND</code>). → <em>Purchase order PO-A isn't a blind receipt order. Ask the lead.</em> Enter an order for another warehouse in pool <code>BLINDLEAD</code>. → <em>Purchase order ... is for warehouse ..., not warehouse W. Ask the lead.</em></li>
+<li>Enter <code>PO-L</code>. → <em>Continuing purchase order PO-L.</em> and the item screen, without <strong>Change vendor</strong>.</li>
+<li>Add <code>I-PLAIN</code> quantity 3. <strong>Purchase order complete</strong>. → The summary has no bill-to customer line. <strong>Confirm</strong>. → Confirmed and registered. <strong>New order</strong>. → The <strong>Purchase order</strong> field again.</li>
+<li>Change management: as the lead, create <code>PO-LCM</code> for <code>VCM</code> in <code>BLINDLEAD</code>. Enter it on the device. → <em>Purchase order PO-LCM is under change management, so it can't be received blind. Ask the lead to create it for a vendor without change management.</em> The order number is asked for again; the order is unchanged. Repeat after approving <code>PO-LCM</code> in the web client. → The same message. Repeat both on <code>BR-PALLET</code> if it uses a lead-created profile.</li>
+</ol>
+<h3 id="f-approval-handling-vendor-vcm-with-change-management">4.F Approval handling (vendor <code>VCM</code> with change management)</h3>
+<ol>
+<li><code>BR-CONF</code> (<code>P-CONF</code>, <strong>Leave open for approval</strong>): enter <code>VCM</code>, pick or accept the customer. → Order created (<code>PO-F</code>). Add <code>I-PLAIN</code> quantity 1.</li>
+<li><strong>Purchase order complete</strong> &gt; <strong>Confirm</strong>. → <em>Purchase order PO-F must be approved through change management before it can be confirmed. The order stays open. Contact a supervisor.</em> Still on the summary.</li>
+<li>In the web client, <code>PO-F</code> has change management on and approval status <em>Draft</em>. Submit it to the workflow and approve it.</li>
+<li>On the device, <strong>Resume order</strong> <code>PO-F</code> &gt; <strong>Purchase order complete</strong> &gt; <strong>Confirm</strong>. → Confirmed and registered.</li>
+<li>Edit <code>P-ENTRY</code>: <strong>Approval handling</strong> = <strong>Leave open for approval</strong>, save. → Warning <em>Profile P-ENTRY leaves orders under change management in Draft. Lines of a Draft order can't be received during entry until the order is approved. Choose Skip change management if workers receive while entering lines.</em></li>
+<li><code>BR-ENTRY</code>: enter <code>VCM</code>, add <code>I-PLAIN</code>. → <em>Purchase order ... can't be received while its approval status is Draft. Ask the lead.</em> The line isn't added (check in the web client).</li>
+<li>Set <code>P-ENTRY</code> back to <strong>Skip change management</strong>. On the device, select <strong>Cancel</strong>, open <code>BR-ENTRY</code> again and enter <code>VCM</code>. → Order created. In the web client its header has change management off and approval status <em>Approved</em>.</li>
+<li>Add <code>I-PLAIN</code>. → Registered on a new plate. <strong>Confirm</strong>. → Confirmed.</li>
+</ol>
+<h3 id="g-item-rules">4.G Item rules</h3>
+<p>Edit <code>P-CONF</code> between the parts below and start a new order on the device after each change.</p>
+<p>Approved vendor list (as configured)</p>
+<ol>
+<li>Order for <code>V1</code>: <code>I-PLAIN</code> is accepted; <code>I-NOTAVL</code>, <code>I-EXPIRED</code> and <code>I-FUTURE</code> are each refused with <em>Item ... isn't on the approved vendor list for vendor V1. Set it aside and ask a supervisor.</em></li>
+<li><code>I-STOPPED</code>. → <em>Item I-STOPPED is stopped for purchasing. Set it aside and ask a supervisor.</em> <code>I-NONWHS</code>. → <em>Item I-NONWHS doesn't use warehouse management processes. Set it aside and ask a supervisor.</em></li>
+<li>Enter vendor <code>V-NOITEMS</code>. → <em>Vendor V-NOITEMS has no items it's approved to supply. Contact a supervisor.</em></li>
+</ol>
+<p>Primary vendor</p>
+<ol start="4">
+<li>Set <strong>Item rule</strong> = <strong>Primary vendor</strong>. Order for <code>V1</code>: <code>I-PLAIN</code> is accepted. <code>I-NOTAVL</code>. → <em>Item I-NOTAVL doesn't belong to vendor V1, the vendor on this order. Set it aside and ask the lead.</em> The <code>smoke</code> search lists only items whose primary vendor is <code>V1</code>.</li>
+</ol>
+<p>Any item</p>
+<ol start="5">
+<li>Set <strong>Item rule</strong> = <strong>Any item</strong>. Order for <code>V1</code>: <code>I-NOTAVL</code> and <code>I-EXPIRED</code> are accepted; <code>I-STOPPED</code> and <code>I-NONWHS</code> are still refused as in step 2. Vendor <code>V-NOITEMS</code> is now accepted.</li>
+<li>Set <strong>Item rule</strong> back to <strong>Approved vendor list</strong>.</li>
+</ol>
+<h3 id="h-approved-vendor-list-configuration-key-off-optional-destructive">4.H Approved vendor list configuration key off (optional, destructive)</h3>
+<p>This switches a configuration key, which needs maintenance mode and affects the whole environment. Agree it with the client, run it last, and switch the key back on before you hand the environment back.</p>
+<ol>
+<li>Leave an unconfirmed <code>BR-CONF</code> order with one line open (<code>PO-H</code>).</li>
+<li>Put the environment in maintenance mode (Lifecycle Services or the Power Platform admin center). Open the configuration keys form under <strong>System administration &gt; Setup</strong>, clear <strong>Process Distribution &gt; Approved vendor list</strong>, save, and end maintenance mode.</li>
+<li>Device, <code>BR-CONF</code>: enter <code>V1</code>. → <em>Blind receipt profile P-CONF uses the approved vendor list item rule, but the approved vendor list is turned off. Contact a supervisor.</em></li>
+<li><strong>Resume order</strong> <code>PO-H</code>, scan <code>I-PLAIN</code>. → The same setup message.</li>
+<li>Web client: open <code>P-CONF</code> and save it. → <em>Profile P-CONF can't use the Approved vendor list item rule because the Approved vendor list configuration key (under Process Distribution) is off. Turn the configuration key on, or choose another item rule.</em></li>
+<li>Create a new profile. → <strong>Item rule</strong> starts at <strong>Primary vendor</strong>. Discard it.</li>
+<li>Switch the key back on the same way. Run 4.A steps 7, 14 and 23 once more. → They pass.</li>
+</ol>
+<h3 id="i-bill-to-methods">4.I Bill-to methods</h3>
+<ol>
+<li><strong>Fixed per vendor</strong> with several, one and no customers is covered by 4.A steps 4, 5, 7 and 9.</li>
+<li>Put <code>C2</code> on hold with <strong>All</strong>. Order for <code>V1</code>. → No customer screen; the order is created for <code>C1</code>. Take <code>C2</code> off hold.</li>
+<li>Set <code>P-CONF</code> <strong>Bill-to method</strong> = <strong>None</strong>. Order for <code>V3</code>. → Created without a customer screen. The summary has no bill-to customer line, and the order header's <strong>Bill-to customer (mobile receipt)</strong> is empty.</li>
+<li>Set <strong>Bill-to method</strong> = <strong>Line of business</strong> and save. → Warning <em>Bill-to method Line of business isn't available. Orders can't be created on the device with profile P-CONF until an extension provides the method or you pick another one.</em></li>
+<li>Device: enter <code>V1</code>. → <em>The bill-to method of blind receipt profile P-CONF isn't available. Contact a supervisor.</em></li>
+<li>Set <strong>Bill-to method</strong> back to <strong>Fixed per vendor</strong>.</li>
+</ol>
+<h3 id="j-catch-weight">4.J Catch weight</h3>
+<ol>
+<li><code>BR-CONF</code> (<strong>Refuse catch weight items</strong> = Yes): scan <code>I-CW</code>. → <em>Item I-CW is a catch weight item. Blind PO receiving can't receive it. Ask the lead.</em> It isn't in the <code>smoke</code> list.</li>
+<li>Set <code>P-CONF</code> <strong>Refuse catch weight items</strong> = No. Scan <code>I-CW</code>. → <em>Item I-CW is a catch weight item. Receive it with a mixed license plate menu item.</em> Set it back to Yes.</li>
+<li><code>BR-PALLET</code> (<code>P-PALLET</code>, No): add <code>I-CW</code>. → The quantity screen also asks for the weight. Enter it, <strong>OK</strong>, <strong>LP Complete</strong>. → Registered with the weight.</li>
+<li>Set <code>P-PALLET</code> <strong>Refuse catch weight items</strong> = Yes. Scan <code>I-CW</code> on a new order. → <em>Item I-CW is a catch weight item. Blind PO receiving can't receive it. Ask the lead.</em> Set it back to No.</li>
+</ol>
+<h3 id="k-delete-protection-and-setup-errors">4.K Delete protection and setup errors</h3>
+<ol>
+<li>Delete customer <code>C-DEL</code> in <strong>All customers</strong>. → Refused; the message names <strong>Vendor bill-to customers</strong>. Delete vendor <code>V-DEL</code>. → Refused the same way.</li>
+<li>Remove the <code>V-DEL</code>/<code>C-DEL</code> line in <strong>Vendor bill-to customers</strong>. Delete both again. → Deleted.</li>
+<li>Delete profile <code>P-CONF</code>. → <em>Blind receipt profile P-CONF is used by mobile device menu item BR-CONF. Remove it from the menu item before you delete the profile.</em></li>
+<li>Copy <code>BR-CONF</code> to <code>BR-NOPROFILE</code> without a profile and add it to the worker's menu. Open it. → <em>Mobile device menu item BR-NOPROFILE has no blind receipt profile. Ask a supervisor to set the profile on the menu item.</em> Remove the copy.</li>
+<li>Turn <strong>Blind PO receiving &gt; Enabled</strong> off on <code>W</code>. <code>BR-CONF</code>, enter <code>V1</code>. → <em>Blind PO receiving isn't enabled for warehouse W.</em> Turn it back on.</li>
+</ol>
+<h3 id="l-nightly-posting-optional">4.L Nightly posting (optional)</h3>
+<ol>
+<li>Make sure there is at least one confirmed order with registered lines (<code>PO-A</code>), one unconfirmed device-created order with a registered line (from 4.B, if you didn't confirm one; otherwise create one on <code>BR-ENTRY</code> and leave it unconfirmed) and one lead order (<code>PO-L</code>).</li>
+<li>Run <strong>Warehouse management &gt; Periodic tasks &gt; Post blind receipts</strong> once (in batch, or directly).</li>
+<li>→ <code>PO-A</code> and <code>PO-L</code> have product receipts numbered <code>PO-A-1</code> and <code>PO-L-1</code> for the registered quantity. The unconfirmed device-created order isn't posted. The run ends with <em>Blind receipt posting: X orders posted, Y failed, Z unregistered lines deleted.</em></li>
+<li>Run it again. → Nothing is posted twice.</li>
+<li>Schedule it with a nightly recurrence if the client wants it.</li>
+</ol>
+<h3 id="m-labels-at-receipt-on-pallet-menu-items">4.M Labels at receipt on pallet menu items</h3>
+<ol>
+<li>In <strong>Document routing</strong>, add a rule for the license plate label on purchase order receipts, restricted to menu item <code>BR-PALLET</code>, with a printer.</li>
+<li><code>BR-PALLET</code>: new plate, new order for <code>V1</code>, one <code>I-PLAIN</code> line, <strong>LP Complete</strong>. → The license plate label prints when the plate is completed.</li>
+<li>Scan the label in <strong>License plate inquiry</strong>. → The plate is found.</li>
+<li>Confirm the order.</li>
+</ol>
+<h2 id="results-and-sign-off">5. Results and sign-off</h2>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Area</th>
+<th>Result (Pass / Fail / Skipped)</th>
+<th>Notes, defect number</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P1–P9</td>
+<td>Pre-flight checks</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.A</td>
+<td>Per-line at confirmation: vendor, customer combo, item list, quantity and unit, Show list, summary, Enter key, Resume, confirm, put-away, label</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.B</td>
+<td>Per-line during entry</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.C</td>
+<td>Batch and serial on per-line, both timings; batch clean-up; duplicate serial</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.D</td>
+<td>Pallet: plates, LP Complete return, two orders on one plate, serial and batch</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.E</td>
+<td>Lead-created orders, refusal under change management</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.F</td>
+<td>Approval handling</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.G</td>
+<td>Item rules</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.H</td>
+<td>Approved vendor list key off (optional)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.I</td>
+<td>Bill-to methods</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.J</td>
+<td>Catch weight</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.K</td>
+<td>Delete protection and setup errors</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.L</td>
+<td>Nightly posting (optional)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>4.M</td>
+<td>Labels at receipt on pallets</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Environment URL</td>
+<td></td>
+</tr>
+<tr>
+<td>Package / model version</td>
+<td></td>
+</tr>
+<tr>
+<td>Mobile app version and device model</td>
+<td></td>
+</tr>
+<tr>
+<td>Tested by, date</td>
+<td></td>
+</tr>
+<tr>
+<td>Accepted by (client), date</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="troubleshooting">6. Troubleshooting</h2>
+<table>
+<thead>
+<tr>
+<th>Symptom</th>
+<th>Likely cause</th>
+<th>Fix</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Device or forms show <code>@AAXBlindReceiving:...</code> instead of text</td>
+<td>AOS not restarted after deployment</td>
+<td>Restart the AOS (P3).</td>
+</tr>
+<tr>
+<td><strong>Blind receipt profiles</strong> or <strong>Vendor bill-to customers</strong> missing from the menu</td>
+<td>Model not deployed, or the user lacks <strong>Maintain blind receipt setup</strong></td>
+<td>P1, P4.</td>
+</tr>
+<tr>
+<td><em>Mobile device menu item ... has no blind receipt profile.</em></td>
+<td><strong>Blind receipt profile</strong> is empty on the menu item</td>
+<td>Set it (3.5).</td>
+</tr>
+<tr>
+<td><em>Blind PO receiving isn't enabled for warehouse ...</em></td>
+<td>Warehouse setting off, or the worker's session runs in another warehouse</td>
+<td>Turn on <strong>Enabled</strong> on that warehouse, or check the worker's default warehouse (P9).</td>
+</tr>
+<tr>
+<td><em>Vendor ... has no items it's approved to supply.</em> for a vendor that should work</td>
+<td>No approved vendor list entry effective today, or every listed item is stopped, not warehouse-managed or catch weight with refusal on</td>
+<td>Check the entries' dates and the items (3.3).</td>
+</tr>
+<tr>
+<td><em>No bill-to customer is set up for vendor ...</em> though a mapping exists</td>
+<td>The mapped customer is on hold with <strong>All</strong></td>
+<td>Take the customer off hold or map another one.</td>
+</tr>
+<tr>
+<td>An expected item is missing from the item list</td>
+<td>Not allowed by the item rule, entry dates, stopped, not warehouse-managed, catch weight refused, name not in the worker's, the company's or the system language, or more than 20 matches</td>
+<td>Type a longer search text, or check the item.</td>
+</tr>
+<tr>
+<td>The customer or item combo box always uses the first entry</td>
+<td>The app didn't send the choice back</td>
+<td>Record the app version and device model; report it as a defect.</td>
+</tr>
+<tr>
+<td>Unit combo box empty, or a unit error on <strong>OK</strong></td>
+<td>The item has no unit sequence group, or the unit isn't in it</td>
+<td>Fix the item's warehouse unit sequence group.</td>
+</tr>
+<tr>
+<td>Enter on the summary confirms the order</td>
+<td><strong>Back</strong> should be the Enter default</td>
+<td>Defect: report with a screenshot.</td>
+</tr>
+<tr>
+<td>Confirm shows <em>... must be approved through change management ...</em></td>
+<td>Change management applies and the profile leaves orders open</td>
+<td>Approve the order (4.F) or use <strong>Skip change management</strong>.</td>
+</tr>
+<tr>
+<td>Confirm shows another error and the order stays open</td>
+<td>The standard confirmation failed (for example a missing price, dimension or posting setup)</td>
+<td>Fix it in the web client; the worker resumes and confirms again.</td>
+</tr>
+<tr>
+<td><em>Warehouse ... has no default receipt location.</em> / <em>isn't license plate controlled</em></td>
+<td>Warehouse receipt location setup</td>
+<td>Set a license plate controlled default receipt location.</td>
+</tr>
+<tr>
+<td>Order confirmed but no put-away work</td>
+<td>No <strong>Work template</strong> on a per-line menu item, or the template or location directives don't match</td>
+<td>Set the template (3.5) and check its query and the directives. Then <strong>Retry registration</strong> on the device.</td>
+</tr>
+<tr>
+<td>No label printed at put-away</td>
+<td>No <strong>Print</strong> line on the work template, or no printer routed</td>
+<td>Add the line and routing. Feature B capture can stand in for a printer.</td>
+</tr>
+<tr>
+<td>No label printed at <strong>LP Complete</strong> on a pallet</td>
+<td>No document routing rule for the menu item</td>
+<td>4.M step 1.</td>
+</tr>
+<tr>
+<td>After <strong>LP Complete</strong> the device goes to the vendor screen, not back to the order</td>
+<td>Expected when the plate held several orders, the order is already confirmed, or the profile is lead-created</td>
+<td>Use <strong>Resume order</strong>.</td>
+</tr>
+<tr>
+<td>An empty order stays after <strong>Change vendor</strong></td>
+<td><strong>Change vendor</strong> deletes the order only while it has no lines; the device shows the reason when it can't</td>
+<td>Check the order's lines in the web client; delete it there if it's really empty.</td>
+</tr>
+<tr>
+<td>A serial number is refused that isn't in stock</td>
+<td>It's on another line of the same order or on the open plate, or registered on another order</td>
+<td>Scan the right serial number.</td>
+</tr>
+<tr>
+<td>A new batch is still there after the line was removed or the order cancelled</td>
+<td>The batch existed before, is used elsewhere, or the line was registered</td>
+<td>Expected; otherwise report it with the batch number and order.</td>
+</tr>
+<tr>
+<td><em>Blind receipt profile ... uses the approved vendor list item rule, but the approved vendor list is turned off.</em></td>
+<td>Configuration key off</td>
+<td>Turn it on, or change the profile's item rule.</td>
+</tr>
+<tr>
+<td><strong>Post blind receipts</strong> posts nothing for an order</td>
+<td>Device-created order not confirmed, or nothing registered</td>
+<td>Confirm the order; check the batch log for failures.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-to-include-in-a-failure-report">7. What to include in a failure report</h2>
+<ul>
+<li>Environment URL, legal entity, the worker's warehouse, and the deployed package version.</li>
+<li>The <strong>Menu item name</strong>, its work creation process, and a screenshot of its profile.</li>
+<li>The step number from this test, what you did, and what the device showed (photo or screenshot of the whole screen, including the buttons).</li>
+<li>The purchase order number, and screenshots of its header and lines in the web client.</li>
+<li>For combo box or Enter key problems: the mobile app version and the device model.</li>
+</ul>
+
+</body>
+</html>

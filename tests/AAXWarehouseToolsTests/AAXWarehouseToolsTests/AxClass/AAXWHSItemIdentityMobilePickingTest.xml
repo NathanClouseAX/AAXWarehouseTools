@@ -1,0 +1,421 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityMobilePickingTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Drives sales picking end to end through the mobile framework and checks the identity line on the
+/// pick and put screens: the customer's number with the menu item caption, a variant with its
+/// dimension summary, the fallback, and that the line is absent when the feature is off or the menu
+/// item is not configured. Movement by template, which reaches the same screen builders but is not a
+/// listed flow, shows no line. The flow always completes.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityMobilePickingTest extends AAXWHSItemIdentityTestBase
+{
+    #WHSRF
+
+    private const AAXWHSItemIdentityProfileId ProfileId = 'AAXIDPICK';
+    private const Qty                         OnHandQty = 10;
+    private const Qty                         PickQty   = 2;
+    private const int                         MaxSteps  = 8;
+
+    private InventLocation     warehouse;
+    private WMSLocation        location;
+    private WHSRFMenuItemTable pickMenuItem;
+    private str                screensSeen;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a warehouse that can release sales orders, the sales picking menu item on the default
+    /// menu, and a profile with the external item number then the item number.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        ttsbegin;
+
+        warehouse    = whs.warehouses().whs();
+        location     = whs.locations(warehouse).bulk();
+        pickMenuItem = rf.menuItems().salesOrderPicking();
+        rf.menus().default().addMenuItem(pickMenuItem);
+
+        sales.salesOrders().ensureCanCreate();
+        sales.salesOrders().ensureCanReleaseToWarehouse(warehouse);
+        whs.waveTemplates().default(warehouse);
+
+        ttscommit;
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::VariantProductName, NoYes::Yes);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>releasedOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Puts an item on hand, creates a sales order line for it, reserves it and releases the order to
+    /// the warehouse.
+    /// </summary>
+    /// <param name = "_item">The item.</param>
+    /// <param name = "_productDims">The product dimension records of the line; none for a plain item.</param>
+    /// <returns>The sales order.</returns>
+    private AtlEntitySalesOrder releasedOrder(InventTable _item, container _productDims = conNull())
+    {
+        ttsbegin;
+
+        onHand.adjust().forItem(_item).forInventDims([warehouse, location] + _productDims).addOnHandQty(OnHandQty);
+
+        AtlEntitySalesOrder salesOrder = sales.salesOrders().createDefault();
+        salesOrder.addLine()
+            .setItem(_item)
+            .setQuantity(PickQty)
+            .setPrice(10)
+            .setInventDims([warehouse] + _productDims)
+            .save()
+            .reserve()
+            .execute();
+
+        salesOrder.releaseToWarehouse();
+
+        ttscommit;
+
+        return salesOrder;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerOf</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the customer account of a sales order.
+    /// </summary>
+    /// <param name = "_salesOrder">The sales order.</param>
+    /// <returns>The customer account.</returns>
+    private CustAccount customerOf(AtlEntitySalesOrder _salesOrder)
+    {
+        return SalesTable::find(_salesOrder.parmSalesId()).CustAccount;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>startPicking</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Logs in, opens sales picking and enters the work of an order, which shows the first pick screen.
+    /// </summary>
+    /// <param name = "_salesOrder">The sales order.</param>
+    /// <returns>The picking driver on the first pick screen.</returns>
+    private AtlWHSWorkExecuteExistingWork startPicking(AtlEntitySalesOrder _salesOrder)
+    {
+        AtlWHSWorkExecuteExistingWork picking = rf.login(whs.workUsers().default(warehouse)).salesOrderPicking(pickMenuItem);
+
+        picking.setWork(_salesOrder.work().singleEntity());
+
+        return picking;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>screen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the current screen of the picking driver and remembers it for failure messages.
+    /// </summary>
+    /// <param name = "_picking">The picking driver.</param>
+    /// <returns>The screen reader.</returns>
+    private AAXWHSItemIdentityTestScreen screen(AtlWHSWorkExecuteExistingWork _picking)
+    {
+        AAXWHSItemIdentityTestScreen screen = AAXWHSItemIdentityTestScreen::construct(_picking.stateContainer());
+
+        screensSeen += '\n' + screen.screenText();
+
+        return screen;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>completeWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Confirms screen after screen until the work completes, checking that every pick and put screen
+    /// on the way shows the expected identity line.
+    /// </summary>
+    /// <param name = "_picking">The picking driver on the first pick screen.</param>
+    /// <param name = "_label">The expected caption; empty when no line is expected.</param>
+    /// <param name = "_value">The expected value.</param>
+    /// <returns>The number of screens that showed the line.</returns>
+    private int completeWork(AtlWHSWorkExecuteExistingWork _picking, str _label, str _value)
+    {
+        int screensWithLine;
+
+        for (int step = 1; step <= MaxSteps && !_picking.workCompleted(); step++)
+        {
+            AAXWHSItemIdentityTestScreen screen = this.screen(_picking);
+
+            if (_label)
+            {
+                this.assertEquals(1, screen.identityCount(), 'Every pick and put screen should show the line once:' + screensSeen);
+                this.assertEquals(_label, screen.identityLabel(), 'Unexpected caption:' + screensSeen);
+                this.assertEquals(_value, screen.identityValue(), 'Unexpected value:' + screensSeen);
+                this.assertTrue(screen.identityIsReadOnly(), 'The line should be a read-only text:' + screensSeen);
+                screensWithLine++;
+            }
+            else
+            {
+                this.assertFalse(screen.hasIdentityLine(), 'No screen should show the line:' + screensSeen);
+            }
+
+            // The first pick asks for a target license plate
+            if (screen.hasControl(#TargetLicensePlateId) && !_picking.parmTargetLicensePlateControl().parmText())
+            {
+                _picking.setTargetLicensePlate(whs.licensePlates().create());
+            }
+            else
+            {
+                _picking.submit();
+            }
+        }
+
+        this.assertTrue(_picking.workCompleted(), 'The work should complete with the line on the screens:' + screensSeen);
+
+        return screensWithLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerNumber_PickAndPutScreens_ShowLineWithOverride</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The customer's number shows with the menu item's caption on the pick screen, which carries the
+    /// target license plate prompt, and on the put screens, and the work completes.
+    /// </summary>
+    [SysTestMethod]
+    public void customerNumber_PickAndPutScreens_ShowLineWithOverride()
+    {
+        // Given
+        InventTable         inventTable = this.plainItem();
+        AtlEntitySalesOrder salesOrder  = this.releasedOrder(inventTable);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, this.customerOf(salesOrder), inventTable.ItemId, '', 'CR-PICK-1');
+        this.createSetting(pickMenuItem.MenuItemName, ProfileId, 'Customer item');
+
+        // When
+        AtlWHSWorkExecuteExistingWork picking = this.startPicking(salesOrder);
+        AAXWHSItemIdentityTestScreen  first   = this.screen(picking);
+
+        // Then
+        this.assertTrue(first.hasControl(#TargetLicensePlateId), 'The first screen should be the pick with the target license plate prompt:' + screensSeen);
+        this.assertTrue(this.completeWork(picking, 'Customer item', 'CR-PICK-1') >= 2, 'The pick and the put screens should show the line:' + screensSeen);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variant_PickScreen_ShowsVariantNameWithSummary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// For a customer without a number, a picked variant shows its name with the dimension summary under
+    /// the shipped caption.
+    /// </summary>
+    [SysTestMethod]
+    public void variant_PickScreen_ShowsVariantNameWithSummary()
+    {
+        // Given
+        InventTable inventTable = this.variantItem();
+        this.setTranslation(this.variantRecId(inventTable, SizeLarge, ColorBlack), currentUserLanguage(), 'AAX Wired Headset');
+        AtlEntitySalesOrder salesOrder = this.releasedOrder(
+            inventTable,
+            [data.products().sizes().findOrCreate(SizeLarge), data.products().colors().findOrCreate(ColorBlack)]);
+        this.createSetting(pickMenuItem.MenuItemName, ProfileId);
+
+        // When
+        AtlWHSWorkExecuteExistingWork picking = this.startPicking(salesOrder);
+
+        // Then
+        str expected = strFmt('AAX Wired Headset - %1 / %2', SizeLarge, ColorBlack);
+        this.assertTrue(this.completeWork(picking, "@AAXWarehouseTools:IdentityDefaultLabelValue", expected) >= 2, 'The pick and the put screens should show the variant:' + screensSeen);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fallbackItemNumber_NothingResolves_ShowsItemNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the profile resolves nothing for the customer and the fallback is Item number, the screens
+    /// show the item number.
+    /// </summary>
+    [SysTestMethod]
+    public void fallbackItemNumber_NothingResolves_ShowsItemNumber()
+    {
+        // Given
+        InventTable         inventTable = this.plainItem();
+        AtlEntitySalesOrder salesOrder  = this.releasedOrder(inventTable);
+        this.createSetting(pickMenuItem.MenuItemName, ProfileId);
+        this.setFallback(AAXWHSItemIdentityFallback::ItemNumber);
+
+        // When
+        AtlWHSWorkExecuteExistingWork picking = this.startPicking(salesOrder);
+
+        // Then
+        this.assertTrue(this.completeWork(picking, "@AAXWarehouseTools:IdentityDefaultLabelValue", inventTable.ItemId) >= 1, 'The fallback should show:' + screensSeen);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fallbackHide_NothingResolves_ScreensStayStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the profile resolves nothing and the fallback is Hide, no screen shows the line and the work
+    /// completes.
+    /// </summary>
+    [SysTestMethod]
+    public void fallbackHide_NothingResolves_ScreensStayStandard()
+    {
+        // Given
+        InventTable         inventTable = this.plainItem();
+        AtlEntitySalesOrder salesOrder  = this.releasedOrder(inventTable);
+        this.createSetting(pickMenuItem.MenuItemName, ProfileId);
+
+        // When
+        AtlWHSWorkExecuteExistingWork picking = this.startPicking(salesOrder);
+
+        // Then
+        this.completeWork(picking, '', '');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>featureOff_ConfiguredMenuItem_ScreensStayStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the feature off, a configured menu item's screens show no line.
+    /// </summary>
+    [SysTestMethod]
+    public void featureOff_ConfiguredMenuItem_ScreensStayStandard()
+    {
+        // Given
+        InventTable         inventTable = this.plainItem();
+        AtlEntitySalesOrder salesOrder  = this.releasedOrder(inventTable);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, this.customerOf(salesOrder), inventTable.ItemId, '', 'CR-PICK-2');
+        this.createSetting(pickMenuItem.MenuItemName, ProfileId);
+        this.setEnabled(NoYes::No);
+
+        // When
+        AtlWHSWorkExecuteExistingWork picking = this.startPicking(salesOrder);
+
+        // Then
+        this.completeWork(picking, '', '');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>unconfiguredMenuItem_ScreensStayStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the feature on but no setting for the menu item, the screens show no line.
+    /// </summary>
+    [SysTestMethod]
+    public void unconfiguredMenuItem_ScreensStayStandard()
+    {
+        // Given
+        InventTable         inventTable = this.plainItem();
+        AtlEntitySalesOrder salesOrder  = this.releasedOrder(inventTable);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, this.customerOf(salesOrder), inventTable.ItemId, '', 'CR-PICK-3');
+
+        // When
+        AtlWHSWorkExecuteExistingWork picking = this.startPicking(salesOrder);
+
+        // Then
+        this.completeWork(picking, '', '');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>movementByTemplate_ConfiguredMenuItem_ScreensStayStandard</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Movement by template builds its pick and put screens with the same builders as work execution,
+    /// but it is not a listed flow: a configured movement menu item whose profile always resolves shows
+    /// no line on any screen, and the movement completes.
+    /// </summary>
+    [SysTestMethod]
+    public void movementByTemplate_ConfiguredMenuItem_ScreensStayStandard()
+    {
+        // Given
+        WHSLicensePlateId targetLicensePlateId = 'AAXIDMOVELP';
+        InventTable       inventTable          = this.plainItem();
+
+        ttsbegin;
+
+        WMSLocation source = whs.locations(warehouse).bulkNegative('AAXIDSRC');
+        whs.locationDirectives().findOrCreateLocationDirective('AAXIDMOVE', WHSWorkTransType::Invent, WHSWorkType::Put, warehouse, whs.locationProfiles().bulk());
+        onHand.adjust().forItem(inventTable).forInventDims([warehouse, source]).addOnHandQty(OnHandQty);
+
+        AtlEntityWHSWorkTemplate workTemplate = whs.workTemplates().inventoryMovement();
+        WHSRFMenuItemTable moveMenuItem = WHSRFMenuItemTable::find(rf.menuItems().movementByTemplate().MenuItemName, true);
+        moveMenuItem.WorkTemplateCode = workTemplate.parmWorkTemplateCode();
+        moveMenuItem.ScheduleMovement = NoYes::No;
+        moveMenuItem.update();
+        rf.menus().default().addMenuItem(moveMenuItem);
+
+        ttscommit;
+
+        this.createProfile('AAXIDMOVE');
+        this.addLine('AAXIDMOVE', AAXWHSItemIdentitySource::ItemNumber);
+        this.createSetting(moveMenuItem.MenuItemName, 'AAXIDMOVE');
+
+        // The setting alone would resolve a line
+        this.assertFalse(
+            AAXWHSItemIdentityInjectionService::identityLineForMenuItem(moveMenuItem.MenuItemName, inventTable.ItemId, '', AAXWHSItemIdentityPartnerContext::None, '') == conNull(),
+            'The movement menu item setting should resolve a line.');
+
+        // When
+        AtlWhsWorkExecuteMovementByTemplate movement = rf.login(whs.workUsers().default(warehouse)).movementByTemplate();
+        movement.disableAutoSubmit();
+
+        movement.setLocation(source).submit();
+        AAXWHSItemIdentityTestScreen itemScreen = AAXWHSItemIdentityTestScreen::construct(movement.stateContainer());
+        screensSeen += '\n' + itemScreen.screenText();
+
+        movement.submit();
+        AAXWHSItemIdentityTestScreen pickScreen = AAXWHSItemIdentityTestScreen::construct(movement.stateContainer());
+        screensSeen += '\n' + pickScreen.screenText();
+
+        movement.setTargetLicensePlateId(targetLicensePlateId).submit();
+        AAXWHSItemIdentityTestScreen putScreen = AAXWHSItemIdentityTestScreen::construct(movement.stateContainer());
+        screensSeen += '\n' + putScreen.screenText();
+
+        movement.submit();
+
+        // Then
+        this.assertTrue(pickScreen.hasControl(#TargetLicensePlateId), 'The flow should reach the pick screen:' + screensSeen);
+        this.assertFalse(itemScreen.hasIdentityLine() || pickScreen.hasIdentityLine() || putScreen.hasIdentityLine(), 'No movement screen should show the line:' + screensSeen);
+        whs.work().query().withStatus(WHSWorkStatus::Closed).withTargetLicensePlateId(targetLicensePlateId).assertSingle();
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

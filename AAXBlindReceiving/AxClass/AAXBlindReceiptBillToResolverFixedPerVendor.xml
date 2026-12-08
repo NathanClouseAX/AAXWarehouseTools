@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptBillToResolverFixedPerVendor</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Implements the FixedPerVendor bill-to method: the customers set up for the vendor on the Vendor
+/// bill-to customers form (<c>AAXBlindReceiptVendCustomer</c>).
+/// </summary>
+[AAXBlindReceiptBillToMethodAttribute(AAXBlindReceiptBillToMethod::FixedPerVendor)]
+public final class AAXBlindReceiptBillToResolverFixedPerVendor extends AAXBlindReceiptBillToResolver
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>candidates</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the customers set up for a vendor, leaving out customers blocked for all transactions.
+    /// </summary>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <returns>A container of customer accounts, in account order.</returns>
+    public container candidates(VendAccount _vendAccount)
+    {
+        AAXBlindReceiptVendCustomer vendCustomer;
+        CustTable                   custTable;
+        container                   custAccounts;
+
+        while select CustAccount from vendCustomer
+            order by vendCustomer.CustAccount
+            where vendCustomer.VendAccount == _vendAccount
+            exists join custTable
+                where custTable.AccountNum == vendCustomer.CustAccount
+                   && custTable.Blocked    != CustVendorBlocked::All
+        {
+            custAccounts += vendCustomer.CustAccount;
+        }
+
+        return custAccounts;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applyToOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the bill-to customer on the purchase order.
+    /// </summary>
+    /// <param name = "_purchTable">The purchase order.</param>
+    /// <param name = "_custAccount">The customer resolved or picked for the order.</param>
+    public void applyToOrder(PurchTable _purchTable, CustAccount _custAccount)
+    {
+        _purchTable.AAXBlindReceiptCustAccount = _custAccount;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

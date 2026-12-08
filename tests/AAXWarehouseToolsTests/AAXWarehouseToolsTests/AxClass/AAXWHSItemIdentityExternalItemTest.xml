@@ -1,0 +1,491 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityExternalItemTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the external item number source: the standard four-level precedence (exact variant for the
+/// account, exact variant for the account's group, item level for the account, item level for the
+/// group), customer versus vendor records, the partner guards, and the content option with its
+/// parameter default and per-line override.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityExternalItemTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId = 'AAXIDEXT';
+    private const CustVendItemGroupId         GroupId   = 'AAXRETAIL';
+
+    private InventTable inventTable;
+    private CustAccount custAccount;
+    private InventDimId blackLarge;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a variant item, a customer and a profile with the external item number as its only line.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        inventTable = this.variantItem();
+        custAccount = this.newCustomer();
+        blackLarge  = this.productDimId(SizeLarge, ColorBlack);
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveForCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves the test profile for a customer with the trace on.
+    /// </summary>
+    /// <param name = "_custAccount">The customer.</param>
+    /// <param name = "_inventDimId">The inventory dimensions; Black/Large by default.</param>
+    /// <returns>The outcome.</returns>
+    private AAXWHSItemIdentityResult resolveForCustomer(CustAccount _custAccount, InventDimId _inventDimId = blackLarge)
+    {
+        AAXWHSItemIdentityRequest request = this.newRequest(ProfileId, inventTable.ItemId, _inventDimId, AAXWHSItemIdentityPartnerContext::Customer, _custAccount);
+
+        request.parmCollectTrace(true);
+
+        return this.resolve(request);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerGroupRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the customer external item description group, puts the test customer in it and registers
+    /// a Black/Large number for the group.
+    /// </summary>
+    private void customerGroupRecord()
+    {
+        this.createExternalItemGroup(ModuleInventCustVend::Cust, GroupId);
+        this.setCustomerItemGroup(custAccount, GroupId);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::CustGroup, GroupId, inventTable.ItemId, blackLarge, 'RTL-4471-BL');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>precedence_ExactVariantForAccount_WinsOverEverything</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Level 1: the exact variant registered for the account wins over the group and item-level records.
+    /// </summary>
+    [SysTestMethod]
+    public void precedence_ExactVariantForAccount_WinsOverEverything()
+    {
+        // Given
+        this.customerGroupRecord();
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-4471');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveForCustomer(custAccount);
+
+        // Then
+        this.assertEquals('CR-4471-BL', result.parmValue(), 'The exact variant for the account should win.');
+        this.assertEquals(AAXWHSItemIdentitySource::ExternalItemNumber, result.parmSource(), 'The external item number should be the source.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>precedence_ExactVariantForGroup_WinsOverItemLevelForAccount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Level 2 beats level 3: the exact variant for the account's group beats the account's item-level record.
+    /// </summary>
+    [SysTestMethod]
+    public void precedence_ExactVariantForGroup_WinsOverItemLevelForAccount()
+    {
+        // Given
+        this.customerGroupRecord();
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-4471');
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('RTL-4471-BL', value, 'The group record for the exact variant should beat the item-level account record.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>precedence_ItemLevelForAccount_WhenNoVariantRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Level 3: without any record for the variant, the account's item-level record is used.
+    /// </summary>
+    [SysTestMethod]
+    public void precedence_ItemLevelForAccount_WhenNoVariantRecord()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-4471');
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('CR-4471', value, 'The item-level account record should cover every variant.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>precedence_ItemLevelForGroup_IsTheLastLevel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Level 4: the group's item-level record is used when nothing else exists.
+    /// </summary>
+    [SysTestMethod]
+    public void precedence_ItemLevelForGroup_IsTheLastLevel()
+    {
+        // Given
+        this.createExternalItemGroup(ModuleInventCustVend::Cust, GroupId);
+        this.setCustomerItemGroup(custAccount, GroupId);
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::CustGroup, GroupId, inventTable.ItemId, '', 'RTL-4471');
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('RTL-4471', value, 'The group item-level record should be the last level.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>precedence_CustomerNotInGroup_IgnoresGroupRecords</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Group records don't apply to a customer outside the group.
+    /// </summary>
+    [SysTestMethod]
+    public void precedence_CustomerNotInGroup_IgnoresGroupRecords()
+    {
+        // Given
+        this.customerGroupRecord();
+        this.setCustomerItemGroup(custAccount, '');
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveForCustomer(custAccount);
+
+        // Then
+        this.assertFalse(result.parmFound(), 'A customer outside the group should not get the group number: ' + result.parmValue());
+        this.assertEquals(this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no external item record') + '\n', this.traceText(result), 'The miss should say there is no record.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partner_OtherCustomer_NeverSeesTheNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Every partner sees only its own numbers.
+    /// </summary>
+    [SysTestMethod]
+    public void partner_OtherCustomer_NeverSeesTheNumber()
+    {
+        // Given
+        CustAccount otherCustomer = this.newCustomer();
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, otherCustomer, inventTable.ItemId, blackLarge, 'OTHER-BL');
+
+        // When
+        str value      = this.resolveForCustomer(custAccount).parmValue();
+        str otherValue = this.resolveForCustomer(otherCustomer).parmValue();
+
+        // Then
+        this.assertEquals('CR-4471-BL', value, 'The customer should see its own number.');
+        this.assertEquals('OTHER-BL', otherValue, 'The other customer should see its own number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partner_VendorContext_UsesVendorRecords</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor context resolves vendor records only, never a customer's.
+    /// </summary>
+    [SysTestMethod]
+    public void partner_VendorContext_UsesVendorRecords()
+    {
+        // Given
+        VendAccount vendAccount = this.newVendor();
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Vend, vendAccount, inventTable.ItemId, blackLarge, 'FAB-HS200-BK-L');
+
+        // When
+        str value = this.resolveValue(ProfileId, inventTable.ItemId, blackLarge, AAXWHSItemIdentityPartnerContext::Vendor, vendAccount);
+
+        // Then
+        this.assertEquals('FAB-HS200-BK-L', value, 'The vendor number should resolve for the vendor.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>partner_VendorGroup_ResolvesForVendorInGroup</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor in a vendor external item description group gets the group's number.
+    /// </summary>
+    [SysTestMethod]
+    public void partner_VendorGroup_ResolvesForVendorInGroup()
+    {
+        // Given
+        VendAccount vendAccount = this.newVendor();
+        this.createExternalItemGroup(ModuleInventCustVend::Vend, GroupId);
+
+        ttsbegin;
+        VendTable vendTable = VendTable::find(vendAccount, true);
+        vendTable.VendItemGroupId = GroupId;
+        vendTable.doUpdate();
+        ttscommit;
+
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::VendGroup, GroupId, inventTable.ItemId, blackLarge, 'FABGRP-BK-L');
+
+        // When
+        str value = this.resolveValue(ProfileId, inventTable.ItemId, blackLarge, AAXWHSItemIdentityPartnerContext::Vendor, vendAccount);
+
+        // Then
+        this.assertEquals('FABGRP-BK-L', value, 'The vendor group number should resolve.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>guard_NoPartnerContext_SkipsWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Without a partner context the source is skipped with 'no partner context', even when the account
+    /// has a record.
+    /// </summary>
+    [SysTestMethod]
+    public void guard_NoPartnerContext_SkipsWithReason()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+        AAXWHSItemIdentityRequest request = this.newRequest(ProfileId, inventTable.ItemId, blackLarge, AAXWHSItemIdentityPartnerContext::None, custAccount);
+        request.parmCollectTrace(true);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolve(request);
+
+        // Then
+        this.assertFalse(result.parmFound(), 'Without a partner context nothing should resolve.');
+        this.assertEquals(this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no partner context') + '\n', this.traceText(result), 'The miss should name the missing context.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>guard_ContextWithoutAccount_SkipsWithReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A partner context without an account is skipped with 'no partner account'.
+    /// </summary>
+    [SysTestMethod]
+    public void guard_ContextWithoutAccount_SkipsWithReason()
+    {
+        // When
+        AAXWHSItemIdentityResult result = this.resolveForCustomer('');
+
+        // Then
+        this.assertFalse(result.parmFound(), 'Without an account nothing should resolve.');
+        this.assertEquals(this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'no partner account') + '\n', this.traceText(result), 'The miss should name the missing account.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>content_ParameterDescription_ShowsDescription</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the parameter default set to Description, a line on the parameter default shows the external description.
+    /// </summary>
+    [SysTestMethod]
+    public void content_ParameterDescription_ShowsDescription()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL', 'Contoso Retail headset black L');
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::Description);
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('Contoso Retail headset black L', value, 'The description should show.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>content_ParameterIdAndDescription_JoinsBoth</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With Identifier and description, both parts are joined with ' - '.
+    /// </summary>
+    [SysTestMethod]
+    public void content_ParameterIdAndDescription_JoinsBoth()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL', 'Contoso Retail headset black L');
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::IdAndDescription);
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('CR-4471-BL - Contoso Retail headset black L', value, 'Identifier and description should be joined.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>content_IdAndDescriptionWithoutDescription_ShowsIdentifierAlone</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With Identifier and description but no description, the identifier stands alone.
+    /// </summary>
+    [SysTestMethod]
+    public void content_IdAndDescriptionWithoutDescription_ShowsIdentifierAlone()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::IdAndDescription);
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('CR-4471-BL', value, 'The identifier should stand alone without a separator.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>content_LineOverride_WinsOverParameter</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile line's content option overrides the parameter default.
+    /// </summary>
+    [SysTestMethod]
+    public void content_LineOverride_WinsOverParameter()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL', 'Contoso Retail headset black L');
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::Id);
+
+        ttsbegin;
+        AAXWHSItemIdentityProfileLine profileLine;
+        select forupdate firstonly profileLine
+            where profileLine.ProfileId == ProfileId;
+        profileLine.ExtContent = AAXWHSItemIdentityExtContent::Description;
+        profileLine.update();
+        ttscommit;
+
+        // When
+        str value = this.resolveForCustomer(custAccount).parmValue();
+
+        // Then
+        this.assertEquals('Contoso Retail headset black L', value, 'The line option should override the parameter.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>content_EmptyDescription_MissesAndChainContinues</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A record whose selected content is empty misses with 'empty external item content' and the
+    /// next line resolves.
+    /// </summary>
+    [SysTestMethod]
+    public void content_EmptyDescription_MissesAndChainContinues()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+        this.setExtContentDefault(AAXWHSItemIdentityExtContent::Description);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        // When
+        AAXWHSItemIdentityResult result = this.resolveForCustomer(custAccount);
+
+        // Then
+        this.assertEquals(inventTable.ItemId, result.parmValue(), 'The item number line should resolve after the empty description.');
+        this.assertEquals(
+            this.missText(AAXWHSItemIdentitySource::ExternalItemNumber, 'empty external item content') + '\n'
+                + this.hitText(AAXWHSItemIdentitySource::ItemNumber, inventTable.ItemId) + '\n',
+            this.traceText(result),
+            'The trace should show the empty content miss, then the hit.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dimensions_StorageDimensions_FindTheVariantRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Dimensions that also carry a warehouse and location, as a work line's do, find the exact
+    /// variant record.
+    /// </summary>
+    [SysTestMethod]
+    public void dimensions_StorageDimensions_FindTheVariantRecord()
+    {
+        // Given
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-4471');
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, blackLarge, 'CR-4471-BL');
+        InventLocation inventLocation = whs.warehouses().whs();
+
+        // When
+        str value = this.resolveForCustomer(custAccount, this.storageDimId(SizeLarge, ColorBlack, whs.locations(inventLocation).bulk())).parmValue();
+
+        // Then
+        this.assertEquals('CR-4471-BL', value, 'Storage dimensions should not hide the variant record.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dimensions_PlainItem_UsesItemLevelRecord</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item without product dimensions resolves its item-level record.
+    /// </summary>
+    [SysTestMethod]
+    public void dimensions_PlainItem_UsesItemLevelRecord()
+    {
+        // Given
+        InventTable plain = this.plainItem();
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, plain.ItemId, '', 'CR-CABLE');
+
+        // When
+        str value = this.resolveValue(ProfileId, plain.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, custAccount);
+
+        // Then
+        this.assertEquals('CR-CABLE', value, 'A plain item should resolve its item-level record.');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

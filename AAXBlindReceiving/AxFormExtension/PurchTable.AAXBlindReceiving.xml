@@ -36,6 +36,21 @@
 			</FormControl>
 			<Parent>TabLineGeneral</Parent>
 		</AxFormExtensionControl>
+		<AxFormExtensionControl xmlns="">
+			<Name>AAXBlindReceiptCustAccountExtension</Name>
+			<FormControl xmlns=""
+				i:type="AxFormStringControl">
+				<Name>PurchTable_AAXBlindReceiptCustAccount</Name>
+				<Type>String</Type>
+				<FormControlExtension
+					i:nil="true" />
+				<DataField>AAXBlindReceiptCustAccount</DataField>
+				<DataSource>PurchTable</DataSource>
+			</FormControl>
+			<Parent>Vendor</Parent>
+			<PositionType>AfterItem</PositionType>
+			<PreviousSibling>PurchTable_InvoiceAccount</PreviousSibling>
+		</AxFormExtensionControl>
 	</Controls>
 	<DataSourceModifications />
 	<DataSourceReferences />

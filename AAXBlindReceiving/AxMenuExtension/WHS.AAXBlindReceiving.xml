@@ -12,6 +12,24 @@
 				<MenuItemType>Action</MenuItemType>
 			</MenuElement>
 		</AxMenuExtensionElement>
+		<AxMenuExtensionElement xmlns="">
+			<Parent>RF</Parent>
+			<MenuElement xmlns=""
+				i:type="AxMenuElementMenuItem">
+				<Name>AAXBlindReceiptProfile</Name>
+				<MenuItemName>AAXBlindReceiptProfile</MenuItemName>
+				<MenuItemType>Display</MenuItemType>
+			</MenuElement>
+		</AxMenuExtensionElement>
+		<AxMenuExtensionElement xmlns="">
+			<Parent>RF</Parent>
+			<MenuElement xmlns=""
+				i:type="AxMenuElementMenuItem">
+				<Name>AAXBlindReceiptVendCustomer</Name>
+				<MenuItemName>AAXBlindReceiptVendCustomer</MenuItemName>
+				<MenuItemType>Display</MenuItemType>
+			</MenuElement>
+		</AxMenuExtensionElement>
 	</Elements>
 	<MenuElementModifications />
 	<MenuExtensions />

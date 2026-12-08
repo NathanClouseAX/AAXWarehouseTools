@@ -6,7 +6,7 @@
 /// <summary>
 /// Extension of the <c>WhsWorkExecuteDisplay</c> class for the AAXWarehouseTools model. Appends the
 /// configured item identity line to the pages built by <c>buildPick</c> and <c>buildPut</c> when
-/// the menu item has identity display enabled.
+/// the menu item is a supported work execution flow with identity display enabled.
 /// </summary>
 [ExtensionOf(classStr(WhsWorkExecuteDisplay))]
 public final class WhsWorkExecuteDisplay_AAXWarehouseTools_Extension
@@ -71,8 +71,9 @@ public final class WhsWorkExecuteDisplay_AAXWarehouseTools_Extension
 				<Name>aaxAppendItemIdentityForWorkLine</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Appends the item identity line for the current work line when it carries an item and the
-    /// line is not yet on the page. Sales work resolves for the order customer.
+    /// Appends the item identity line for the current work line when it carries an item, the line is
+    /// not yet on the page, and the menu item is a supported work execution flow. Sales work resolves
+    /// for the order customer.
     /// </summary>
     /// <param name = "_displayCon">Container containing the built form state.</param>
     /// <returns>Container containing the form state with the identity line appended when resolved.</returns>
@@ -82,17 +83,19 @@ public final class WhsWorkExecuteDisplay_AAXWarehouseTools_Extension
 
         try
         {
+            // Receiving, movement and production put steps share these builders; only listed flows get the line
             if (workLine.ItemId
-                && !this.buildControlExistsInContainer(ret, AAXWHSItemIdentityInjectionService::ControlName))
+                && !this.buildControlExistsInContainer(ret, AAXWHSItemIdentityInjectionService::ControlName)
+                && AAXWHSItemIdentityMenuItemSetting::isWorkExecutionMenuItem(pass.parmMenuItem()))
             {
                 AAXWHSItemIdentityPartnerContext partnerContext = AAXWHSItemIdentityPartnerContext::None;
                 CustVendAC                       partnerAccount;
 
-                // Sales work resolves for the order customer
+                // Sales work resolves for the customer of the work line's order
                 if (workTable.WorkTransType == WHSWorkTransType::Sales)
                 {
                     partnerContext = AAXWHSItemIdentityPartnerContext::Customer;
-                    partnerAccount = SalesTable::find(workTable.OrderNum).CustAccount;
+                    partnerAccount = SalesTable::find(workLine.OrderNum ? workLine.OrderNum : workTable.OrderNum).CustAccount;
                 }
 
                 container identityLine = AAXWHSItemIdentityInjectionService::identityLineForMenuItem(

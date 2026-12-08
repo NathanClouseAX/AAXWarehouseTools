@@ -50,7 +50,7 @@ Sign in as user **24** and run the work with each menu item. For **Cluster Pick*
 
 ## How it resolves
 
-All of these execute work through the standard pick and put screen builders, which is where the line is added. Each work line resolves with its own item, variant and — for sales work — its own order's customer, so a cluster mixing orders for different customers shows each customer's own number.
+All of these execute existing work through the standard pick and put screen builders, which is where the line is added. Other flows use the same builders internally — movement by template, the put step of transfer order, license plate, mixed license plate and return order *and locate* receiving, report as finished, kanban put, cluster put-away, cycle count grouping, transport loading — and get no line even with a settings row: the line is added only for work menu items with *Use existing work* = Yes directed in one of the ways above (or pick and pack). Each work line resolves with its own item, variant and — for sales work — its own order's customer, so a cluster mixing orders for different customers shows each customer's own number.
 
 ## Troubleshooting
 

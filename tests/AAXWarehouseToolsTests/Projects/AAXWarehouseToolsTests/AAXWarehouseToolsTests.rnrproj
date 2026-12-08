@@ -1,0 +1,282 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="14.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <BuildTasksDirectory Condition=" '$(BuildTasksDirectory)' == ''">$(MSBuildProgramFiles32)\MSBuild\Microsoft\Dynamics\AX</BuildTasksDirectory>
+    <Model>AAXWarehouseToolsTests</Model>
+    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+    <OutputPath>bin</OutputPath>
+    <SchemaVersion>2.0</SchemaVersion>
+    <GenerateCrossReferences>False</GenerateCrossReferences>
+    <ProjectGuid>{4674d3e4-eb3d-4435-ba17-6320284a9a3c}</ProjectGuid>
+    <Name>AAXWarehouseToolsTests</Name>
+    <RootNamespace>AAXWarehouseToolsTests</RootNamespace>
+    <StartupType>Class</StartupType>
+    <RunAppcheckerRules>False</RunAppcheckerRules>
+    <LogAppcheckerDiagsAsErrors>False</LogAppcheckerDiagsAsErrors>
+    <DeployOnline>False</DeployOnline>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <Configuration>Debug</Configuration>
+    <DBSyncInBuild>False</DBSyncInBuild>
+    <GenerateFormAdaptors>False</GenerateFormAdaptors>
+    <Company>
+    </Company>
+    <Partition>initial</Partition>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <DataEntityExpandParentChildRelations>False</DataEntityExpandParentChildRelations>
+    <DataEntityUseLabelTextAsFieldName>False</DataEntityUseLabelTextAsFieldName>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+    <DebugSymbols>true</DebugSymbols>
+    <EnableUnmanagedDebugging>false</EnableUnmanagedDebugging>
+  </PropertyGroup>
+  <!-- The X++ build compiles the whole model whatever the project lists; the items are for Visual Studio.
+       The hosted build (azure-pipelines.yml) builds it into the test-package artifact. -->
+  <ItemGroup>
+    <Folder Include="Classes\" />
+    <Folder Include="Service Groups\" />
+    <Folder Include="Services\" />
+    <Folder Include="Tables\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="AxClass\AAXBlindReceiptBillToTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptBillToTest</Name>
+      <Link>Classes\AAXBlindReceiptBillToTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptDeviceMixedLPTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptDeviceMixedLPTest</Name>
+      <Link>Classes\AAXBlindReceiptDeviceMixedLPTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptItemRuleCheckTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptItemRuleCheckTest</Name>
+      <Link>Classes\AAXBlindReceiptItemRuleCheckTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptLineRegistrationTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptLineRegistrationTest</Name>
+      <Link>Classes\AAXBlindReceiptLineRegistrationTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptMobileDriver">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptMobileDriver</Name>
+      <Link>Classes\AAXBlindReceiptMobileDriver</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptMobileLogin">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptMobileLogin</Name>
+      <Link>Classes\AAXBlindReceiptMobileLogin</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptOrderServiceTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptOrderServiceTest</Name>
+      <Link>Classes\AAXBlindReceiptOrderServiceTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptPerLineFlowTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptPerLineFlowTest</Name>
+      <Link>Classes\AAXBlindReceiptPerLineFlowTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptPostServiceTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptPostServiceTest</Name>
+      <Link>Classes\AAXBlindReceiptPostServiceTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptScenarioTest">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptScenarioTest</Name>
+      <Link>Classes\AAXBlindReceiptScenarioTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXBlindReceiptTestBase">
+      <SubType>Content</SubType>
+      <Name>AAXBlindReceiptTestBase</Name>
+      <Link>Classes\AAXBlindReceiptTestBase</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityCacheTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityCacheTest</Name>
+      <Link>Classes\AAXWHSItemIdentityCacheTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityChainTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityChainTest</Name>
+      <Link>Classes\AAXWHSItemIdentityChainTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityExternalItemTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityExternalItemTest</Name>
+      <Link>Classes\AAXWHSItemIdentityExternalItemTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityInjectionTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityInjectionTest</Name>
+      <Link>Classes\AAXWHSItemIdentityInjectionTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityMobilePickingTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityMobilePickingTest</Name>
+      <Link>Classes\AAXWHSItemIdentityMobilePickingTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityMobileReceivingTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityMobileReceivingTest</Name>
+      <Link>Classes\AAXWHSItemIdentityMobileReceivingTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentitySetupTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentitySetupTest</Name>
+      <Link>Classes\AAXWHSItemIdentitySetupTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentitySourceTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentitySourceTest</Name>
+      <Link>Classes\AAXWHSItemIdentitySourceTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityTestBase">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityTestBase</Name>
+      <Link>Classes\AAXWHSItemIdentityTestBase</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityTestResolutionTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityTestResolutionTest</Name>
+      <Link>Classes\AAXWHSItemIdentityTestResolutionTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSItemIdentityTestScreen">
+      <SubType>Content</SubType>
+      <Name>AAXWHSItemIdentityTestScreen</Name>
+      <Link>Classes\AAXWHSItemIdentityTestScreen</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelCaptureMobileFlowTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelCaptureMobileFlowTest</Name>
+      <Link>Classes\AAXWHSLabelCaptureMobileFlowTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelCaptureParametersTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelCaptureParametersTest</Name>
+      <Link>Classes\AAXWHSLabelCaptureParametersTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelCapturePurgeTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelCapturePurgeTest</Name>
+      <Link>Classes\AAXWHSLabelCapturePurgeTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelCaptureRenderTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelCaptureRenderTest</Name>
+      <Link>Classes\AAXWHSLabelCaptureRenderTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelCaptureRoutingTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelCaptureRoutingTest</Name>
+      <Link>Classes\AAXWHSLabelCaptureRoutingTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelCaptureScopeTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelCaptureScopeTest</Name>
+      <Link>Classes\AAXWHSLabelCaptureScopeTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelPreviewControllerTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelPreviewControllerTest</Name>
+      <Link>Classes\AAXWHSLabelPreviewControllerTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelPreviewDialogTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelPreviewDialogTest</Name>
+      <Link>Classes\AAXWHSLabelPreviewDialogTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelPreviewSampleDataTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelPreviewSampleDataTest</Name>
+      <Link>Classes\AAXWHSLabelPreviewSampleDataTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelRenderServiceTest">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelRenderServiceTest</Name>
+      <Link>Classes\AAXWHSLabelRenderServiceTest</Link>
+    </Content>
+    <Content Include="AxClass\AAXWHSLabelTestHelper">
+      <SubType>Content</SubType>
+      <Name>AAXWHSLabelTestHelper</Name>
+      <Link>Classes\AAXWHSLabelTestHelper</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunClassState">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunClassState</Name>
+      <Link>Classes\AAXXppTestRunClassState</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunControl">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunControl</Name>
+      <Link>Classes\AAXXppTestRunControl</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunHostInfo">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunHostInfo</Name>
+      <Link>Classes\AAXXppTestRunHostInfo</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunListener">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunListener</Name>
+      <Link>Classes\AAXXppTestRunListener</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunProgress">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunProgress</Name>
+      <Link>Classes\AAXXppTestRunProgress</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunProof">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunProof</Name>
+      <Link>Classes\AAXXppTestRunProof</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunRequest">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunRequest</Name>
+      <Link>Classes\AAXXppTestRunRequest</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunResult">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunResult</Name>
+      <Link>Classes\AAXXppTestRunResult</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunService">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunService</Name>
+      <Link>Classes\AAXXppTestRunService</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunTask">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunTask</Name>
+      <Link>Classes\AAXXppTestRunTask</Link>
+    </Content>
+    <Content Include="AxClass\AAXXppTestRunTestInfo">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunTestInfo</Name>
+      <Link>Classes\AAXXppTestRunTestInfo</Link>
+    </Content>
+    <Content Include="AxService\AAXXppTestRunService">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunService</Name>
+      <Link>Services\AAXXppTestRunService</Link>
+    </Content>
+    <Content Include="AxServiceGroup\AAXXppTestRunServiceGroup">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunServiceGroup</Name>
+      <Link>Service Groups\AAXXppTestRunServiceGroup</Link>
+    </Content>
+    <Content Include="AxTable\AAXXppTestRunClass">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunClass</Name>
+      <Link>Tables\AAXXppTestRunClass</Link>
+    </Content>
+  </ItemGroup>
+  <Import Project="$(MSBuildBinPath)\Microsoft.Common.targets" />
+  <Import Project="$(BuildTasksDirectory)\Microsoft.Dynamics.Framework.Tools.BuildTasks.17.0.targets" />
+</Project>

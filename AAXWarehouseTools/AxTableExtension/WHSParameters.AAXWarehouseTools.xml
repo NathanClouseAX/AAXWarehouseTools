@@ -50,6 +50,21 @@
 			<AssetClassification>Customer Content</AssetClassification>
 			<Label>@AAXWarehouseTools:PreviewRetentionDays</Label>
 		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldInt">
+			<Name>AAXPreviewProcessingTimeoutMinutes</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXWarehouseTools:PreviewProcessingTimeoutMinutesHelp</HelpText>
+			<Label>@AAXWarehouseTools:PreviewProcessingTimeoutMinutes</Label>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>AAXPreviewRenderInBatchOnly</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<HelpText>@AAXWarehouseTools:PreviewRenderInBatchOnlyHelp</HelpText>
+			<Label>@AAXWarehouseTools:PreviewRenderInBatchOnly</Label>
+			<EnumType>NoYes</EnumType>
+		</AxTableField>
 	</Fields>
 	<FullTextIndexes />
 	<Indexes />

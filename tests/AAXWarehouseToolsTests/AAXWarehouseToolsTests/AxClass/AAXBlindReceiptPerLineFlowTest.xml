@@ -1,0 +1,962 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptPerLineFlowTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Scenario tests for the Blind PO receiving flow that puts each line on its own license plate, driven
+/// screen by screen through the mobile device framework as the ATL drivers do.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXBlindReceiptPerLineFlowTest extends AAXBlindReceiptTestBase
+{
+    #WHSRF
+    #WHSWorkExecuteControlElements
+
+    // Control and button names of AAXBlindReceiptPerLineExecuteDisplay
+    private const str ItemControl     = 'AAXBlindItem';
+    private const str QtyControl      = 'AAXBlindQty';
+    private const str BatchControl    = 'AAXBlindBatchId';
+    private const str SerialControl   = 'AAXBlindSerialId';
+    private const str LineNumControl  = 'AAXBlindLineNum';
+    private const str NewQtyControl   = 'AAXBlindNewQty';
+    private const str ShowListButton  = 'AAXBlindShowList';
+    private const str RetryButton     = 'AAXBlindRetryRegistration';
+    private const str NewOrderButton  = 'AAXBlindNewOrder';
+
+    private const AAXBlindReceiptProfileId ProfileId = 'AAXPERLINE';
+
+    private VendAccount vendAccount;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a vendor whose primary items include the test item.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        vendAccount = this.newVendor();
+        this.makeClientItem(item, vendAccount);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deviceCreated_RegisterAtConfirmation_OnePlatePerLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The worker picks the vendor, enters two lines and confirms the order on the summary; each line
+    /// is then registered on its own license plate with open put-away work.
+    /// </summary>
+    [SysTestMethod]
+    public void deviceCreated_RegisterAtConfirmation_OnePlatePerLine()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The flow should start with the vendor: ' + driver.screenText());
+
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderCreated", purchId, vendAccount), driver.getMessageText(), 'The order should be created: ' + driver.screenText());
+
+        this.enterLine(driver, item.ItemId, '4');
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineAdded", '1', item.ItemId, '4', this.purchUnit(item.ItemId)), driver.getMessageText(), 'The line should be added: ' + driver.screenText());
+        this.enterLine(driver, item.ItemId, '2');
+
+        this.assertEquals(2, this.lineCount(purchId), 'Each entry should add a line.');
+        this.assertEquals(0, this.workCount(purchId), 'Nothing should be registered before confirmation.');
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::ConfirmButton), 'The summary should offer Confirm: ' + driver.screenText());
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmedRegistered", purchId), driver.getMessageText(), 'The order should be confirmed and registered: ' + driver.screenText());
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchId), 'The order should be confirmed.');
+        this.assertOnePlatePerLine(purchId, 2);
+        this.assertTrue(driver.hasControl(NewOrderButton), 'New order should be offered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deviceCreated_RegisterDuringEntry_RegistersEachLineRightAway</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With registration during entry, each line is registered on its own plate as it is entered, and
+    /// confirming the order registers nothing more.
+    /// </summary>
+    [SysTestMethod]
+    public void deviceCreated_RegisterDuringEntry_RegistersEachLineRightAway()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::DuringEntry);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        // When
+        this.enterLine(driver, item.ItemId, '3');
+
+        // Then
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+        WHSLicensePlateId licensePlateId = this.registeredLicensePlate(purchLine);
+
+        this.assertNotEqual('', licensePlateId, 'The line should be registered right away: ' + driver.screenText());
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineRegistered", '1', licensePlateId), driver.getMessageText(), 'The worker should see the plate.');
+        this.assertEquals(1, this.workCount(purchId), 'The line should have put-away work.');
+
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmed", purchId), driver.getMessageText(), 'The order should be confirmed: ' + driver.screenText());
+        this.assertEquals(1, this.workCount(purchId), 'Confirming should not register the line again.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>leadCreated_OrderNumberStep_ChangesLineOnListAndConfirms</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a lead-created profile the worker enters the lead's order number, changes a line on the line
+    /// list, and confirms the order, which registers the line at the new quantity.
+    /// </summary>
+    [SysTestMethod]
+    public void leadCreated_OrderNumberStep_ChangesLineOnListAndConfirms()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::LeadCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation, AAXBlindReceiptTestBase::BlindPool);
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::PurchIdControl), 'The flow should start with the order number: ' + driver.screenText());
+        driver.setValue(AAXBlindReceiptScreenBuilder::PurchIdControl, purchTable.PurchId).click();
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderResumed", purchTable.PurchId), driver.getMessageText(), 'The order should be taken up: ' + driver.screenText());
+
+        this.enterLine(driver, item.ItemId, '4');
+
+        // When
+        driver.click(ShowListButton);
+        driver.setValue(LineNumControl, '1').setValue(NewQtyControl, '6').click();
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineUpdated", '1', '6', this.purchUnit(item.ItemId)), driver.getMessageText(), 'The line should be changed: ' + driver.screenText());
+        driver.click(AAXBlindReceiptScreenBuilder::BackButton);
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        PurchLine purchLine = this.singleLine(purchTable);
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The order should be confirmed: ' + driver.screenText());
+        this.assertEquals(6.0, purchLine.PurchQty, 'The line should have the changed quantity.');
+        this.assertEquals(6.0, purchLine.registered(), 'The changed quantity should be registered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>leadCreated_OrderOutsidePool_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order outside the profile's pool is refused on the order number step.
+    /// </summary>
+    [SysTestMethod]
+    public void leadCreated_OrderOutsidePool_IsRefused()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::LeadCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation, AAXBlindReceiptTestBase::BlindPool);
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::OtherPool);
+
+        // When
+        driver.setValue(AAXBlindReceiptScreenBuilder::PurchIdControl, purchTable.PurchId).click();
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrNotBlindOrder", purchTable.PurchId), driver.getMessageText(), 'The order should be refused.');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::PurchIdControl), 'The order number should be asked for again.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemStep_OtherVendorsItem_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item the item rule doesn't allow for the vendor is refused on the item step.
+    /// </summary>
+    [SysTestMethod]
+    public void itemStep_OtherVendorsItem_IsRefused()
+    {
+        // Given
+        InventTable otherItem = items.whs('AAXOtherVendor');
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+
+        // When
+        driver.setValue(ItemControl, otherItem.ItemId).click();
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemOtherVendor", otherItem.ItemId, vendAccount), driver.getMessageText(), 'The item should be refused: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(ItemControl), 'The item should be asked for again.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemStep_PartOfName_PicksFromList</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Text that isn't an item number lists the vendor's matching items, and the picked item continues
+    /// to the quantity.
+    /// </summary>
+    [SysTestMethod]
+    public void itemStep_PartOfName_PicksFromList()
+    {
+        // Given
+        InventTable namedItem = items.whs('AAXPERNAMED');
+        this.makeClientItem(namedItem, vendAccount);
+
+        ttsbegin;
+        EcoResProductTranslation translation;
+        while select forupdate translation
+            where translation.Product == namedItem.Product
+        {
+            translation.Name = 'AAX Wombat Pallet';
+            translation.update();
+        }
+        ttscommit;
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+
+        // When
+        driver.setValue(ItemControl, 'wombat').click();
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::ItemChoiceControl), 'The matching items should be listed: ' + driver.screenText());
+        driver.setValue(AAXBlindReceiptScreenBuilder::ItemChoiceControl, namedItem.ItemId).click();
+
+        // Then
+        this.assertEquals(namedItem.ItemId, driver.passValue(#ItemId), 'The picked item should be taken: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(QtyControl), 'The quantity should be asked for next.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirm_BatchItemAtConfirmation_RegistersEnteredBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With registration at confirmation, the worker enters a batch number that doesn't exist yet with
+    /// the line, which creates the batch; confirming registers the line with that batch.
+    /// </summary>
+    [SysTestMethod]
+    public void confirm_BatchItemAtConfirmation_RegistersEnteredBatch()
+    {
+        // Given
+        InventBatchId newBatch  = 'AAXBATCHCONF';
+        InventTable   batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+        this.assertFalse(InventBatch::exist(newBatch, batchItem.ItemId), 'The batch should not exist before receipt.');
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, item.ItemId, '2');
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.enterTracking(driver, BatchControl, newBatch);
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmedRegistered", purchId), driver.getMessageText(), 'The order should be confirmed and registered: ' + driver.screenText());
+        this.assertOnePlatePerLine(purchId, 2);
+
+        PurchLine batchLine = this.lineOfItem(purchId, batchItem.ItemId);
+        InventDim registeredDim = this.registeredDim(batchLine);
+
+        this.assertEquals(newBatch, registeredDim.inventBatchId, 'The line should be registered with the entered batch.');
+        this.assertEquals(this.registeredLicensePlate(batchLine), registeredDim.LicensePlateId, 'The batch should be on the line\'s plate.');
+        this.assertTrue(InventBatch::exist(newBatch, batchItem.ItemId), 'The entered batch should be created.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enterLine_BatchItemAtConfirmation_KeepsBatchOnLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With registration at confirmation, a batch item asks for the batch number after the quantity,
+    /// insists on one, and the line carries it before anything is registered.
+    /// </summary>
+    [SysTestMethod]
+    public void enterLine_BatchItemAtConfirmation_KeepsBatchOnLine()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        // When
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.assertTrue(driver.hasControl(BatchControl), 'The batch number should be asked for: ' + driver.screenText());
+        driver.setValue(BatchControl, '').click();
+        this.assertEquals("@AAXBlindReceiving:MobileBatchRequired", driver.getMessageText(), 'An empty batch number should be refused: ' + driver.screenText());
+        this.enterTracking(driver, BatchControl, 'AAXBATCHKEEP');
+
+        // Then
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineAdded", '1', batchItem.ItemId, '3', this.purchUnit(batchItem.ItemId)), driver.getMessageText(), 'The line should be added: ' + driver.screenText());
+        this.assertEquals('AAXBATCHKEEP', purchLine.inventDim().inventBatchId, 'The line should carry the entered batch.');
+        this.assertEquals(warehouse.InventLocationId, purchLine.inventDim().InventLocationId, 'The line should keep the order\'s warehouse.');
+        this.assertEquals(0, this.workCount(purchId), 'Nothing should be registered before confirmation.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineList_BatchLineQuantityChange_KeepsBatchAndRegistersIt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Changing the quantity of a batch line on the line list keeps its batch, and confirming registers
+    /// the new quantity with that batch.
+    /// </summary>
+    [SysTestMethod]
+    public void lineList_BatchLineQuantityChange_KeepsBatchAndRegistersIt()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.enterTracking(driver, BatchControl, 'AAXBATCHLIST');
+
+        // When
+        driver.click(ShowListButton);
+        driver.setValue(LineNumControl, '1').setValue(NewQtyControl, '5').click();
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineUpdated", '1', '5', this.purchUnit(batchItem.ItemId)), driver.getMessageText(), 'The line should be changed: ' + driver.screenText());
+
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+        this.assertEquals('AAXBATCHLIST', purchLine.inventDim().inventBatchId, 'The line should keep its batch after the quantity change.');
+
+        driver.click(AAXBlindReceiptScreenBuilder::BackButton);
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        purchLine = this.singleLine(PurchTable::find(purchId));
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmedRegistered", purchId), driver.getMessageText(), 'The order should be confirmed and registered: ' + driver.screenText());
+        this.assertEquals(5.0, purchLine.registered(), 'The changed quantity should be registered.');
+        this.assertEquals('AAXBATCHLIST', this.registeredDim(purchLine).inventBatchId, 'The line should be registered with its batch.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirm_SerialItemAtConfirmation_RegistersEnteredSerial</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With registration at confirmation, a serial item is received one unit per line with its serial
+    /// number entered with the line; confirming registers the line with that serial number.
+    /// </summary>
+    [SysTestMethod]
+    public void confirm_SerialItemAtConfirmation_RegistersEnteredSerial()
+    {
+        // Given
+        InventTable serialItem = items.whsSerialAbove();
+        this.makeClientItem(serialItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, serialItem.ItemId, '2');
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileSerialOnePerLine", serialItem.ItemId), driver.getMessageText(), 'Two units of a serial item should be refused: ' + driver.screenText());
+        driver.setValue(QtyControl, '1').click();
+        this.enterTracking(driver, SerialControl, 'AAXSERIALCONF');
+
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+        this.assertEquals('AAXSERIALCONF', purchLine.inventDim().inventSerialId, 'The line should carry the entered serial number.');
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        purchLine = this.singleLine(PurchTable::find(purchId));
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmedRegistered", purchId), driver.getMessageText(), 'The order should be confirmed and registered: ' + driver.screenText());
+        this.assertEquals(1.0, purchLine.registered(), 'The unit should be registered.');
+        this.assertEquals('AAXSERIALCONF', this.registeredDim(purchLine).inventSerialId, 'The line should be registered with the entered serial number.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enterLine_SerialAlreadyOnOrder_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A serial number already on another line of the order is refused, as its registration would fail.
+    /// </summary>
+    [SysTestMethod]
+    public void enterLine_SerialAlreadyOnOrder_IsRefused()
+    {
+        // Given
+        InventTable serialItem = items.whsSerialAbove();
+        this.makeClientItem(serialItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, serialItem.ItemId, '1');
+        this.enterTracking(driver, SerialControl, 'AAXSERIALDUP');
+
+        // When
+        this.enterLine(driver, serialItem.ItemId, '1');
+        driver.setValue(SerialControl, 'AAXSERIALDUP').click();
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileSerialInUse", 'AAXSERIALDUP', serialItem.ItemId), driver.getMessageText(), 'The used serial number should be refused: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(SerialControl), 'The serial number should be asked for again.');
+        this.assertEquals(1, this.lineCount(purchId), 'No second line should be added.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enterLine_AutoNumberedBatch_IsNotAsked</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A batch item whose batch number group assigns batches at registration isn't asked for a batch,
+    /// and confirming registers it with an assigned batch.
+    /// </summary>
+    [SysTestMethod]
+    public void enterLine_AutoNumberedBatch_IsNotAsked()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+        this.useAutoBatchNumbers(batchItem);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        // When
+        this.enterLine(driver, batchItem.ItemId, '3');
+
+        // Then
+        this.assertFalse(driver.hasControl(BatchControl), 'The batch number should not be asked for: ' + driver.screenText());
+        this.assertEquals(1, this.lineCount(purchId), 'The line should be added.');
+
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmedRegistered", purchId), driver.getMessageText(), 'The order should be confirmed and registered: ' + driver.screenText());
+        this.assertNotEqual('', this.registeredDim(purchLine).inventBatchId, 'Registration should assign a batch.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>duringEntry_BatchItem_RegistersEnteredBatchRightAway</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With registration during entry, a batch item still asks for the batch and registers the line with
+    /// it on its own plate right away; the line carries the batch too.
+    /// </summary>
+    [SysTestMethod]
+    public void duringEntry_BatchItem_RegistersEnteredBatchRightAway()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::DuringEntry);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        // When
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.enterTracking(driver, BatchControl, 'AAXBATCHNOW');
+
+        // Then
+        PurchLine         purchLine      = this.singleLine(PurchTable::find(purchId));
+        WHSLicensePlateId licensePlateId = this.registeredLicensePlate(purchLine);
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineRegistered", '1', licensePlateId), driver.getMessageText(), 'The line should be registered right away: ' + driver.screenText());
+        this.assertEquals(3.0, purchLine.registered(), 'The line should be registered.');
+        this.assertEquals('AAXBATCHNOW', this.registeredDim(purchLine).inventBatchId, 'The line should be registered with the entered batch.');
+        this.assertEquals('AAXBATCHNOW', purchLine.inventDim().inventBatchId, 'The line should carry the entered batch.');
+        this.assertEquals(1, this.workCount(purchId), 'The line should have put-away work.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirm_LineWithoutBatch_ShowsFailureAndOffersRetry</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When registration at confirmation fails for a line, here a device line of a batch item that has
+    /// no batch, as lines added before batches were entered with the line have, the order stays
+    /// confirmed, the other lines are registered, and the worker sees the reason with Retry registration.
+    /// </summary>
+    [SysTestMethod]
+    public void confirm_LineWithoutBatch_ShowsFailureAndOffersRetry()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, item.ItemId, '2');
+        this.addLine(PurchTable::find(purchId), batchItem.ItemId, 3);
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchId), 'The order should be confirmed.');
+        this.assertTrue(strContains(driver.getMessageText(), strFmt("@AAXBlindReceiving:ErrBatchMissing", batchItem.ItemId, '2')), 'The batch failure should be shown: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(RetryButton), 'Retry registration should be offered.');
+        this.assertEquals(1, this.workCount(purchId), 'The other line should be registered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summary_CancelOrder_DeletesUnregisteredOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Cancel order on the summary deletes an order created on the device with nothing registered, and
+    /// the flow starts over with the vendor.
+    /// </summary>
+    [SysTestMethod]
+    public void summary_CancelOrder_DeletesUnregisteredOrder()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+        this.enterLine(driver, item.ItemId, '2');
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::CancelOrderButton);
+
+        // Then
+        this.assertFalse(PurchTable::exist(purchId), 'The order should be deleted: ' + driver.screenText());
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderCancelled", purchId), driver.getMessageText(), 'The worker should see the cancellation.');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The next order should start with the vendor.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineList_RemoveLineWithNewBatch_DeletesBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removing a line on the line list deletes the batch the line created, which nothing else uses.
+    /// </summary>
+    [SysTestMethod]
+    public void lineList_RemoveLineWithNewBatch_DeletesBatch()
+    {
+        // Given
+        InventBatchId newBatch  = 'AAXBATCHGONE';
+        InventTable   batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.enterTracking(driver, BatchControl, newBatch);
+        InventBatchTxt description = InventBatch::find(newBatch, batchItem.ItemId).description;
+        this.assertTrue(strContains(description, purchId), strFmt('The new batch should be marked as created for the order, got [%1].', description));
+        this.assertEquals(AAXBlindReceiptLineCreator::deviceBatchText(purchId), description, 'The batch should carry the device text.');
+
+        // When
+        this.removeLine(driver, '1');
+
+        // Then
+        this.assertEquals(0, this.lineCount(purchId), 'The line should be removed.');
+        this.assertFalse(InventBatch::exist(newBatch, batchItem.ItemId), 'The batch the line created should be deleted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineList_RemoveLineWithExistingBatch_KeepsBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removing a line whose batch existed before the line was entered keeps the batch.
+    /// </summary>
+    [SysTestMethod]
+    public void lineList_RemoveLineWithExistingBatch_KeepsBatch()
+    {
+        // Given
+        InventBatchId oldBatch  = 'AAXBATCHOLD';
+        InventTable   batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        ttsbegin;
+        InventBatch inventBatch;
+        inventBatch.inventBatchId = oldBatch;
+        inventBatch.itemId        = batchItem.ItemId;
+        inventBatch.insert();
+        ttscommit;
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.enterTracking(driver, BatchControl, oldBatch);
+
+        // When
+        this.removeLine(driver, '1');
+
+        // Then
+        this.assertEquals(0, this.lineCount(purchId), 'The line should be removed.');
+        this.assertTrue(InventBatch::exist(oldBatch, batchItem.ItemId), 'A batch that existed before the line should be kept.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineList_RemoveOneOfTwoLinesWithNewBatch_KeepsBatchUntilLastLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new batch two lines carry stays while the other line still uses it, and goes with the last line.
+    /// </summary>
+    [SysTestMethod]
+    public void lineList_RemoveOneOfTwoLinesWithNewBatch_KeepsBatchUntilLastLine()
+    {
+        // Given
+        InventBatchId newBatch  = 'AAXBATCHTWO';
+        InventTable   batchItem = items.whsBatchAbove();
+        this.makeClientItem(batchItem, vendAccount);
+
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        this.enterLine(driver, batchItem.ItemId, '3');
+        this.enterTracking(driver, BatchControl, newBatch);
+        this.enterLine(driver, batchItem.ItemId, '2');
+        this.enterTracking(driver, BatchControl, newBatch);
+        this.assertEquals(2, this.lineCount(purchId), 'Both lines should be added: ' + driver.screenText());
+
+        // When
+        this.removeLine(driver, '1');
+
+        // Then
+        this.assertEquals(1, this.lineCount(purchId), 'The first line should be removed.');
+        this.assertTrue(InventBatch::exist(newBatch, batchItem.ItemId), 'The batch the other line carries should be kept.');
+
+        driver.setValue(LineNumControl, '2').setValue(NewQtyControl, '0').click();
+        this.assertEquals(0, this.lineCount(purchId), 'The second line should be removed: ' + driver.screenText());
+        this.assertFalse(InventBatch::exist(newBatch, batchItem.ItemId), 'The batch should go with the last line that used it.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>changeVendor_ThenCancel_DeletesEmptyOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Change vendor deletes the empty order right away, so leaving the menu item with Cancel from the
+    /// vendor step leaves no empty order behind.
+    /// </summary>
+    [SysTestMethod]
+    public void changeVendor_ThenCancel_DeletesEmptyOrder()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.start(AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptRegistrationTiming::AtConfirmation);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+        this.assertTrue(PurchTable::exist(purchId), 'The order should be created: ' + driver.screenText());
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::ChangeVendorButton);
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The vendor should be asked for again: ' + driver.screenText());
+        driver.click(#RFCancel);
+
+        // Then
+        this.assertFalse(PurchTable::exist(purchId), 'The empty order should be deleted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>changeVendor_OrderWithLines_KeepsOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Change vendor keeps an order that has lines, and the worker stays on it.
+    /// </summary>
+    [SysTestMethod]
+    public void changeVendor_OrderWithLines_KeepsOrder()
+    {
+        // Given
+        AAXBlindReceiptProfile profile    = this.createProfile(ProfileId, AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool);
+        PurchTable             purchTable = this.createDeviceOrder(profile, vendAccount);
+        this.addLine(purchTable, item.ItemId, 2);
+
+        WHSRFPassthrough pass = new WHSRFPassthrough(Types::String, Types::String);
+        pass.insert(#PONum, purchTable.PurchId);
+
+        AAXBlindReceiptScreenBuilder screens = AAXBlindReceiptScreenBuilder::construct(null, pass, profile);
+
+        // When
+        boolean left = screens.changeVendor();
+
+        // Then
+        this.assertFalse(left, 'An order with lines should not be left.');
+        this.assertTrue(PurchTable::exist(purchTable.PurchId), 'The order should be kept.');
+        this.assertEquals(purchTable.PurchId, pass.lookupStr(#PONum), 'The worker should stay on the order.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>removeLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes a line on the line list by setting its quantity to 0.
+    /// </summary>
+    /// <param name = "_driver">The driver on the item step.</param>
+    /// <param name = "_lineNumber">The line number as shown.</param>
+    private void removeLine(AAXBlindReceiptMobileDriver _driver, str _lineNumber)
+    {
+        _driver.click(ShowListButton);
+        _driver.setValue(LineNumControl, _lineNumber).setValue(NewQtyControl, '0').click();
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileLineRemoved", _lineNumber), _driver.getMessageText(), 'The line should be removed: ' + _driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>start</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the profile and the license plate per line menu item, logs in and opens the menu item.
+    /// </summary>
+    /// <param name = "_orderStart">Who creates the orders.</param>
+    /// <param name = "_registrationTiming">When lines are registered.</param>
+    /// <param name = "_purchPoolId">The pool of the profile; the device pool by default.</param>
+    /// <returns>A driver on the first screen.</returns>
+    private AAXBlindReceiptMobileDriver start(
+        AAXBlindReceiptOrderStart         _orderStart,
+        AAXBlindReceiptRegistrationTiming _registrationTiming,
+        PurchPoolId                       _purchPoolId = AAXBlindReceiptTestBase::DevicePool)
+    {
+        this.createProfile(ProfileId, _orderStart, _purchPoolId,
+            AAXBlindReceiptItemRule::PrimaryVendor, AAXBlindReceiptPricing::Zero, AAXBlindReceiptBillToMethod::None,
+            AAXBlindReceiptApprovalHandling::SkipChangeManagement, _registrationTiming);
+
+        WHSRFMenuItemTable menuItem = this.perLineMenuItem(ProfileId);
+
+        return AAXBlindReceiptMobileDriver::construct(AAXBlindReceiptMobileLogin::openMenuItem(this.userId(), menuItem.MenuItemName));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enterLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Enters a line of an item and a quantity in the item's default purchase unit.
+    /// </summary>
+    /// <param name = "_driver">The driver on the item step.</param>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_qty">The quantity as typed.</param>
+    private void enterLine(AAXBlindReceiptMobileDriver _driver, ItemId _itemId, str _qty)
+    {
+        this.assertTrue(_driver.hasControl(ItemControl), 'The item should be asked for: ' + _driver.screenText());
+        _driver.setValue(ItemControl, _itemId).click();
+        this.assertTrue(_driver.hasControl(QtyControl), 'The quantity should be asked for: ' + _driver.screenText());
+        _driver.setValue(QtyControl, _qty).click();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enterTracking</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Enters a batch or serial number on the tracking step.
+    /// </summary>
+    /// <param name = "_driver">The driver on the tracking step.</param>
+    /// <param name = "_control">The batch or serial number control.</param>
+    /// <param name = "_value">The number as typed.</param>
+    private void enterTracking(AAXBlindReceiptMobileDriver _driver, str _control, str _value)
+    {
+        this.assertTrue(_driver.hasControl(_control), 'The tracking number should be asked for: ' + _driver.screenText());
+        _driver.setValue(_control, _value).click();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineOfItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the line of an item on an order.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    /// <param name = "_itemId">The item.</param>
+    /// <returns>The purchase line.</returns>
+    private PurchLine lineOfItem(PurchId _purchId, ItemId _itemId)
+    {
+        PurchLine purchLine;
+
+        select firstonly purchLine
+            where purchLine.PurchId   == _purchId
+               && purchLine.ItemId    == _itemId
+               && purchLine.IsDeleted == NoYes::No;
+
+        return purchLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registeredDim</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the inventory dimensions a line's quantity is registered with.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase line.</param>
+    /// <returns>The dimensions of the first registered transaction, or an empty buffer.</returns>
+    private InventDim registeredDim(PurchLine _purchLine)
+    {
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+        InventDim         inventDim;
+
+        select firstonly inventDim
+            exists join inventTrans
+                where inventTrans.inventDimId   == inventDim.inventDimId
+                   && inventTrans.StatusReceipt == StatusReceipt::Registered
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == _purchLine.InventTransId;
+
+        return inventDim;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>useAutoBatchNumbers</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gives an item a batch number group that assigns batches from the lot id when a purchase receipt
+    /// is registered.
+    /// </summary>
+    /// <param name = "_item">The batch item.</param>
+    private void useAutoBatchNumbers(InventTable _item)
+    {
+        InventNumGroup numGroup;
+
+        ttsbegin;
+
+        numGroup.NumGroupId            = 'AAXAUTOBATCH';
+        numGroup.Name                  = numGroup.NumGroupId;
+        numGroup.OnlyInventTransaction = NoYes::Yes;
+        numGroup.PhysicalUpdate        = NoYes::No;
+        numGroup.ManualAllocation      = NoYes::No;
+        numGroup.PurchActivation       = NoYes::Yes;
+        numGroup.InclInventTransId     = NoYes::Yes;
+        numGroup.doInsert();
+
+        InventTable inventTable = InventTable::find(_item.ItemId, true);
+        inventTable.BatchNumGroupId = numGroup.NumGroupId;
+        inventTable.update();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>purchUnit</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the unit the quantity screen offers by default.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <returns>The default purchase unit of the item's unit sequence group, else the item's purchase unit.</returns>
+    private UnitOfMeasureSymbol purchUnit(ItemId _itemId)
+    {
+        UnitOfMeasureSymbol unit = WHSUOMSeqGroupTable::getDefaultPurchUOM(_itemId);
+
+        // Without a default, the unit list offers its first entry, the ATL item's purchase unit
+        return unit ? unit : InventTableModule::find(_itemId, ModuleInventPurchSales::Purch).UnitId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertOnePlatePerLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts that every line of an order is registered on its own license plate with open put-away work.
+    /// </summary>
+    /// <param name = "_purchId">The order.</param>
+    /// <param name = "_expectedLines">The number of lines expected.</param>
+    private void assertOnePlatePerLine(PurchId _purchId, int _expectedLines)
+    {
+        PurchLine purchLine;
+        Set       plates = new Set(Types::String);
+
+        while select purchLine
+            where purchLine.PurchId   == _purchId
+               && purchLine.IsDeleted == NoYes::No
+        {
+            WHSLicensePlateId licensePlateId = this.registeredLicensePlate(purchLine);
+
+            this.assertNotEqual('', licensePlateId, strFmt('Line %1 should be registered.', purchLine.LineNumber));
+            this.assertEquals(purchLine.QtyOrdered, purchLine.registered(), strFmt('Line %1 should be fully registered.', purchLine.LineNumber));
+            plates.add(licensePlateId);
+        }
+
+        this.assertEquals(_expectedLines, plates.elements(), 'Each line should be on its own plate.');
+
+        WHSWorkTable workTable;
+        select count(RecId) from workTable
+            where workTable.OrderNum      == _purchId
+               && workTable.WorkTransType == WHSWorkTransType::Purch
+               && workTable.WorkStatus    == WHSWorkStatus::Open;
+
+        this.assertEquals(_expectedLines, int642int(workTable.RecId), 'Each plate should have open put-away work.');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

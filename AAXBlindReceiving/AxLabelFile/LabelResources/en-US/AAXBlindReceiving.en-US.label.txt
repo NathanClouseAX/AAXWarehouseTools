@@ -4,22 +4,16 @@ Enabled=Enabled
  ;Warehouse setting that switches blind PO receiving on for the warehouse.
 EnabledHelp=Allows the Blind PO receiving mobile flow to add lines to blind receipt orders for this warehouse.
  ;Help text for the Enabled warehouse setting.
-ErrChangeManagement=Blind receipt orders can't use change management. Turn off change management on purchase order %1.
- ;%1 = purchase order number.
-ErrCatchWeightItem=Item %1 is a catch weight item. Blind PO receiving can't receive it. Ask the lead.
+ErrCatchWeightItem=Item %1 is a catch weight item. Blind PO receiving can't receive it. Set it aside and ask a supervisor.
  ;%1 = item number.
-ErrItemOtherVendor=Item %1 doesn't belong to vendor %2, the vendor on this order. Set it aside and ask the lead.
+ErrItemOtherVendor=Item %1 doesn't belong to vendor %2, the vendor on this order. Set it aside and ask a supervisor.
  ;%1 = item number, %2 = vendor account of the order.
-ErrLicensePlateOtherOrder=License plate %1 already holds items of purchase order %2. Complete it or use another license plate.
- ;%1 = license plate, %2 = purchase order number already on the license plate.
 ErrNoWarehouse=Purchase order %1 has no warehouse. Ask the lead.
  ;%1 = purchase order number.
 ErrNotBlindOrder=Purchase order %1 isn't a blind receipt order. Ask the lead.
  ;%1 = purchase order number.
 ErrNotEnabled=Blind PO receiving isn't enabled for warehouse %1.
  ;Shown on the device when the warehouse setting is off. %1 = worker warehouse.
-ErrNoPool=Set a blind receipt pool on warehouse %1.
- ;Shown when the warehouse setting is on but no purchase pool is set. %1 = warehouse.
 ErrOrderCancelled=Purchase order %1 is cancelled. Ask the lead.
  ;%1 = purchase order number.
 ErrOrderNotFound=Purchase order %1 doesn't exist. Ask the lead for the order number.
@@ -46,8 +40,6 @@ PrivPost=Post blind receipts
  ;Security privilege for the blind receipt posting batch job.
 PurchPool=Blind receipt pool
  ;Warehouse setting that names the purchase pool of blind receipt orders.
-PurchPoolHelp=Purchase pool that marks an order for this warehouse as a blind receipt order. The lead creates each blind receipt order in this pool.
- ;Help text for the blind receipt pool warehouse setting.
 ReceiptDateTime=Blind receipt added
  ;Purchase line field: when the mobile worker added the line.
 ReceiptDateTimeHelp=Date and time the mobile worker added the line during Blind PO receiving.
@@ -56,3 +48,255 @@ ReceiptWorker=Blind receipt worker
  ;Purchase line field: mobile worker who added the line.
 ReceiptWorkerHelp=Mobile worker who added the line during Blind PO receiving.
  ;Help text for the worker field.
+ProfileId=Blind receipt profile
+ ;Profile assigned to a mobile device menu item that sets how it creates and receives purchase orders.
+ProfileIdHelp=Profile that sets how this mobile device menu item creates, confirms and receives purchase orders. Set it on blind receiving menu items only.
+ ;Help text for the blind receipt profile field.
+ProfileIdKeyHelp=Unique ID of the profile. Assign it to mobile device menu items.
+ ;Help text for the ID field on the profile form.
+ProfileDescriptionHelp=Description of the profile, shown next to the ID in lookups.
+ ;Help text for the profile description.
+Profiles=Blind receipt profiles
+ ;Caption of the profile setup form, its menu item and the table label.
+ProfileDevDoc=Stores blind receipt profiles. Each profile is assigned to mobile device menu items and sets how they create, confirm and receive purchase orders.
+ ;Developer documentation of the profile table.
+OrderStart=Order start
+ ;Profile setting: who creates the purchase order.
+OrderStartHelp=Who creates the purchase order. Created on the device: the worker picks the vendor on the mobile device and the device creates the order. Created by the lead: the lead creates an empty order in the profile's purchase pool, and the worker enters its number.
+ ;Help text for the order start setting.
+OrderStartDeviceCreated=Created on the device
+ ;Order start option: the mobile device creates the purchase order.
+OrderStartLeadCreated=Created by the lead
+ ;Order start option: the lead creates the purchase order in the office.
+RegistrationTiming=Registration timing
+ ;Profile setting: when received lines are registered.
+RegistrationTimingHelp=When received quantities are registered and put-away work is created, for menu items that put each line on its own license plate. At confirmation: when the worker confirms the completed order. During entry: as soon as the worker enters each line.
+ ;Help text for the registration timing setting.
+RegistrationAtConfirmation=At confirmation
+ ;Registration timing option: register when the order is confirmed.
+RegistrationDuringEntry=During entry
+ ;Registration timing option: register each line as it is entered.
+ItemRule=Item rule
+ ;Profile setting: which items the worker can add to the order.
+ItemRuleHelp=Which items the worker can add. Approved vendor list: only items on the vendor's approved vendor list. Primary vendor: only items whose primary vendor is the order's vendor. Any item: any item that can be purchased.
+ ;Help text for the item rule setting.
+ItemRuleApprovedVendorList=Approved vendor list
+ ;Item rule option: items on the approved vendor list of the vendor.
+ItemRulePrimaryVendor=Primary vendor
+ ;Item rule option: items whose primary vendor is the order vendor.
+ItemRuleAnyItem=Any item
+ ;Item rule option: any purchasable item.
+Pricing=Line pricing
+ ;Profile setting: how lines added on the device are priced.
+PricingHelp=How lines added on the device are priced. Standard price search: the price comes from trade agreements and the item, as on any purchase order line. Zero price: lines are added with a price of zero and are priced later.
+ ;Help text for the line pricing setting.
+PricingStandard=Standard price search
+ ;Line pricing option: the normal purchase price search.
+PricingZero=Zero price
+ ;Line pricing option: the line price is zero.
+BillToMethod=Bill-to method
+ ;Profile setting: how the bill-to customer of an order is found.
+BillToMethodHelp=How the bill-to customer of an order created on the device is found. None: the device doesn't ask for a customer. Fixed per vendor: the customers set up for the vendor; one is used without asking, and with several the worker picks one. Line of business: needs an extension that provides it.
+ ;Help text for the bill-to method setting.
+BillToNone=None
+ ;Bill-to method option: no bill-to customer.
+BillToFixedPerVendor=Fixed per vendor
+ ;Bill-to method option: customers set up per vendor.
+BillToLineOfBusiness=Line of business
+ ;Bill-to method option: customer found from the line of business, provided by an extension.
+ApprovalHandling=Approval handling
+ ;Profile setting: what happens when purchase order change management applies.
+ApprovalHandlingHelp=What happens to an order created on the device when purchase order change management applies to its vendor. Leave open for approval: the order follows the standard approval workflow and stays open until it's approved. Skip change management: the order is created with change management turned off so the worker can confirm it right away. Orders the lead creates aren't changed, and a lead's order under change management can't be received blind.
+ ;Help text for the approval handling setting.
+ApprovalLeaveOpen=Leave open for approval
+ ;Approval handling option: keep the order open for the standard approval workflow.
+ApprovalSkipChangeManagement=Skip change management
+ ;Approval handling option: create the order with change management turned off.
+ProfilePurchPoolHelp=Purchase pool of the profile. Orders created on the device get this pool, and orders the lead creates in this pool are blind receipt orders. Use the pool for blind receipt orders only.
+ ;Help text for the purchase pool on the profile.
+RefuseCatchWeight=Refuse catch weight items
+ ;Profile setting: the device refuses catch weight items.
+RefuseCatchWeightHelp=Yes: the device refuses catch weight items, and the worker sets them aside for a supervisor. No: the worker can add catch weight items.
+ ;Help text for the refuse catch weight items setting.
+ProfileGroupOrder=Purchase order
+ ;Field group caption on the profile form: order settings.
+ProfileGroupLines=Lines
+ ;Field group caption on the profile form: line settings.
+ProfileGroupReceiving=Receiving
+ ;Field group caption on the profile form: receiving settings.
+ErrProfileInUse=Blind receipt profile %1 is used by mobile device menu item %2. Remove it from the menu item before you delete the profile.
+ ;%1 = profile ID, %2 = mobile device menu item name.
+WarnBillToUnavailable=Bill-to method %1 isn't available. Orders can't be created on the device with profile %2 until an extension provides the method or you pick another one.
+ ;%1 = bill-to method, %2 = profile ID.
+PrivProfileMaintain=Maintain blind receipt profiles
+ ;Security privilege for the blind receipt profile setup form.
+DutySetupMaintain=Maintain blind receipt setup
+ ;Security duty for the blind receiving setup forms.
+ErrItemNotApproved=Item %1 isn't on the approved vendor list for vendor %2. Set it aside and ask a supervisor.
+ ;%1 = item number, %2 = vendor account of the order.
+ErrItemNotFound=Item %1 doesn't exist. Check the item number or ask a supervisor.
+ ;%1 = item number the worker scanned or keyed.
+ErrItemStoppedForPurchase=Item %1 is stopped for purchasing. Set it aside and ask a supervisor.
+ ;%1 = item number.
+ErrItemNotWarehouseManaged=Item %1 doesn't use warehouse management processes. Set it aside and ask a supervisor.
+ ;%1 = item number.
+ErrNoBillToCustomer=No bill-to customer is set up for vendor %1. Contact a supervisor.
+ ;%1 = vendor account.
+VendCustomerTable=Vendor bill-to customers
+ ;Table label and setup form caption: the customers that mobile-created purchase orders for a vendor can be billed to.
+VendCustomerTableDevDoc=The AAXBlindReceiptVendCustomer table maps each vendor to the bill-to customers that purchase orders created on the mobile device can use.
+ ;Developer documentation of the vendor bill-to customer table.
+VendCustomerHelp=Customers that purchase orders created on the mobile device for this vendor can be billed to. With one customer, the device uses it; with several, the worker picks one.
+ ;Help text for the vendor bill-to customers setup.
+PrivVendCustomerMaintain=Maintain vendor bill-to customers
+ ;Security privilege for the vendor bill-to customers setup form.
+BillToCustAccount=Bill-to customer (mobile receipt)
+ ;Purchase order field: the customer billed for the goods of an order created on the mobile device.
+BillToCustAccountHelp=Customer billed for the goods on this purchase order. The mobile worker picks it when creating the order on the device.
+ ;Help text for the bill-to customer purchase order field.
+ErrVendorNotFound=Vendor %1 doesn't exist. Check the vendor account or contact a supervisor.
+ ;%1 = vendor account the worker scanned or keyed.
+ErrVendorNoItems=Vendor %1 has no items it's approved to supply. Contact a supervisor.
+ ;%1 = vendor account. Shown when the item rule of the profile allows no item for the vendor.
+ErrProfileNoPool=Set a purchase pool on blind receipt profile %1.
+ ;%1 = blind receipt profile ID. Replaces the old warehouse blind receipt pool message.
+ErrNoProfile=Mobile device menu item has no blind receipt profile. Contact a supervisor.
+ ;Shown when the menu item that runs the flow has no blind receipt profile.
+ErrConfirmNeedsApproval=Purchase order %1 must be approved through change management before it can be confirmed. The order stays open. Contact a supervisor.
+ ;%1 = purchase order number. Shown when change management keeps the order from being confirmed.
+ErrConfirmFailed=Purchase order %1 wasn't confirmed. The order stays open. Contact a supervisor.
+ ;%1 = purchase order number. Shown when confirmation failed without a system message.
+ErrCancelConfirmed=Purchase order %1 is confirmed, so it can't be cancelled on the mobile device. Contact a supervisor.
+ ;%1 = purchase order number.
+ErrCancelRegistered=Purchase order %1 has registered or received quantity, so it can't be cancelled. Contact a supervisor.
+ ;%1 = purchase order number.
+ErrCancelFailed=Purchase order %1 wasn't cancelled. Contact a supervisor.
+ ;%1 = purchase order number. Shown when deletion failed without a system message.
+ErrNothingToRegister=Line %1 of purchase order %2 has no quantity left to register.
+ ;%1 = purchase order line number, %2 = purchase order number.
+ErrOrderNotReceivable=Purchase order %1 can't be received while its approval status is %2. Ask the lead.
+ ;%1 = purchase order number, %2 = approval status of the order, such as Draft or In review.
+ErrNoReceiptLocation=Warehouse %1 has no default receipt location. Set one on the warehouse.
+ ;%1 = warehouse.
+ErrReceiptLocationNotLP=Default receipt location %1 of warehouse %2 isn't license plate controlled, so lines can't be received on their own license plate.
+ ;%1 = location, %2 = warehouse.
+ErrBatchMissing=Item %1 on line %2 needs a batch number. Enter the batch number and try again.
+ ;%1 = item number, %2 = purchase order line number.
+ErrSerialMissing=Item %1 on line %2 needs a serial number. Enter the serial number and try again.
+ ;%1 = item number, %2 = purchase order line number.
+ErrSerialQuantity=Item %1 on line %2 needs a serial number for each unit, and the line has %3 units on one license plate. Receive it with a standard receiving menu item, or ask a supervisor.
+ ;%1 = item number, %2 = purchase order line number, %3 = quantity of the line in the inventory unit.
+ErrRegisterLineFailed=Line %1, item %2, wasn't registered: %3
+ ;%1 = purchase order line number, %2 = item number, %3 = the error message.
+ErrLineNotFound=The purchase order line with lot %1 doesn't exist.
+ ;%1 = inventory lot ID of the purchase order line.
+MobileNoProfile=Mobile device menu item %1 has no blind receipt profile. Ask a supervisor to set the profile on the menu item.
+ ;Shown on the device when the menu item has no profile. %1 = mobile device menu item name.
+MobileVendor=Vendor
+ ;Mobile device field caption: the vendor account of the new purchase order.
+MobileCustomer=Bill-to customer
+ ;Mobile device field caption: the bill-to customer of the new purchase order.
+MobileOrder=Purchase order
+ ;Mobile device field caption: the purchase order number.
+MobileUnit=Unit
+ ;Mobile device field caption: the unit of the received quantity.
+MobileBatch=Batch number
+ ;Mobile device field caption: the batch number of the received quantity.
+MobileSerial=Serial number
+ ;Mobile device field caption: the serial number of the received unit.
+MobileLineToChange=Line to change
+ ;Mobile device field caption: the purchase order line number whose quantity the worker changes.
+MobileNewQty=New quantity (0 removes the line)
+ ;Mobile device field caption: the new quantity of the line; 0 removes the line.
+BtnOrderComplete=Purchase order complete
+ ;Mobile device button: the worker has added every line and wants to check and confirm the order.
+BtnChangeVendor=Change vendor
+ ;Mobile device button: cancel the empty order and pick another vendor.
+BtnResumeOrder=Resume order
+ ;Mobile device button: continue an open purchase order instead of creating a new one.
+BtnConfirm=Confirm
+ ;Mobile device button on the order summary: confirm the purchase order.
+BtnBack=Back
+ ;Mobile device button: go back to the previous screen.
+BtnCancelOrder=Cancel order
+ ;Mobile device button on the order summary: delete the unconfirmed purchase order.
+BtnShowList=Show list
+ ;Mobile device button: show the lines of the purchase order.
+BtnRetryRegistration=Retry registration
+ ;Mobile device button: register the confirmed order's lines again after a failure.
+BtnNewOrder=New order
+ ;Mobile device button: start the next purchase order.
+MobileSummaryTitle=Check values, then confirm
+ ;Heading of the purchase order summary on the mobile device.
+MobileSummaryOrder=Purchase order %1, vendor %2 %3
+ ;%1 = purchase order number, %2 = vendor account, %3 = vendor name.
+MobileSummaryCustomer=Bill-to customer %1 %2
+ ;%1 = customer account, %2 = customer name.
+MobileSummaryLine=Line %1: %2 %3, %4 %5
+ ;%1 = line number, %2 = item number, %3 = item name, %4 = quantity, %5 = unit.
+MobileSummaryNoLines=The order has no lines yet.
+ ;Shown in the order summary or line list when the order has no lines.
+MobileLinesTitle=Lines of purchase order %1
+ ;Heading of the line list on the mobile device. %1 = purchase order number.
+MobileCustomerPick=Pick the bill-to customer for vendor %1.
+ ;Instruction on the customer choice screen. %1 = vendor account.
+MobileCustomerRequired=Pick a bill-to customer from the list.
+ ;Shown when the worker confirms the customer screen without a valid choice.
+MobileItemPick=Items matching %1. Pick one.
+ ;Instruction on the item choice screen. %1 = the text the worker typed.
+MobileItemRequired=Pick an item from the list.
+ ;Shown when the worker confirms the item choice screen without a valid choice.
+MobileBillToUnavailable=The bill-to method of blind receipt profile %1 isn't available. Contact a supervisor.
+ ;%1 = blind receipt profile ID.
+MobileOrderCreated=Purchase order %1 is created for vendor %2.
+ ;%1 = purchase order number, %2 = vendor account.
+MobileOrderResumed=Continuing purchase order %1.
+ ;%1 = purchase order number. Shown when the worker resumes an open order.
+MobileLineAdded=Line %1 is added: %2, %3 %4.
+ ;%1 = line number, %2 = item number, %3 = quantity, %4 = unit.
+MobileLineRegistered=Line %1 is added and registered on license plate %2.
+ ;%1 = line number, %2 = new license plate.
+MobileOrderConfirmed=Purchase order %1 is confirmed.
+ ;%1 = purchase order number.
+MobileOrderConfirmedRegistered=Purchase order %1 is confirmed and registered. Put the goods away from the work list.
+ ;%1 = purchase order number.
+MobileRegisterFailed=Purchase order %1 is confirmed, but its lines weren't registered: %2
+ ;%1 = purchase order number, %2 = the error message.
+MobileOrderCancelled=Purchase order %1 is cancelled.
+ ;%1 = purchase order number.
+MobileSerialOnePerLine=Item %1 has serial numbers. Receive one unit per line.
+ ;%1 = item number.
+MobileBatchRequired=Enter the batch number.
+ ;Shown when the worker leaves the batch number empty.
+MobileSerialRequired=Enter the serial number.
+ ;Shown when the worker leaves the serial number empty.
+MobileCatchWeightPerLine=Item %1 is a catch weight item. Receive it with a mixed license plate menu item.
+ ;%1 = item number. The license plate per line flow can't receive catch weight items.
+MobileVariantNotFound=Item %1 has no product variant with these dimensions.
+ ;%1 = item number.
+MobileLineNotFound=Line %1 isn't on purchase order %2.
+ ;%1 = line number, %2 = purchase order number.
+MobileLineLocked=Line %1 is registered or wasn't added on the device, so it can't be changed here. Contact a supervisor.
+ ;%1 = line number.
+MobileLineRemoved=Line %1 is removed.
+ ;%1 = line number.
+MobileLineUpdated=Line %1 is now %2 %3.
+ ;%1 = line number, %2 = quantity, %3 = unit.
+MobileOrderOnPlate=Purchase order %1 still has items on license plate %2. Set their quantity to 0 with Show list first.
+ ;%1 = purchase order number, %2 = license plate.
+WorkCreationProcessPerLine=Blind PO receiving (license plate per line)
+ ;Mobile device work creation process: create purchase orders on the device and receive each line onto its own license plate.
+WarnDraftNotReceivable=Profile %1 leaves orders under change management in Draft. Lines of a Draft order can't be received during entry until the order is approved. Choose Skip change management if workers receive while entering lines.
+ ;%1 = blind receipt profile ID. Warning when saving the profile.
+MobileSerialInUse=Serial number %1 of item %2 is already in inventory or entered on another line.
+ ;%1 = serial number, %2 = item number. Shown when the worker enters a serial number that is already used.
+ErrApprovedVendorListOff=Blind receipt profile %1 uses the approved vendor list item rule, but the approved vendor list is turned off. Contact a supervisor.
+ ;Mobile device error when a profile needs the approved vendor list but its configuration key is off. %1 = profile id.
+ErrProfileApprovedVendorListOff=Profile %1 can't use the Approved vendor list item rule because the Approved vendor list configuration key (under Process Distribution) is off. Turn the configuration key on, or choose another item rule.
+ ;Error when saving a blind receipt profile. %1 = profile id. Approved vendor list and Process Distribution are the names of standard configuration keys.
+MobilePlateCompleteOrderResumed=The license plate is complete. Continuing purchase order %1.
+ ;Mobile device message after the worker completes a license plate holding one open order created on the device; %1 is the purchase order number. Scan the next license plate to continue.
+ErrOrderChangeManagement=Purchase order %1 is under change management, so it can't be received blind. Ask the lead to create it for a vendor without change management.
+ ;Mobile device error when a lead-created order needs change management approval; %1 = purchase order number
+BatchCreatedOnDevice=Entered on the mobile device for order %1
+ ;Description of a batch the mobile device created for a purchase order line. %1 = purchase order number. Keep it short (max 60 characters with the order number).

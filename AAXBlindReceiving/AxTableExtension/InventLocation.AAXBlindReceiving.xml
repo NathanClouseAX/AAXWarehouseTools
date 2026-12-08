@@ -10,9 +10,6 @@
 				<AxTableFieldGroupField>
 					<DataField>AAXBlindReceiptEnabled</DataField>
 				</AxTableFieldGroupField>
-				<AxTableFieldGroupField>
-					<DataField>AAXBlindReceiptPurchPoolId</DataField>
-				</AxTableFieldGroupField>
 			</Fields>
 		</AxTableFieldGroup>
 	</FieldGroups>
@@ -27,14 +24,6 @@
 			<Label>@AAXBlindReceiving:Enabled</Label>
 			<EnumType>NoYes</EnumType>
 		</AxTableField>
-		<AxTableField xmlns=""
-			i:type="AxTableFieldString">
-			<Name>AAXBlindReceiptPurchPoolId</Name>
-			<AssetClassification>Customer Content</AssetClassification>
-			<ExtendedDataType>PurchPoolId</ExtendedDataType>
-			<HelpText>@AAXBlindReceiving:PurchPoolHelp</HelpText>
-			<Label>@AAXBlindReceiving:PurchPool</Label>
-		</AxTableField>
 	</Fields>
 	<FullTextIndexes />
 	<Indexes />
@@ -42,24 +31,5 @@
 	<PropertyModifications />
 	<RelationExtensions />
 	<RelationModifications />
-	<Relations>
-		<AxTableRelation xmlns=""
-			i:type="AxTableRelationForeignKey">
-			<Name>AAXBlindReceiptPurchPool</Name>
-			<Cardinality>ZeroMore</Cardinality>
-			<EDTRelation>Yes</EDTRelation>
-			<RelatedTable>PurchPool</RelatedTable>
-			<RelatedTableCardinality>ZeroOne</RelatedTableCardinality>
-			<RelationshipType>Association</RelationshipType>
-			<Constraints>
-				<AxTableRelationConstraint xmlns=""
-					i:type="AxTableRelationConstraintField">
-					<Name>AAXBlindReceiptPurchPoolId</Name>
-					<Field>AAXBlindReceiptPurchPoolId</Field>
-					<RelatedField>PurchPoolId</RelatedField>
-				</AxTableRelationConstraint>
-			</Constraints>
-			<Index>PurchPoolIdx</Index>
-		</AxTableRelation>
-	</Relations>
+	<Relations />
 </AxTableExtension>

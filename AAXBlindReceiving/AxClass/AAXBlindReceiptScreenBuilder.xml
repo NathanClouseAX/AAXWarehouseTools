@@ -1,0 +1,878 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptScreenBuilder</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Builds and processes the mobile device screens both blind receiving flows share: the vendor, bill-to
+/// customer and order number steps that start an order, the item choice list and the order summary with
+/// its confirm and cancel actions. Values are read from the submitted screen by control name.
+/// </summary>
+public final class AAXBlindReceiptScreenBuilder
+{
+    #WHSRF
+    #WHSWorkExecuteControlElements
+
+    public const str VendAccountControl  = 'AAXBlindVendAccount';
+    public const str CustAccountControl  = 'AAXBlindCustAccount';
+    public const str PurchIdControl      = 'AAXBlindPurchId';
+    public const str ItemChoiceControl   = 'AAXBlindItemChoice';
+    public const str ItemSearchKey       = 'AAXBlindItemSearch';
+
+    public const str OrderCompleteButton = 'AAXBlindOrderComplete';
+    public const str ChangeVendorButton  = 'AAXBlindChangeVendor';
+    public const str ResumeOrderButton   = 'AAXBlindResumeOrder';
+    public const str ConfirmButton       = 'AAXBlindConfirm';
+    public const str BackButton          = 'AAXBlindBack';
+    public const str CancelOrderButton   = 'AAXBlindCancelOrder';
+
+    public const int VendorStep          = 7001;
+    public const int CustomerStep        = 7002;
+    public const int OrderStep           = 7003;
+    public const int ItemChoiceStep      = 7004;
+    public const int SummaryStep         = 7005;
+
+    private WHSWorkExecuteDisplay  workExecuteDisplay;
+    private WHSRFPassthrough       pass;
+    private AAXBlindReceiptProfile profile;
+    private int                    nextStep;
+    private str                    message;
+    private ItemId                 pickedItemId;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>construct</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a screen builder for the current request of a flow.
+    /// </summary>
+    /// <param name = "_display">The flow that builds the screen; its controls are built through it.</param>
+    /// <param name = "_pass">The pass of the request.</param>
+    /// <param name = "_profile">The blind receipt profile of the menu item.</param>
+    /// <returns>The new screen builder.</returns>
+    public static AAXBlindReceiptScreenBuilder construct(
+        WHSWorkExecuteDisplay  _display,
+        WHSRFPassthrough       _pass,
+        AAXBlindReceiptProfile _profile)
+    {
+        AAXBlindReceiptScreenBuilder builder = new AAXBlindReceiptScreenBuilder();
+
+        builder.workExecuteDisplay = _display;
+        builder.pass    = _pass;
+        builder.profile = _profile;
+
+        return builder;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmNextStep</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the step of the screen the builder built last.
+    /// </summary>
+    /// <returns>The step to store with the screen.</returns>
+    public int parmNextStep()
+    {
+        return nextStep;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMessage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the message to show on the flow's next screen after a step finished.
+    /// </summary>
+    /// <returns>The message, or an empty string.</returns>
+    public str parmMessage()
+    {
+        return message;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmPickedItemId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the item the worker picked from the item choice list.
+    /// </summary>
+    /// <returns>The picked item number.</returns>
+    public ItemId parmPickedItemId()
+    {
+        return pickedItemId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>controlValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the value of a control from a submitted screen. For a combo box, the value is the chosen entry.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <param name = "_name">The name of the control.</param>
+    /// <returns>The trimmed value, or an empty string when the screen has no such control.</returns>
+    public static str controlValue(container _con, str _name)
+    {
+        for (int i = #FieldControlStartLoc; i <= conLen(_con); i++)
+        {
+            container control = conPeek(_con, i);
+
+            if (conLen(control) >= #selected && conPeek(control, #name) == _name)
+            {
+                str value = conPeek(control, #data);
+
+                // A combo box that comes back unchanged still holds its entry list
+                if (strScan(value, '||', 1, strLen(value)))
+                {
+                    value = conPeek(control, #selected);
+                }
+
+                return strLRTrim(value);
+            }
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isOwnTransactionStep</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a submitted step must run outside the framework's transaction, because it
+    /// creates, cancels or confirms an order and shows the failure instead of rolling back.
+    /// </summary>
+    /// <param name = "_step">The step of the submitted screen.</param>
+    /// <returns>True if the step manages its own transactions; otherwise, false.</returns>
+    public static boolean isOwnTransactionStep(int _step)
+    {
+        return _step == AAXBlindReceiptScreenBuilder::VendorStep
+            || _step == AAXBlindReceiptScreenBuilder::CustomerStep
+            || _step == AAXBlindReceiptScreenBuilder::SummaryStep;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>orderHasLines</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a purchase order has lines.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order.</param>
+    /// <returns>True if the order has a line; otherwise, false.</returns>
+    public static boolean orderHasLines(PurchId _purchId)
+    {
+        PurchLine purchLine;
+
+        if (!_purchId)
+        {
+            return false;
+        }
+
+        select firstonly RecId from purchLine
+            where purchLine.PurchId   == _purchId
+               && purchLine.IsDeleted == NoYes::No;
+
+        return purchLine.RecId != 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendAccount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the vendor of the order being entered, or the vendor the worker picked before the order exists.
+    /// </summary>
+    /// <returns>The vendor account.</returns>
+    public VendAccount vendAccount()
+    {
+        if (pass.hasValue(#PONum))
+        {
+            return PurchTable::find(pass.lookupStr(#PONum)).OrderAccount;
+        }
+
+        return pass.lookupStr(AAXBlindReceiptScreenBuilder::VendAccountControl);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>warehouse</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the worker's current warehouse.
+    /// </summary>
+    /// <returns>The warehouse of the worker's session.</returns>
+    public InventLocationId warehouse()
+    {
+        return WHSWorkUserSession::find(pass.lookupStr(#UserId)).InventLocationId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildMessage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the message line a screen starts with.
+    /// </summary>
+    /// <param name = "_text">The message; nothing is built when it is empty.</param>
+    /// <param name = "_color">The color of the message.</param>
+    /// <returns>Container holding the message control, or an empty container.</returns>
+    public container buildMessage(str _text, WHSRFColorText _color = WHSRFColorText::Error)
+    {
+        if (!_text)
+        {
+            return conNull();
+        }
+
+        return [workExecuteDisplay.buildControl(#RFLabel, #RFError, _text, 1, '', #WHSRFUndefinedDataType, '', 0, true, '', _color)];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildButton</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds a button.
+    /// </summary>
+    /// <param name = "_name">The name the flow receives when the button is pressed.</param>
+    /// <param name = "_label">The caption.</param>
+    /// <param name = "_default">True for the button the Enter key presses.</param>
+    /// <returns>Container holding the button control.</returns>
+    public container buildButton(str _name, str _label, boolean _default = false)
+    {
+        return [workExecuteDisplay.buildControl(#RFButton, _name, _label, 1, '', #WHSRFUndefinedDataType, '', _default ? 1 : 0)];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildProfileError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the screen shown when the menu item has no blind receipt profile.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildProfileError(container _header)
+    {
+        nextStep = 0;
+
+        return this.buildMessage(strFmt("@AAXBlindReceiving:MobileNoProfile", pass.lookupStr(#MenuItem))) + _header;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildOrderHeader</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the read-only order number and vendor of the order being entered.
+    /// </summary>
+    /// <returns>Container holding the controls, or an empty container before the order exists.</returns>
+    public container buildOrderHeader()
+    {
+        container ret;
+
+        if (pass.hasValue(#PONum))
+        {
+            ret += [workExecuteDisplay.buildControl(#RFText, 'AAXBlindHeaderPurchId', "@AAXBlindReceiving:MobileOrder", 1, pass.lookupStr(#PONum), extendedTypeNum(PurchId), '', 0, false)];
+            ret += [workExecuteDisplay.buildControl(#RFText, 'AAXBlindHeaderVendAccount', "@AAXBlindReceiving:MobileVendor", 1, this.vendAccount(), extendedTypeNum(VendAccount), '', 0, false)];
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the vendor step that starts an order created on the device.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <param name = "_color">The color of the message; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildVendor(container _header, str _message = '', WHSRFColorText _color = WHSRFColorText::Error)
+    {
+        container ret = this.buildMessage(_message, _color) + _header;
+
+        ret += [workExecuteDisplay.buildControl(#RFText, AAXBlindReceiptScreenBuilder::VendAccountControl, "@AAXBlindReceiving:MobileVendor", 1, '', extendedTypeNum(VendAccount), '', 0)];
+        ret += this.buildButton(#RFOK, "@SYS5473", true);
+        ret += this.buildButton(AAXBlindReceiptScreenBuilder::ResumeOrderButton, "@AAXBlindReceiving:BtnResumeOrder");
+
+        nextStep = AAXBlindReceiptScreenBuilder::VendorStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildOrderNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the order number step: today's order of the lead, or an open order the worker resumes.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <param name = "_canGoBack">True to offer going back to the vendor step; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildOrderNumber(container _header, str _message = '', boolean _canGoBack = false)
+    {
+        container ret = this.buildMessage(_message) + _header;
+
+        ret += [workExecuteDisplay.buildControl(#RFText, AAXBlindReceiptScreenBuilder::PurchIdControl, "@AAXBlindReceiving:MobileOrder", 1, '', extendedTypeNum(PurchId), '', 0)];
+        ret += this.buildButton(#RFOK, "@SYS5473", true);
+
+        if (_canGoBack)
+        {
+            ret += this.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+        }
+
+        nextStep = AAXBlindReceiptScreenBuilder::OrderStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the bill-to customer choice for a vendor with several customers.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <param name = "_candidates">The customer accounts the worker picks from.</param>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildCustomer(container _header, container _candidates, str _message = '')
+    {
+        VendAccount vendAccount = pass.lookupStr(AAXBlindReceiptScreenBuilder::VendAccountControl);
+        container   ret         = this.buildMessage(_message) + _header;
+        str         elements;
+
+        ret += [workExecuteDisplay.buildControl(#RFText, 'AAXBlindHeaderVendAccount', "@AAXBlindReceiving:MobileVendor", 1, vendAccount, extendedTypeNum(VendAccount), '', 0, false)];
+        ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindCustomerPick', strFmt("@AAXBlindReceiving:MobileCustomerPick", vendAccount), 1, '', #WHSRFUndefinedDataType, '', 0)];
+
+        for (int i = 1; i <= conLen(_candidates); i++)
+        {
+            CustAccount custAccount = conPeek(_candidates, i);
+
+            elements += (i > 1 ? '||' : '') + custAccount;
+            ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindCustomer' + int2Str(i), strFmt('%1 - %2', custAccount, CustTable::find(custAccount).name()), 1, '', #WHSRFUndefinedDataType, '', 0)];
+        }
+
+        ret += [workExecuteDisplay.buildControl(#RFCombobox, AAXBlindReceiptScreenBuilder::CustAccountControl, "@AAXBlindReceiving:MobileCustomer", 1, elements, #WHSRFUndefinedDataType, '', 0, true, conPeek(_candidates, 1), WHSRFColorText::Default, extendedTypeNum(CustAccount))];
+        ret += this.buildButton(#RFOK, "@SYS5473", true);
+        ret += this.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+
+        nextStep = AAXBlindReceiptScreenBuilder::CustomerStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildItemChoice</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the list of allowed items that match the text the worker typed, to pick one from.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <param name = "_searchText">The text the worker typed.</param>
+    /// <param name = "_items">The matching items as [item number, item name] containers.</param>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildItemChoice(container _header, str _searchText, container _items, str _message = '')
+    {
+        container ret = this.buildMessage(_message) + _header;
+        str       elements;
+
+        ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindItemPick', strFmt("@AAXBlindReceiving:MobileItemPick", _searchText), 1, '', #WHSRFUndefinedDataType, '', 0)];
+
+        for (int i = 1; i <= conLen(_items); i++)
+        {
+            ItemId itemId;
+            str    itemName;
+
+            [itemId, itemName] = conPeek(_items, i);
+
+            elements += (i > 1 ? '||' : '') + itemId;
+            ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindItemChoice' + int2Str(i), strFmt('%1 - %2', itemId, itemName), 1, '', #WHSRFUndefinedDataType, '', 0)];
+        }
+
+        ret += [workExecuteDisplay.buildControl(#RFCombobox, AAXBlindReceiptScreenBuilder::ItemChoiceControl, "@SYS14428", 1, elements, #WHSRFUndefinedDataType, '', 0, true, conPeek(conPeek(_items, 1), 1), WHSRFColorText::Default, extendedTypeNum(ItemId))];
+        ret += this.buildButton(#RFOK, "@SYS5473", true);
+        ret += this.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+
+        nextStep = AAXBlindReceiptScreenBuilder::ItemChoiceStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildLineLabels</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds one line of text per order line: line number, item, name, product dimensions, quantity and unit.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order.</param>
+    /// <returns>Container holding the line labels, or a single label when the order has no lines.</returns>
+    public container buildLineLabels(PurchId _purchId)
+    {
+        container lines = AAXBlindReceiptOrderService::summaryLines(_purchId);
+        container ret;
+
+        for (int i = 1; i <= conLen(lines); i++)
+        {
+            TradeLineNumber lineNumber;
+            ItemId          itemId;
+            str             itemName;
+            str             dimensions;
+            PurchQty        qty;
+            PurchUnit       unit;
+
+            [lineNumber, itemId, itemName, dimensions, qty, unit] = conPeek(lines, i);
+
+            str text = strFmt("@AAXBlindReceiving:MobileSummaryLine", AAXBlindReceiptScreenBuilder::lineNumberText(lineNumber), itemId, itemName, WHSWorkExecuteDisplay::num2StrDisplay(qty), unit);
+
+            if (dimensions)
+            {
+                text += '\n' + dimensions;
+            }
+
+            ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindLine' + int2Str(i), text, 1, '', #WHSRFUndefinedDataType, '', 0)];
+        }
+
+        if (!conLen(ret))
+        {
+            ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindNoLines', "@AAXBlindReceiving:MobileSummaryNoLines", 1, '', #WHSRFUndefinedDataType, '', 0)];
+        }
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineNumberText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Formats a purchase line number without decimals.
+    /// </summary>
+    /// <param name = "_lineNumber">The line number.</param>
+    /// <returns>The line number as text.</returns>
+    public static str lineNumberText(TradeLineNumber _lineNumber)
+    {
+        return int642Str(_lineNumber);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildSummary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the order summary the worker checks before confirming: order number, vendor, bill-to
+    /// customer and every line, with Confirm, Back and Cancel order.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildSummary(container _header, str _message = '')
+    {
+        PurchTable purchTable = PurchTable::find(pass.lookupStr(#PONum));
+        container  ret        = this.buildMessage(_message) + _header;
+
+        ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindSummaryTitle', "@AAXBlindReceiving:MobileSummaryTitle", 1, '', #WHSRFUndefinedDataType, '', 0)];
+        ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindSummaryOrder', strFmt("@AAXBlindReceiving:MobileSummaryOrder", purchTable.PurchId, purchTable.OrderAccount, purchTable.PurchName), 1, '', #WHSRFUndefinedDataType, '', 0)];
+
+        if (purchTable.AAXBlindReceiptCustAccount)
+        {
+            ret += [workExecuteDisplay.buildControl(#RFLabel, 'AAXBlindSummaryCustomer', strFmt("@AAXBlindReceiving:MobileSummaryCustomer", purchTable.AAXBlindReceiptCustAccount, CustTable::find(purchTable.AAXBlindReceiptCustAccount).name()), 1, '', #WHSRFUndefinedDataType, '', 0)];
+        }
+
+        ret += this.buildLineLabels(purchTable.PurchId);
+
+        // Back is the Enter key, so the order is only confirmed on purpose
+        if (AAXBlindReceiptScreenBuilder::orderHasLines(purchTable.PurchId))
+        {
+            ret += this.buildButton(AAXBlindReceiptScreenBuilder::ConfirmButton, "@AAXBlindReceiving:BtnConfirm");
+        }
+
+        ret += this.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack", true);
+        ret += this.buildButton(AAXBlindReceiptScreenBuilder::CancelOrderButton, "@AAXBlindReceiving:BtnCancelOrder");
+
+        nextStep = AAXBlindReceiptScreenBuilder::SummaryStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the vendor step. A valid vendor leads to the customer choice, or straight to a new order
+    /// when the bill-to method needs no choice.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>The next screen, or an empty container when the order is created and in the pass.</returns>
+    public container processVendor(container _con, container _header)
+    {
+        VendAccount vendAccount = AAXBlindReceiptScreenBuilder::controlValue(_con, AAXBlindReceiptScreenBuilder::VendAccountControl);
+
+        if (!vendAccount)
+        {
+            return this.buildVendor(_header, message);
+        }
+
+        str error = AAXBlindReceiptOrderService::vendorError(profile, vendAccount);
+
+        if (error)
+        {
+            return this.buildVendor(_header, error);
+        }
+
+        pass.insert(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount);
+
+        AAXBlindReceiptBillToResolver resolver = AAXBlindReceiptBillToResolver::newMethod(profile.BillToMethod);
+
+        if (!resolver)
+        {
+            return this.buildVendor(_header, strFmt("@AAXBlindReceiving:MobileBillToUnavailable", profile.ProfileId));
+        }
+
+        if (!resolver.isRequired())
+        {
+            return this.createOrder(_header, '');
+        }
+
+        container candidates = resolver.candidates(vendAccount);
+
+        switch (conLen(candidates))
+        {
+            case 0:
+                return this.buildVendor(_header, resolver.noCandidateError(vendAccount));
+
+            case 1:
+                return this.createOrder(_header, conPeek(candidates, 1));
+        }
+
+        return this.buildCustomer(_header, candidates);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the customer choice and creates the order for the chosen customer.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>The next screen, or an empty container when the order is created and in the pass.</returns>
+    public container processCustomer(container _con, container _header)
+    {
+        AAXBlindReceiptBillToResolver resolver = AAXBlindReceiptBillToResolver::newMethod(profile.BillToMethod);
+
+        if (!resolver)
+        {
+            return this.buildVendor(_header, strFmt("@AAXBlindReceiving:MobileBillToUnavailable", profile.ProfileId));
+        }
+
+        container   candidates  = resolver.candidates(pass.lookupStr(AAXBlindReceiptScreenBuilder::VendAccountControl));
+        CustAccount custAccount = AAXBlindReceiptScreenBuilder::controlValue(_con, AAXBlindReceiptScreenBuilder::CustAccountControl);
+
+        if (!custAccount || !conFind(candidates, custAccount))
+        {
+            return this.buildCustomer(_header, candidates, "@AAXBlindReceiving:MobileCustomerRequired");
+        }
+
+        return this.createOrder(_header, custAccount);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the order for the vendor in the pass and the bill-to customer, and puts it in the pass.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls, for the vendor step on failure.</param>
+    /// <param name = "_custAccount">The bill-to customer; empty when the profile bills to no customer.</param>
+    /// <returns>The vendor step with the reason on failure; otherwise, an empty container.</returns>
+    private container createOrder(container _header, CustAccount _custAccount)
+    {
+        VendAccount vendAccount      = pass.lookupStr(AAXBlindReceiptScreenBuilder::VendAccountControl);
+        int         startInfologLine = infologLine();
+        PurchTable  purchTable;
+
+        try
+        {
+            purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, this.warehouse(), _custAccount, pass.lookupStr(#UserId));
+        }
+        catch (Exception::Error)
+        {
+            // Only caught outside a transaction; the vendor step shows why
+            return this.buildVendor(_header, WHSWorkExecuteDisplay::parseInfoLogForErrorString(startInfologLine + 1));
+        }
+
+        pass.insert(#PONum, purchTable.PurchId);
+        pass.insert(AAXBlindReceiptScreenBuilder::CustAccountControl, _custAccount);
+
+        message = strFmt("@AAXBlindReceiving:MobileOrderCreated", purchTable.PurchId, vendAccount);
+
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildResume</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the order number step for resuming an open order from the vendor step.
+    /// </summary>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>Container holding the screen.</returns>
+    public container buildResume(container _header)
+    {
+        return this.buildOrderNumber(_header, '', true);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processOrderNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the order number step. The order must be one the profile and the worker's warehouse can receive.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <param name = "_canGoBack">True to offer going back to the vendor step.</param>
+    /// <returns>The order number step on failure, or an empty container when the order is in the pass.</returns>
+    public container processOrderNumber(container _con, container _header, boolean _canGoBack)
+    {
+        PurchId purchId = AAXBlindReceiptScreenBuilder::controlValue(_con, AAXBlindReceiptScreenBuilder::PurchIdControl);
+
+        if (!purchId)
+        {
+            return this.buildOrderNumber(_header, '', _canGoBack);
+        }
+
+        str error = AAXBlindReceiptOrder::receivingError(purchId, this.warehouse(), profile);
+
+        if (error)
+        {
+            return this.buildOrderNumber(_header, error, _canGoBack);
+        }
+
+        PurchTable purchTable = PurchTable::find(purchId);
+
+        pass.insert(#PONum, purchTable.PurchId);
+        pass.insert(AAXBlindReceiptScreenBuilder::VendAccountControl, purchTable.OrderAccount);
+        pass.insert(AAXBlindReceiptScreenBuilder::CustAccountControl, purchTable.AAXBlindReceiptCustAccount);
+
+        message = strFmt("@AAXBlindReceiving:MobileOrderResumed", purchTable.PurchId);
+
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildItemChoiceForText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the item choice for a text that isn't an item, when allowed items match it.
+    /// </summary>
+    /// <param name = "_searchText">The text the worker typed.</param>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>The item choice screen, or an empty container when no allowed item matches.</returns>
+    public container buildItemChoiceForText(str _searchText, container _header)
+    {
+        container items = AAXBlindReceiptItemRuleCheck::matchingItems(profile, this.vendAccount(), _searchText);
+
+        if (!conLen(items))
+        {
+            return conNull();
+        }
+
+        pass.insert(AAXBlindReceiptScreenBuilder::ItemSearchKey, _searchText);
+
+        return this.buildItemChoice(_header, _searchText, items);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processItemChoice</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the item choice. The picked item must be one of the matching items.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>The item choice again on failure, or an empty container when an item is picked.</returns>
+    public container processItemChoice(container _con, container _header)
+    {
+        str       searchText = pass.lookupStr(AAXBlindReceiptScreenBuilder::ItemSearchKey);
+        container items      = AAXBlindReceiptItemRuleCheck::matchingItems(profile, this.vendAccount(), searchText);
+        ItemId    picked     = AAXBlindReceiptScreenBuilder::controlValue(_con, AAXBlindReceiptScreenBuilder::ItemChoiceControl);
+
+        for (int i = 1; i <= conLen(items); i++)
+        {
+            if (picked && conPeek(conPeek(items, i), 1) == picked)
+            {
+                pickedItemId = picked;
+                pass.remove(AAXBlindReceiptScreenBuilder::ItemSearchKey);
+
+                return conNull();
+            }
+        }
+
+        if (!conLen(items))
+        {
+            nextStep = AAXBlindReceiptScreenBuilder::ItemChoiceStep;
+
+            return this.buildMessage(strFmt("@AAXBlindReceiving:ErrItemNotFound", searchText)) + _header
+                + this.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack", true);
+        }
+
+        return this.buildItemChoice(_header, searchText, items, "@AAXBlindReceiving:MobileItemRequired");
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processSummary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes a button on the summary. Confirm runs the standard confirmation and Cancel order deletes
+    /// the order; on failure the summary is shown again with the reason and the order stays open. Runs
+    /// outside a transaction.
+    /// </summary>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <param name = "_header">The flow's title and header controls.</param>
+    /// <returns>The summary again, or an empty container when the order is confirmed or cancelled, or
+    /// the worker went back to the lines.</returns>
+    public container processSummary(str _buttonClicked, container _header)
+    {
+        PurchId purchId = pass.lookupStr(#PONum);
+        str     error;
+
+        switch (_buttonClicked)
+        {
+            case AAXBlindReceiptScreenBuilder::ConfirmButton:
+                error = AAXBlindReceiptOrderService::confirmOrder(purchId);
+
+                if (error)
+                {
+                    return this.buildSummary(_header, error);
+                }
+
+                message = strFmt("@AAXBlindReceiving:MobileOrderConfirmed", purchId);
+                return conNull();
+
+            case AAXBlindReceiptScreenBuilder::CancelOrderButton:
+                error = AAXBlindReceiptOrderService::cancelOrder(purchId);
+
+                if (error)
+                {
+                    return this.buildSummary(_header, error);
+                }
+
+                this.clearOrder();
+                message = strFmt("@AAXBlindReceiving:MobileOrderCancelled", purchId);
+                return conNull();
+
+            case AAXBlindReceiptScreenBuilder::BackButton:
+                return conNull();
+        }
+
+        return this.buildSummary(_header);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>changeVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes the empty order so the worker can pick another vendor. It goes right away, in the
+    /// transaction of this request, since the worker may leave the menu item from the vendor step and
+    /// nothing else deletes an unconfirmed order with nothing registered. An order with lines stays.
+    /// </summary>
+    /// <returns>True if the order had no lines and was deleted; otherwise, false, with the reason in
+    /// <c>parmMessage</c> when the order couldn't be deleted.</returns>
+    public boolean changeVendor()
+    {
+        PurchId purchId = pass.lookupStr(#PONum);
+
+        if (AAXBlindReceiptScreenBuilder::orderHasLines(purchId))
+        {
+            return false;
+        }
+
+        if (purchId)
+        {
+            // A failure that throws rolls back the request, and the worker stays on the order
+            message = AAXBlindReceiptOrderService::cancelOrder(purchId);
+
+            if (message)
+            {
+                return false;
+            }
+        }
+
+        this.clearOrder();
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>clearOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes the order, its vendor and customer and any item search from the pass.
+    /// </summary>
+    public void clearOrder()
+    {
+        pass.remove(#PONum);
+        pass.remove(AAXBlindReceiptScreenBuilder::VendAccountControl);
+        pass.remove(AAXBlindReceiptScreenBuilder::CustAccountControl);
+        pass.remove(AAXBlindReceiptScreenBuilder::ItemSearchKey);
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

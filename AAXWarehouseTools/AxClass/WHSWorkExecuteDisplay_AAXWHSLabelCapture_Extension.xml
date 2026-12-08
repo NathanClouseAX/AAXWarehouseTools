@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>WHSWorkExecuteDisplay_AAXWHSLabelCapture_Extension</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Extension of the <c>WHSWorkExecuteDisplay</c> class for label capture. Renders and attaches the
+/// labels a mobile device step captured once the step has been processed and its transaction
+/// committed, so the images appear on the Work record without waiting for the render batch.
+/// </summary>
+[ExtensionOf(classStr(WHSWorkExecuteDisplay))]
+final class WHSWorkExecuteDisplay_AAXWHSLabelCapture_Extension
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>getNextFormXML</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>getNextFormXML</c>, the step entry point of the Warehouse Management mobile app, to
+    /// render the labels the step captured after the base implementation is called with <c>next</c>.
+    /// </summary>
+    /// <param name = "_con">A container with the current form state.</param>
+    /// <param name = "_xmlTranslator">The translator used for serialization.</param>
+    /// <returns>The next form state as XML.</returns>
+    public static str getNextFormXML(container _con, WHSServiceXMLTranslator _xmlTranslator)
+    {
+        str ret = next getNextFormXML(_con, _xmlTranslator);
+
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>getNextForm</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Extends <c>getNextForm</c>, the container-based step entry point, to render the labels the step
+    /// captured after the base implementation is called with <c>next</c>.
+    /// </summary>
+    /// <param name = "_con">A container with the current form state.</param>
+    /// <returns>A container with the next form state.</returns>
+    public static container getNextForm(container _con)
+    {
+        container ret = next getNextForm(_con);
+
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

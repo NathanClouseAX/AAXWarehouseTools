@@ -145,6 +145,14 @@ public class AAXWHSItemIdentityProfileStaging extends common
 			<Label>@AAXWarehouseTools:IdentitySeparator</Label>
 			<StringSize>10</StringSize>
 		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldEnum">
+			<Name>SeparatorAsTyped</Name>
+			<ExtendedDataType>NoYesId</ExtendedDataType>
+			<IsSystemGenerated>Yes</IsSystemGenerated>
+			<Label>@AAXWarehouseTools:IdentitySeparatorAsTyped</Label>
+			<EnumType>NoYes</EnumType>
+		</AxTableField>
 	</Fields>
 	<FullTextIndexes />
 	<Indexes>

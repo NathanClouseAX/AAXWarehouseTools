@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelCapturePurgeTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of <c>AAXWHSLabelCapturePurge</c>, the retention clean-up: which attachments and staging rows
+/// it removes and which it keeps, measured against the retention days parameter.
+/// </summary>
+public final class AAXWHSLabelCapturePurgeTest extends SysTestCase
+{
+    private const int RetentionDays = 5;
+
+    private WHSWorkTable work;
+    private utcDateTime  aged;
+    private utcDateTime  recent;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets a five-day retention window and creates a Work record, with one time just outside the window
+    /// and one just inside it.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        AAXWHSLabelTestHelper::setRetentionDays(RetentionDays);
+        work   = AAXWHSLabelTestHelper::createWork();
+        aged   = DateTimeUtil::addDays(DateTimeUtil::utcNow(), -(RetentionDays + 1));
+        recent = DateTimeUtil::addDays(DateTimeUtil::utcNow(), -(RetentionDays - 1));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run_AgedLabelPreviewAttachment_IsDeleted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A Label preview attachment on Work older than the retention window is deleted; a newer one stays.
+    /// </summary>
+    [SysTestMethod]
+    public void run_AgedLabelPreviewAttachment_IsDeleted()
+    {
+        // Given
+        DocuRef agedRef  = AAXWHSLabelTestHelper::createDocuRef(work, AAXWHSLabelTestHelper::LabelPreviewDocuTypeId, aged);
+        DocuRef recentRef = AAXWHSLabelTestHelper::createDocuRef(work, AAXWHSLabelTestHelper::LabelPreviewDocuTypeId, recent);
+        this.assertEquals(aged, DocuRef::findRecId(agedRef.RecId).createdDateTime, 'The aged attachment should carry its creation time.');
+
+        // When
+        this.runPurge();
+
+        // Then
+        this.assertFalse(DocuRef::findRecId(agedRef.RecId).RecId != 0, 'The aged attachment should be deleted.');
+        this.assertTrue(DocuRef::findRecId(recentRef.RecId).RecId != 0, 'The recent attachment should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run_AgedOtherAttachments_AreKept</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The purge only removes Label preview attachments on Work: an aged attachment of another type on
+    /// Work, and an aged Label preview attachment on another table, stay.
+    /// </summary>
+    [SysTestMethod]
+    public void run_AgedOtherAttachments_AreKept()
+    {
+        // Given
+        WHSLicensePlateLabel label = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+
+        DocuRef otherType  = AAXWHSLabelTestHelper::createDocuRef(work, AAXWHSLabelTestHelper::OtherDocuTypeId, aged);
+        DocuRef otherTable = AAXWHSLabelTestHelper::createDocuRef(label, AAXWHSLabelTestHelper::LabelPreviewDocuTypeId, aged);
+
+        // When
+        this.runPurge();
+
+        // Then
+        this.assertTrue(DocuRef::findRecId(otherType.RecId).RecId != 0, 'An attachment of another type should stay.');
+        this.assertTrue(DocuRef::findRecId(otherTable.RecId).RecId != 0, 'A Label preview attachment on another table should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run_AgedTerminalStagingRows_AreDeleted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Aged Done and Poison staging rows are deleted; newer ones stay.
+    /// </summary>
+    [SysTestMethod]
+    public void run_AgedTerminalStagingRows_AreDeleted()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging agedDone    = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'DONE', AAXWHSLabelCaptureStatus::Done, aged);
+        AAXWHSLabelCaptureStaging agedPoison  = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'POISON', AAXWHSLabelCaptureStatus::Poison, aged);
+        AAXWHSLabelCaptureStaging recentDone  = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'RECENT', AAXWHSLabelCaptureStatus::Done, recent);
+        this.assertEquals(aged, AAXWHSLabelCaptureStaging::find(agedDone.RecId).createdDateTime, 'The aged row should carry its creation time.');
+
+        // When
+        this.runPurge();
+
+        // Then
+        this.assertFalse(AAXWHSLabelCaptureStaging::find(agedDone.RecId).RecId != 0, 'The aged Done row should be deleted.');
+        this.assertFalse(AAXWHSLabelCaptureStaging::find(agedPoison.RecId).RecId != 0, 'The aged Poison row should be deleted.');
+        this.assertTrue(AAXWHSLabelCaptureStaging::find(recentDone.RecId).RecId != 0, 'The recent Done row should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run_AgedOpenStagingRows_AreKept</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Aged Pending, Processing and Error rows are never purged.
+    /// </summary>
+    [SysTestMethod]
+    public void run_AgedOpenStagingRows_AreKept()
+    {
+        // Given
+        AAXWHSLabelCaptureStaging pending    = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'PENDING', AAXWHSLabelCaptureStatus::Pending, aged);
+        AAXWHSLabelCaptureStaging processing = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'PROCESSING', AAXWHSLabelCaptureStatus::Processing, aged);
+        AAXWHSLabelCaptureStaging failed     = AAXWHSLabelTestHelper::createStaging(work.WorkId, 'ERROR', AAXWHSLabelCaptureStatus::Error, aged);
+
+        // When
+        this.runPurge();
+
+        // Then
+        this.assertTrue(AAXWHSLabelCaptureStaging::find(pending.RecId).RecId != 0, 'A Pending row should stay.');
+        this.assertTrue(AAXWHSLabelCaptureStaging::find(processing.RecId).RecId != 0, 'A Processing row should stay.');
+        this.assertTrue(AAXWHSLabelCaptureStaging::find(failed.RecId).RecId != 0, 'An Error row should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run_LongerRetention_KeepsAttachment</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The window comes from the retention days parameter: with a longer window the same attachment stays.
+    /// </summary>
+    [SysTestMethod]
+    public void run_LongerRetention_KeepsAttachment()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRetentionDays(RetentionDays + 5);
+        DocuRef docuRef = AAXWHSLabelTestHelper::createDocuRef(work, AAXWHSLabelTestHelper::LabelPreviewDocuTypeId, aged);
+
+        // When
+        this.runPurge();
+
+        // Then
+        this.assertTrue(DocuRef::findRecId(docuRef.RecId).RecId != 0, 'The attachment should stay within the longer window.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run_RenderedAttachment_IsDeletedWithItsFile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A real rendered attachment that has aged is deleted together with its file reference.
+    /// </summary>
+    [SysTestMethod]
+    public void run_RenderedAttachment_IsDeletedWithItsFile()
+    {
+        // Given
+        AAXWHSLabelTestHelper::enableCapture();
+        AAXWHSLabelCaptureRenderService::renderAndAttach(work, AAXWHSLabelTestHelper::zplBlock('PURGE'), 'AAXHASHPURGE', work.WorkId);
+
+        DocuRef docuRef;
+        select firstonly forupdate docuRef
+            where docuRef.RefTableId == tableNum(WHSWorkTable)
+               && docuRef.RefRecId   == work.RecId
+               && docuRef.TypeId     == AAXWHSLabelTestHelper::LabelPreviewDocuTypeId;
+
+        RefRecId valueRecId = docuRef.ValueRecId;
+        this.assertTrue(valueRecId != 0, 'The attachment should have a file.');
+
+        // Age the attachment by recreating it with an earlier creation time
+        DocuRef agedRef;
+        buf2Buf(docuRef, agedRef);
+
+        ttsbegin;
+        docuRef.doDelete();
+        new OverwriteSystemfieldsPermission().assert();
+        agedRef.overwriteSystemfields(true);
+        agedRef.(fieldNum(DocuRef, CreatedDateTime)) = aged;
+        agedRef.doInsert();
+        CodeAccessPermission::revertAssert();
+        ttscommit;
+
+        // When
+        this.runPurge();
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The aged attachment should be deleted.');
+        this.assertFalse(DocuValue::find(valueRecId).RecId != 0, 'The file reference should be deleted with it.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>packUnpack_CurrentVersion_RoundTrips</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The purge carries no state beyond its version: its packed state unpacks, and another version doesn't.
+    /// </summary>
+    [SysTestMethod]
+    public void packUnpack_CurrentVersion_RoundTrips()
+    {
+        // Given
+        AAXWHSLabelCapturePurge purge = AAXWHSLabelCapturePurge::construct();
+
+        // Then
+        this.assertTrue(purge.unpack(purge.pack()), 'The packed state should unpack.');
+        this.assertFalse(purge.unpack([99]), 'Another version should not unpack.');
+        this.assertTrue(purge.canGoBatchJournal(), 'The purge should be schedulable in batch.');
+        this.assertTrue(purge.isRetryable(), 'The purge should be retryable.');
+        this.assertEquals("@AAXWarehouseTools:CapturePurgeBatch", AAXWHSLabelCapturePurge::description(), 'The description should name the purge.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>runPurge</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the purge as the batch does.
+    /// </summary>
+    private void runPurge()
+    {
+        int infologStart = infologLine();
+
+        try
+        {
+            AAXWHSLabelCapturePurge::construct().run();
+        }
+        catch
+        {
+            this.fail('The purge failed: ' + AAXWHSLabelTestHelper::infologText(infologStart));
+        }
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

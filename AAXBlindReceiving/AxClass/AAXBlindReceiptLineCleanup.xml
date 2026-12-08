@@ -16,26 +16,39 @@ public final class AAXBlindReceiptLineCleanup
 				<Name>deleteLinesForWork</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Deletes the device-added lines of a cancelled work whose registration was reversed.
+    /// Deletes the device-added lines of a cancelled work whose registration was reversed, then the
+    /// batches those lines created that nothing else uses.
     /// </summary>
     /// <param name = "_workId">The cancelled work.</param>
     public static void deleteLinesForWork(WHSWorkId _workId)
     {
         PurchLine   purchLine;
         WHSWorkLine workLine;
+        List        deletedLines = new List(Types::Record);
 
         ttsbegin;
 
-        while select InventTransId from purchLine
+        while select InventTransId, ItemId, InventDimId, PurchId from purchLine
             where purchLine.AAXBlindReceiptWorker != ''
             exists join workLine
                 where workLine.WorkId        == _workId
                    && workLine.InventTransId == purchLine.InventTransId
         {
-            AAXBlindReceiptLineCleanup::deleteIfUnregistered(purchLine.InventTransId);
+            if (AAXBlindReceiptLineCleanup::deleteIfUnregistered(purchLine.InventTransId))
+            {
+                deletedLines.addEnd(purchLine.data());
+            }
         }
 
         ttscommit;
+
+        // After the commit, so the batches no longer show the deleted lines' on-hand
+        ListEnumerator enumerator = deletedLines.getEnumerator();
+
+        while (enumerator.moveNext())
+        {
+            AAXBlindReceiptLineCreator::deleteDeviceBatchOfLine(enumerator.current());
+        }
     }
 
 ]]></Source>
@@ -45,14 +58,16 @@ public final class AAXBlindReceiptLineCleanup
 				<Source><![CDATA[
     /// <summary>
     /// Deletes every open device-added line in the current company that has no registered or
-    /// received quantity left, each in its own transaction. Lines added in the last 12 hours are
-    /// skipped, since a worker may still be confirming them, and a line that fails is left for the
-    /// next run.
+    /// received quantity left and was abandoned, each in its own transaction. Orders that got a
+    /// device-added line in the last 12 hours are skipped, since a worker may still be entering or
+    /// confirming them, and a line that fails is left for the next run. The batch a deleted line
+    /// created goes too when nothing else uses it.
     /// </summary>
     /// <returns>The number of lines deleted.</returns>
     public static int deleteUnregisteredLines()
     {
         PurchLine   purchLine;
+        PurchLine   recentLine;
         utcDateTime addedBefore = DateTimeUtil::addHours(DateTimeUtil::utcNow(), -12);
         List        candidates  = new List(Types::String);
         int         deleted;
@@ -61,6 +76,10 @@ public final class AAXBlindReceiptLineCleanup
             where purchLine.AAXBlindReceiptWorker   != ''
                && purchLine.RemainPurchPhysical     != 0
                && purchLine.AAXBlindReceiptDateTime <  addedBefore
+            notexists join recentLine
+                where recentLine.PurchId                 == purchLine.PurchId
+                   && recentLine.AAXBlindReceiptWorker   != ''
+                   && recentLine.AAXBlindReceiptDateTime >= addedBefore
         {
             candidates.addEnd(purchLine.InventTransId);
         }
@@ -70,13 +89,18 @@ public final class AAXBlindReceiptLineCleanup
         while (enumerator.moveNext())
         {
             InventTransId inventTransId = enumerator.current();
+            boolean       lineDeleted   = false;
 
             try
             {
                 ttsbegin;
 
-                if (AAXBlindReceiptLineCleanup::deleteIfUnregistered(inventTransId))
+                purchLine = PurchLine::findInventTransId(inventTransId);
+
+                if (AAXBlindReceiptLineCleanup::isAbandoned(purchLine)
+                    && AAXBlindReceiptLineCleanup::deleteIfUnregistered(inventTransId))
                 {
+                    lineDeleted = true;
                     deleted++;
                 }
 
@@ -86,9 +110,57 @@ public final class AAXBlindReceiptLineCleanup
             {
                 warning(strFmt("@AAXBlindReceiving:CleanupLineFailed", inventTransId));
             }
+
+            // After the commit, so the batch no longer shows the deleted line's on-hand
+            if (lineDeleted)
+            {
+                AAXBlindReceiptLineCreator::deleteDeviceBatchOfLine(purchLine);
+            }
         }
 
         return deleted;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isAbandoned</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the nightly cleanup may delete an unregistered device-added line. On a
+    /// confirmed order only a line whose put-away work was cancelled goes, since a line that
+    /// registration at confirmation couldn't register holds goods the worker received. On an order
+    /// not yet confirmed a line goes only once registration started on the order; until then the
+    /// order is still being entered and registration at confirmation registers its lines.
+    /// </summary>
+    /// <param name = "_purchLine">The unregistered device-added line.</param>
+    /// <returns>True if the line may be deleted; otherwise, false.</returns>
+    public static boolean isAbandoned(PurchLine _purchLine)
+    {
+        if (_purchLine.purchTable().DocumentState == VersioningDocumentState::Confirmed)
+        {
+            WHSWorkLine workLine;
+
+            select firstonly RecId from workLine
+                where workLine.InventTransId == _purchLine.InventTransId
+                   && workLine.WorkStatus    == WHSWorkStatus::Cancelled;
+
+            return workLine.RecId != 0;
+        }
+
+        InventTransOrigin inventTransOrigin;
+        InventTrans       inventTrans;
+
+        select firstonly RecId from inventTrans
+            where inventTrans.StatusReceipt == StatusReceipt::Registered
+               || inventTrans.StatusReceipt == StatusReceipt::Received
+               || inventTrans.StatusReceipt == StatusReceipt::Purchased
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId             == inventTrans.InventTransOrigin
+                   && inventTransOrigin.ReferenceCategory == InventTransType::Purch
+                   && inventTransOrigin.ReferenceId       == _purchLine.PurchId;
+
+        return inventTrans.RecId != 0;
     }
 
 ]]></Source>

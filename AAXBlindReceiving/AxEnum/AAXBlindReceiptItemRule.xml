@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxEnum xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptItemRule</Name>
+	<Label>@AAXBlindReceiving:ItemRule</Label>
+	<EnumValues>
+		<AxEnumValue>
+			<Name>ApprovedVendorList</Name>
+			<Label>@AAXBlindReceiving:ItemRuleApprovedVendorList</Label>
+		</AxEnumValue>
+		<AxEnumValue>
+			<Name>PrimaryVendor</Name>
+			<Label>@AAXBlindReceiving:ItemRulePrimaryVendor</Label>
+			<Value>1</Value>
+		</AxEnumValue>
+		<AxEnumValue>
+			<Name>AnyItem</Name>
+			<Label>@AAXBlindReceiving:ItemRuleAnyItem</Label>
+			<Value>2</Value>
+		</AxEnumValue>
+	</EnumValues>
+</AxEnum>

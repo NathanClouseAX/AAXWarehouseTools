@@ -17,18 +17,29 @@ public final class AAXZplRenderService
 				<Name>renderToPngList</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Renders ZPL to a list of PNG images, one container per ^XA..^XZ label block. When the label
-    /// declares no size and the caller supplies none, the render is retried with the Warehouse
-    /// management parameter defaults. Renderer errors surface as a readable error.
+    /// Renders ZPL to a list of PNG images, one container per ^XA..^XZ label block, each block at its
+    /// own declared size. When the label declares no size and the caller supplies none, the render is
+    /// retried with the fallback size, or the Warehouse management parameter defaults when no
+    /// fallback is given. Renderer errors surface as a readable error.
     /// </summary>
     /// <param name = "_zpl">The final, token-substituted ZPL.</param>
     /// <param name = "_dpmm">The print density in dots per millimeter; 0 uses the configured default.</param>
     /// <param name = "_widthMm">The label width in millimeters; 0 uses the ^PW declared in the ZPL.</param>
     /// <param name = "_heightMm">The label height in millimeters; 0 uses the ^LL declared in the ZPL.</param>
+    /// <param name = "_fallbackWidthMm">The width used when the ZPL declares none; 0 uses the parameter default.</param>
+    /// <param name = "_fallbackHeightMm">The height used when the ZPL declares none; 0 uses the parameter default.</param>
     /// <returns>A <c>List</c> of <c>Types::Container</c> values, one PNG per label block.</returns>
-    public static List renderToPngList(str _zpl, int _dpmm = 0, real _widthMm = 0, real _heightMm = 0)
+    public static List renderToPngList(
+        str     _zpl,
+        int     _dpmm             = 0,
+        real    _widthMm          = 0,
+        real    _heightMm         = 0,
+        real    _fallbackWidthMm  = 0,
+        real    _fallbackHeightMm = 0)
     {
         WHSParameters p = WHSParameters::find();
+        real fallbackWidthMm  = _fallbackWidthMm  > 0 ? _fallbackWidthMm  : p.aaxPreviewDefaultWidthMm();
+        real fallbackHeightMm = _fallbackHeightMm > 0 ? _fallbackHeightMm : p.aaxPreviewDefaultHeightMm();
 
         // Resolve the density up front so the renderer can parse the label's own ^PW/^LL
         int dpmm = _dpmm > 0 ? _dpmm : p.aaxPreviewDefaultDpmm();
@@ -49,8 +60,8 @@ public final class AAXZplRenderService
                     return AAXZplRenderService::renderOnce(
                         _zpl,
                         dpmm,
-                        _widthMm > 0 ? _widthMm : p.aaxPreviewDefaultWidthMm(),
-                        _heightMm > 0 ? _heightMm : p.aaxPreviewDefaultHeightMm());
+                        _widthMm > 0 ? _widthMm : fallbackWidthMm,
+                        _heightMm > 0 ? _heightMm : fallbackHeightMm);
                 }
                 catch (Exception::CLRError)
                 {

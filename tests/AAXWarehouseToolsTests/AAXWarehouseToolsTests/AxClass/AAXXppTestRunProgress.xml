@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunProgress</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// The result of <c>AAXXppTestRunService.getXppTestRun</c> and <c>cancelXppTestRun</c>: every class of a run with
+/// its status, and the status of the batch job that runs them. Success means the run was found. Test-only, never shipped.
+/// </summary>
+[DataContract]
+public final class AAXXppTestRunProgress
+{
+    private boolean success;
+    private str     message;
+    private str     runId;
+    private str     batchJobStatus;
+    private List    classes;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes an empty progress report.
+    /// </summary>
+    public void new()
+    {
+        classes = new List(Types::Class);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmSuccess</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets whether the run was found.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Success')]
+    public boolean parmSuccess(boolean _value = success)
+    {
+        success = _value;
+        return success;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmMessage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the reason the run was not found, or what was cancelled.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Message')]
+    public str parmMessage(str _value = message)
+    {
+        message = _value;
+        return message;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmRunId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the run.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('RunId')]
+    public str parmRunId(str _value = runId)
+    {
+        runId = _value;
+        return runId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmBatchJobStatus</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the <c>BatchStatus</c> symbol of the batch job; blank when the job no longer exists.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('BatchJobStatus')]
+    public str parmBatchJobStatus(str _value = batchJobStatus)
+    {
+        batchJobStatus = _value;
+        return batchJobStatus;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmClasses</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the classes of the run in Sequence order, a list of <c>AAXXppTestRunClassState</c>.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    [DataMember('Classes'),
+        AifCollectionTypeAttribute('return', Types::Class, classStr(AAXXppTestRunClassState)),
+        DataCollectionAttribute(Types::Class, classStr(AAXXppTestRunClassState))]
+    public List parmClasses(List _value = classes)
+    {
+        classes = _value;
+        return classes;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

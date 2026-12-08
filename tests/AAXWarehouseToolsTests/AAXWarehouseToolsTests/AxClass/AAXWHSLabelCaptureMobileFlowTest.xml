@@ -1,0 +1,288 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelCaptureMobileFlowTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Scenario tests of label capture driven from a real mobile flow: purchase order item receiving on the
+/// simulated mobile device, with a menu item that prints the license plate label and a document routing
+/// without a printer, ends with the rendered label attached to the put-away Work.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSLabelCaptureMobileFlowTest extends AtlWHSTestCase
+{
+    private const str  TokenZpl    = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^FO20,60^A0N,30,30^FD$WorkId$^FS^XZ';
+    private const real ReceivedQty = 5;
+
+    private InventLocation           warehouse;
+    private InventTable              item;
+    private WHSDocumentRoutingLayout layout;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a warehouse that receives purchase orders with put-away work, an item, a purchase order
+    /// item receiving menu item that prints the license plate label, and a purchase document routing
+    /// with no printer.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        ttsbegin;
+
+        warehouse = invent.warehouses().whs();
+        whs.helpers().ensureCanReceivePurchase(warehouse);
+        purch.purchaseOrders().ensureCanCreate();
+        item = items.whs();
+
+        WHSRFMenuItemTable menuItem = WHSRFMenuItemTable::find(rf.menuItems().purchaseOrderItemReceiving(false, true).MenuItemName, true);
+        menuItem.PrintLabel = NoYes::Yes;
+        menuItem.update();
+        rf.menus().default().addMenuItem(menuItem);
+
+        ttscommit;
+
+        AAXWHSLabelTestHelper::setUseLabelLayoutRouting(false);
+        AAXWHSLabelCaptureScope::takeSessionStaged();
+        layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        AAXWHSLabelTestHelper::createRouting(warehouse.InventLocationId, layout.LayoutId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receive_CaptureOn_AttachesLicensePlateLabelToWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The worker receives a purchase line on the device; the license plate label printed for the new
+    /// put-away Work is staged for that Work inside the receiving transaction, and as soon as the step has
+    /// been saved it is rendered and attached as a Label preview image named after the layout, without
+    /// waiting for the render batch.
+    /// </summary>
+    [SysTestMethod]
+    public void receive_CaptureOn_AttachesLicensePlateLabelToWork()
+    {
+        // Given
+        AAXWHSLabelTestHelper::enableCapture();
+        PurchId purchId = this.createConfirmedOrder();
+
+        // When
+        this.receiveOnDevice(purchId);
+
+        // Then
+        WHSWorkTable         work  = this.purchaseWork(purchId);
+        WHSLicensePlateLabel label = this.labelOfWork(work.WorkId);
+
+        this.assertTrue(work.RecId != 0, 'Receiving should create put-away work.');
+        this.assertTrue(label.RecId != 0, 'The menu item should print a license plate label for the work.');
+
+        List rows = AAXWHSLabelTestHelper::stagingRows(work.WorkId);
+        this.assertEquals(1, rows.elements(), 'The printed label should be staged once for the work.');
+
+        AAXWHSLabelCaptureStaging staging = this.firstRow(rows);
+        str expected = strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FD%1^FS^FO20,60^A0N,30,30^FD%2^FS^XZ', label.LicensePlateId, work.WorkId);
+        this.assertEquals(expected, staging.FinalZpl, 'The staged label should be the printed label.');
+        this.assertEquals(label.LicensePlateId, staging.LicensePlateId, 'The staged label should carry the license plate.');
+        this.assertEquals(layout.LayoutId, staging.LayoutId, 'The staged label should carry the layout.');
+
+        // The step has been saved, so the label was rendered right after it
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, staging.Status, 'The label should be rendered after the step: ' + staging.ErrorMessage);
+
+        List attachments = AAXWHSLabelTestHelper::labelPreviewAttachments(work);
+        this.assertEquals(1, attachments.elements(), 'The label image should be attached to the work.');
+
+        ListEnumerator attachmentEnumerator = attachments.getEnumerator();
+        attachmentEnumerator.moveNext();
+        DocuRef   docuRef = attachmentEnumerator.current();
+        container png     = AAXWHSLabelTestHelper::attachmentPng(docuRef);
+        this.assertTrue(docuRef.Name like work.WorkId + '_' + layout.LayoutId + '_*', 'The image should be named after the layout: ' + docuRef.Name);
+        this.assertTrue(AAXWHSLabelTestHelper::isPng(png), 'The attachment should be a PNG.');
+        this.assertEquals(400, AAXWHSLabelTestHelper::pngWidth(png), 'The image should have the label width.');
+        this.assertEquals(200, AAXWHSLabelTestHelper::pngHeight(png), 'The image should have the label height.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receive_RenderInBatchOnly_AttachesAfterBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When captured labels are rendered in batch only, the label staged during receiving waits for the
+    /// render batch, which then attaches it.
+    /// </summary>
+    [SysTestMethod]
+    public void receive_RenderInBatchOnly_AttachesAfterBatch()
+    {
+        // Given
+        AAXWHSLabelTestHelper::enableCapture();
+        AAXWHSLabelTestHelper::setRenderInBatchOnly(true);
+        PurchId purchId = this.createConfirmedOrder();
+
+        // When
+        this.receiveOnDevice(purchId);
+
+        // Then
+        WHSWorkTable              work    = this.purchaseWork(purchId);
+        AAXWHSLabelCaptureStaging staging = this.firstRow(AAXWHSLabelTestHelper::stagingRows(work.WorkId));
+
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, staging.Status, 'The label should wait for the render batch.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached before the batch runs.');
+
+        new AAXWHSLabelCaptureRenderService().process(new AAXWHSLabelCaptureRenderContract());
+
+        this.assertEquals(AAXWHSLabelCaptureStatus::Done, AAXWHSLabelCaptureStaging::find(staging.RecId).Status, 'The batch should render the label.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'The label image should be attached after the batch.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receive_CaptureOff_PrintsLabelWithoutCapture</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With capture off the label is still printed for the work, and nothing is staged or attached.
+    /// </summary>
+    [SysTestMethod]
+    public void receive_CaptureOff_PrintsLabelWithoutCapture()
+    {
+        // Given
+        AAXWHSLabelTestHelper::disableCapture();
+        PurchId purchId = this.createConfirmedOrder();
+
+        // When
+        this.receiveOnDevice(purchId);
+
+        // Then
+        WHSWorkTable work = this.purchaseWork(purchId);
+
+        this.assertTrue(this.labelOfWork(work.WorkId).RecId != 0, 'The license plate label should still be printed.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::labelPreviewAttachmentCount(work), 'Nothing should be attached.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createConfirmedOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates and confirms a purchase order with one line for the test item in the test warehouse.
+    /// </summary>
+    /// <returns>The purchase order number.</returns>
+    private PurchId createConfirmedOrder()
+    {
+        ttsbegin;
+
+        AtlEntityPurchaseOrder purchaseOrder = purch.purchaseOrders().createDefault();
+        purchaseOrder.addLine()
+            .setItem(item)
+            .setQuantity(ReceivedQty)
+            .setInventDims([warehouse])
+            .save();
+        purchaseOrder.confirm();
+
+        ttscommit;
+
+        return purchaseOrder.parmPurchId();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveOnDevice</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Receives the order's line in full with purchase order item receiving on the simulated device.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order number.</param>
+    private void receiveOnDevice(PurchId _purchId)
+    {
+        PurchLine purchLine;
+        select firstonly purchLine
+            where purchLine.PurchId == _purchId;
+
+        AtlWhsWorkExecutePOItemReceiving receipt = rf.login(whs.workUsers().default(warehouse)).purchaseOrderItemReceiving();
+
+        receipt.setPurchaseOrderNumber(_purchId);
+        receipt.setItem(item);
+        receipt.setQuantity(ReceivedQty);
+        receipt.setUnitSymbol(purchLine.PurchUnit);
+        receipt.submit();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>purchaseWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the purchase work of an order.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order number.</param>
+    /// <returns>The work header.</returns>
+    private WHSWorkTable purchaseWork(PurchId _purchId)
+    {
+        WHSWorkTable workTable;
+
+        select firstonly workTable
+            where workTable.OrderNum      == _purchId
+               && workTable.WorkTransType == WHSWorkTransType::Purch;
+
+        return workTable;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>labelOfWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the license plate label printed for a work.
+    /// </summary>
+    /// <param name = "_workId">The work id.</param>
+    /// <returns>The label.</returns>
+    private WHSLicensePlateLabel labelOfWork(WHSWorkId _workId)
+    {
+        WHSLicensePlateLabel label;
+
+        select firstonly label
+            where label.WorkId == _workId;
+
+        return label;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstRow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the first staging row of a list.
+    /// </summary>
+    /// <param name = "_rows">The list of staging rows.</param>
+    /// <returns>The first row, or an empty buffer.</returns>
+    private AAXWHSLabelCaptureStaging firstRow(List _rows)
+    {
+        AAXWHSLabelCaptureStaging staging;
+        ListEnumerator            enumerator = _rows.getEnumerator();
+
+        if (enumerator.moveNext())
+        {
+            staging = enumerator.current();
+        }
+
+        return staging;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

@@ -1,0 +1,649 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptScenarioTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Scenario tests for Blind PO receiving, driving the mixed license plate mobile device flow against a
+/// blind receipt order the lead created with no lines. The menu item's profile reproduces the original
+/// behavior: lead-created orders, primary vendor items, $0 lines. It also skips change management,
+/// which applies only to orders created on the device, so the lead's orders in its pool still follow
+/// the vendor's approval, and the device refuses those under change management.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS)),
+    SysTestCaseConfigurationKeyDependency(configurationKeyStr(WHSCatchWeight), true)
+]
+public final class AAXBlindReceiptScenarioTest extends AAXBlindReceiptTestBase
+{
+    #WHSRF
+
+    private const AAXBlindReceiptProfileId ProfileId   = 'AAXLEAD';
+    private const Qty                      ReceivedQty = 5;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a lead-created profile on the blind receipt pool and the Blind PO receiving menu item
+    /// that uses it.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        this.createProfile(ProfileId, AAXBlindReceiptOrderStart::LeadCreated, AAXBlindReceiptTestBase::BlindPool);
+        this.mixedLPMenuItem(ProfileId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveItem_BlindOrder_AddsZeroPriceLineAndRegistersIt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Receiving an item on an empty blind receipt order adds a $0 line stamped with the worker, and
+    /// completing the license plate registers it and creates put-away work.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveItem_BlindOrder_AddsZeroPriceLineAndRegistersIt()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+
+        // When
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(purchTable, 'AAXBLP01', ReceivedQty);
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        mixedLP.assertWorkCompleted();
+
+        PurchLine purchLine = this.singleLine(purchTable);
+        this.assertEquals(item.ItemId, purchLine.ItemId, 'The line should be for the received item.');
+        this.assertEquals(ReceivedQty, purchLine.QtyOrdered, 'The line should hold the received quantity.');
+        this.assertEquals(0.0, purchLine.PurchPrice, 'The line should have no price.');
+        this.assertEquals(0.0, purchLine.LineAmount, 'The line should have no amount.');
+        this.assertNotEqual('', purchLine.AAXBlindReceiptWorker, 'The line should record the mobile worker.');
+        this.assertNotEqual(DateTimeUtil::minValue(), purchLine.AAXBlindReceiptDateTime, 'The line should record the time.');
+        this.assertEquals(ReceivedQty, purchLine.registered(), 'The quantity should be registered.');
+        this.assertEquals(1, this.workCount(purchTable.PurchId), 'One put-away work should be created for the license plate.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveSameItemTwice_EachConfirmationAddsItsOwnLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Each confirmed item adds its own line, even for the same item on the same license plate.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveSameItemTwice_EachConfirmationAddsItsOwnLine()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+
+        // When
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(purchTable, 'AAXBLP02', 2);
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(3);
+        mixedLP.confirmUnitSelection();
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        mixedLP.assertWorkCompleted();
+
+        PurchLine purchLine;
+        select count(RecId), sum(QtyOrdered) from purchLine
+            where purchLine.PurchId == purchTable.PurchId;
+
+        this.assertEquals(2, int642int(purchLine.RecId), 'Each confirmation should add its own line.');
+        this.assertEquals(5.0, purchLine.QtyOrdered, 'The lines should hold both quantities.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>modifyQuantity_OnLicensePlate_ResizesLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Changing the quantity of a confirmed item on the license plate list resizes its line.
+    /// </summary>
+    [SysTestMethod]
+    public void modifyQuantity_OnLicensePlate_ResizesLine()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(purchTable, 'AAXBLP03', ReceivedQty);
+
+        // When
+        mixedLP.clickList();
+        mixedLP.clickModify();
+        mixedLP.setMixedLPLineNum(1);
+        mixedLP.setNewQty(7);
+
+        // Then
+        this.assertEquals(7.0, this.singleLine(purchTable).QtyOrdered, 'The line should follow the license plate quantity.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveItem_OtherVendorsItem_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item whose primary vendor isn't the order's vendor is refused on the device.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveItem_OtherVendorsItem_IsRefused()
+    {
+        // Given
+        PurchTable  purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        InventTable otherItem  = items.whs('AAXOtherVendor');
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXBLP04');
+        mixedLP.setPurchaseOrderNumber(purchTable.PurchId);
+
+        // When / Then
+        this.parmExceptionExpected(true, strFmt("@AAXBlindReceiving:ErrItemOtherVendor", otherItem.ItemId, purchTable.OrderAccount));
+        mixedLP.setItemId(otherItem.ItemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>scanOrder_NotInBlindPool_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order outside the profile's purchase pool is refused on the device.
+    /// </summary>
+    [SysTestMethod]
+    public void scanOrder_NotInBlindPool_IsRefused()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::OtherPool);
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXBLP05');
+
+        // When / Then
+        this.parmExceptionExpected(true, strFmt("@AAXBlindReceiving:ErrNotBlindOrder", purchTable.PurchId));
+        mixedLP.setPurchaseOrderNumber(purchTable.PurchId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelWork_UnregistersReceipt_DeletesLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Cancelling the put-away work with unregistering on deletes the line the device added.
+    /// </summary>
+    [SysTestMethod]
+    public void cancelWork_UnregistersReceipt_DeletesLine()
+    {
+        // Given
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.UnregisterAtWorkCancel = NoYes::Yes;
+        parameters.update();
+        ttscommit;
+
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(purchTable, 'AAXBLP06', ReceivedQty);
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        WHSWorkTable workTable;
+        select firstonly WorkId from workTable
+            where workTable.OrderNum      == purchTable.PurchId
+               && workTable.WorkTransType == WHSWorkTransType::Purch;
+
+        // When
+        WHSWorkTable::cancelWork(workTable.WorkId);
+
+        // Then
+        this.assertEquals(0, this.lineCount(purchTable.PurchId), 'The unregistered device-added line should be deleted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>postBlindReceipts_RegisteredQuantity_PostsProductReceipt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The posting batch posts a product receipt for the registered quantity of a blind receipt
+    /// order, numbered after the order.
+    /// </summary>
+    [SysTestMethod]
+    public void postBlindReceipts_RegisteredQuantity_PostsProductReceipt()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(purchTable, 'AAXBLP07', ReceivedQty);
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // When
+        int infologStart = infologLine();
+
+        try
+        {
+            new AAXBlindReceiptPostService().post();
+        }
+        catch
+        {
+            PurchLine diagnosedLine = this.singleLine(purchTable);
+            this.fail(strFmt('%1 | registered %2, document state %3, status %4',
+                this.infologText(infologStart),
+                diagnosedLine.registered(),
+                PurchTable::find(purchTable.PurchId).DocumentState,
+                PurchTable::find(purchTable.PurchId).PurchStatus));
+        }
+
+        // Then
+        VendPackingSlipJour vendPackingSlipJour;
+        select firstonly PackingSlipId from vendPackingSlipJour
+            where vendPackingSlipJour.PurchId == purchTable.PurchId;
+
+        this.assertEquals(purchTable.PurchId + '-1', vendPackingSlipJour.PackingSlipId, 'A product receipt numbered after the order should be posted.');
+        this.assertEquals(0.0, this.singleLine(purchTable).RemainPurchPhysical, 'The line should be fully received.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveAgain_AfterNightlyPosting_PostsSecondReceipt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Workers can keep adding lines to an order after the nightly batch posted its first lines, and
+    /// the next run posts them on a second product receipt.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveAgain_AfterNightlyPosting_PostsSecondReceipt()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(purchTable, 'AAXBLP08', ReceivedQty);
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+        new AAXBlindReceiptPostService().post();
+
+        // When
+        mixedLP = this.receive(purchTable, 'AAXBLP09', 3);
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+        new AAXBlindReceiptPostService().post();
+
+        // Then
+        VendPackingSlipJour vendPackingSlipJour;
+        select count(RecId) from vendPackingSlipJour
+            where vendPackingSlipJour.PurchId == purchTable.PurchId;
+
+        this.assertEquals(2, int642int(vendPackingSlipJour.RecId), 'Each run should post its own product receipt.');
+        this.assertNotEqual(0, (select firstonly RecId from VendPackingSlipJour
+            where VendPackingSlipJour.PurchId       == purchTable.PurchId
+               && VendPackingSlipJour.PackingSlipId == purchTable.PurchId + '-2').RecId, 'The second receipt should be numbered -2.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveTwoOrders_OnOneLicensePlate_RegistersBoth</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Two orders can share a license plate, as in standard mixed license plate receiving: the worker
+    /// changes the order on the plate, and completing the plate registers the lines of both orders on it.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveTwoOrders_OnOneLicensePlate_RegistersBoth()
+    {
+        // Given
+        PurchTable firstOrder  = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        PurchTable secondOrder = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receive(firstOrder, 'AAXBLP10', ReceivedQty);
+
+        // When
+        mixedLP.clickChangePO();
+        mixedLP.setPurchaseOrderNumber(secondOrder.PurchId);
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(3);
+        mixedLP.confirmUnitSelection();
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        mixedLP.assertWorkCompleted();
+
+        PurchLine firstLine  = this.singleLine(firstOrder);
+        PurchLine secondLine = this.singleLine(secondOrder);
+
+        this.assertEquals(ReceivedQty, firstLine.registered(), 'The first order\'s line should be registered.');
+        this.assertEquals(3.0, secondLine.registered(), 'The second order\'s line should be registered.');
+        this.assertEquals('AAXBLP10', this.registeredLicensePlate(firstLine), 'The first order should be registered on the shared plate.');
+        this.assertEquals('AAXBLP10', this.registeredLicensePlate(secondLine), 'The second order should be registered on the shared plate.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveBatchItem_BatchEntered_RegistersBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A batch-tracked item asks for its batch, and the batch is registered on the line.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveBatchItem_BatchEntered_RegistersBatch()
+    {
+        // Given
+        PurchTable  purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        InventTable batchItem  = items.whsBatchAbove();
+        this.makeClientItem(batchItem, purchTable.OrderAccount);
+
+        ttsbegin;
+        InventBatch inventBatch;
+        inventBatch.inventBatchId = 'AAXBATCH1';
+        inventBatch.itemId        = batchItem.ItemId;
+        inventBatch.insert();
+        ttscommit;
+
+        // When
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXBLP11');
+        mixedLP.setPurchaseOrderNumber(purchTable.PurchId);
+        mixedLP.setItemId(batchItem.ItemId);
+        mixedLP.setQuantity(ReceivedQty);
+        mixedLP.setUnitSymbol(InventTableModule::find(batchItem.ItemId, ModuleInventPurchSales::Invent).UnitId);
+        mixedLP.setBatchId(inventBatch.inventBatchId);
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        PurchLine purchLine = this.singleLine(purchTable);
+        this.assertEquals(ReceivedQty, purchLine.registered(), 'The batch item should be registered.');
+
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+        InventDim         inventDim;
+
+        select firstonly RecId from inventTrans
+            where inventTrans.StatusReceipt == StatusReceipt::Registered
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == purchLine.InventTransId
+            exists join inventDim
+                where inventDim.inventDimId   == inventTrans.inventDimId
+                   && inventDim.inventBatchId == inventBatch.inventBatchId;
+
+        this.assertNotEqual(0, inventTrans.RecId, 'The registration should carry the batch.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveItem_CatchWeightItem_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A catch weight item is refused on the device when the profile refuses catch weight items.
+    /// </summary>
+    [SysTestMethod]
+    public void receiveItem_CatchWeightItem_IsRefused()
+    {
+        // Given
+        PurchTable  purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+        InventTable cwItem     = items.whsCatchWeightItem();
+        this.makeClientItem(cwItem, purchTable.OrderAccount);
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXBLP12');
+        mixedLP.setPurchaseOrderNumber(purchTable.PurchId);
+
+        // When / Then
+        this.parmExceptionExpected(true, strFmt("@AAXBlindReceiving:ErrCatchWeightItem", cwItem.ItemId));
+        mixedLP.setItemId(cwItem.ItemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveOrder_ChangeManagementOn_IsAccepted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The lead can turn change management on for an order in the pool of a profile that skips it,
+    /// since skipping applies only to orders created on the device.
+    /// </summary>
+    [SysTestMethod]
+    public void saveOrder_ChangeManagementOn_IsAccepted()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+
+        // When
+        purchTable.ChangeRequestRequired = NoYes::Yes;
+
+        // Then
+        this.assertTrue(purchTable.validateWrite(), 'A lead order with change management on should be accepted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLeadOrder_VendorChangeManagement_StaysDraft</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order the lead creates in the pool of a profile that skips change management keeps the
+    /// vendor's change management and starts as a draft, like any other order for the vendor.
+    /// </summary>
+    [SysTestMethod]
+    public void createLeadOrder_VendorChangeManagement_StaysDraft()
+    {
+        // Given
+        VendAccount vendAccount = this.newVendor();
+        this.turnOnVendorChangeManagement(vendAccount);
+
+        // When
+        PurchTable purchTable = this.createLeadOrderInPool(AAXBlindReceiptTestBase::BlindPool, vendAccount);
+
+        // Then
+        this.assertEquals(AAXBlindReceiptTestBase::BlindPool, purchTable.PurchPoolId, 'The order should be in the blind receipt pool.');
+        this.assertEquals(NoYes::Yes, purchTable.ChangeRequestRequired, 'The lead order should keep the vendor\'s change management.');
+        this.assertEquals(VersioningDocumentState::Draft, purchTable.DocumentState, 'The lead order should start as a draft.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>scanOrder_LeadOrderUnderChangeManagementDraft_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A lead's draft order under change management is refused with the change management reason when
+    /// the worker scans it, before the standard check refuses the draft with its own message, and the
+    /// order number is asked for again.
+    /// </summary>
+    [SysTestMethod]
+    public void scanOrder_LeadOrderUnderChangeManagementDraft_IsRefused()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrderUnderChangeManagement();
+        this.assertEquals(VersioningDocumentState::Draft, purchTable.DocumentState, 'The lead order should be a draft.');
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXBLP13');
+        AAXBlindReceiptMobileDriver driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+
+        // When
+        driver.setValue(#PONum, purchTable.PurchId).click();
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrOrderChangeManagement", purchTable.PurchId), driver.getMessageText(), 'The change management reason should be shown: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(#PONum), 'The order number should be asked for again: ' + driver.screenText());
+        this.assertEquals('', driver.passValue(#PONum), 'The order should not be taken.');
+        this.assertEquals(0, this.lineCount(purchTable.PurchId), 'No line should be added.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>scanOrder_LeadOrderUnderChangeManagementApproved_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A lead's order under change management is refused when the worker scans it, also once approved,
+    /// since change management then refuses new lines.
+    /// </summary>
+    [SysTestMethod]
+    public void scanOrder_LeadOrderUnderChangeManagementApproved_IsRefused()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrderUnderChangeManagement();
+        this.approveChangeRequest(purchTable.PurchId);
+        this.assertEquals(VersioningDocumentState::Approved, PurchTable::find(purchTable.PurchId).DocumentState, 'The lead order should be approved.');
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXBLP14');
+
+        // When / Then
+        this.parmExceptionExpected(true, strFmt("@AAXBlindReceiving:ErrOrderChangeManagement", purchTable.PurchId));
+        mixedLP.setPurchaseOrderNumber(purchTable.PurchId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>enterOrder_PerLineLeadOrderUnderChangeManagement_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// On a one license plate per line menu item with the same profile, the order number step refuses
+    /// a lead's order under change management and asks for the order again.
+    /// </summary>
+    [SysTestMethod]
+    public void enterOrder_PerLineLeadOrderUnderChangeManagement_IsRefused()
+    {
+        // Given
+        PurchTable         purchTable = this.createLeadOrderUnderChangeManagement();
+        WHSRFMenuItemTable menuItem   = this.perLineMenuItem(ProfileId);
+
+        AAXBlindReceiptMobileDriver driver = AAXBlindReceiptMobileDriver::construct(AAXBlindReceiptMobileLogin::openMenuItem(this.userId(), menuItem.MenuItemName));
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::PurchIdControl), 'The flow should start with the order number: ' + driver.screenText());
+
+        // When
+        driver.setValue(AAXBlindReceiptScreenBuilder::PurchIdControl, purchTable.PurchId).click();
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrOrderChangeManagement", purchTable.PurchId), driver.getMessageText(), 'The order should be refused: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::PurchIdControl), 'The order number should be asked for again: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receivingError_LeadOrderWithoutChangeManagement_IsAccepted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A lead's order for a vendor without change management is accepted as before.
+    /// </summary>
+    [SysTestMethod]
+    public void receivingError_LeadOrderWithoutChangeManagement_IsAccepted()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrderInPool(AAXBlindReceiptTestBase::BlindPool, this.newVendor());
+
+        // When
+        str error = AAXBlindReceiptOrder::receivingError(purchTable.PurchId, warehouse.InventLocationId, AAXBlindReceiptProfile::find(ProfileId));
+
+        // Then
+        this.assertEquals(NoYes::No, purchTable.ChangeRequestRequired, 'The order should be without change management.');
+        this.assertEquals('', error, 'The lead order should be accepted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resumeOrder_DeviceOrderLeftOpenForApproval_IsResumed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A draft order under change management that the device created with a profile that leaves it
+    /// open for approval can still be resumed: only the lead's orders are refused.
+    /// </summary>
+    [SysTestMethod]
+    public void resumeOrder_DeviceOrderLeftOpenForApproval_IsResumed()
+    {
+        // Given
+        AAXBlindReceiptProfile openProfile = this.createProfile('AAXOPEN', AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool,
+            AAXBlindReceiptItemRule::PrimaryVendor, AAXBlindReceiptPricing::Zero, AAXBlindReceiptBillToMethod::None, AAXBlindReceiptApprovalHandling::LeaveOpen);
+
+        VendAccount vendAccount = this.newVendor();
+        this.turnOnVendorChangeManagement(vendAccount);
+
+        PurchTable purchTable = this.createDeviceOrder(openProfile, vendAccount);
+        this.assertEquals(NoYes::Yes, purchTable.ChangeRequestRequired, 'The device order should keep change management.');
+        this.assertEquals(VersioningDocumentState::Draft, purchTable.DocumentState, 'The device order should be a draft.');
+
+        WHSRFMenuItemTable          menuItem = this.perLineMenuItem(openProfile.ProfileId);
+        AAXBlindReceiptMobileDriver driver   = AAXBlindReceiptMobileDriver::construct(AAXBlindReceiptMobileLogin::openMenuItem(this.userId(), menuItem.MenuItemName));
+
+        // When
+        driver.click(AAXBlindReceiptScreenBuilder::ResumeOrderButton);
+        driver.setValue(AAXBlindReceiptScreenBuilder::PurchIdControl, purchTable.PurchId).click();
+
+        // Then
+        this.assertEquals('', AAXBlindReceiptOrder::receivingError(purchTable.PurchId, warehouse.InventLocationId, openProfile), 'The device order should be accepted.');
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderResumed", purchTable.PurchId), driver.getMessageText(), 'The order should be resumed: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLeadOrderUnderChangeManagement</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a lead order in the profile's pool for a new vendor with change management on.
+    /// </summary>
+    /// <returns>The purchase order, a draft under change management.</returns>
+    private PurchTable createLeadOrderUnderChangeManagement()
+    {
+        VendAccount vendAccount = this.newVendor();
+        this.turnOnVendorChangeManagement(vendAccount);
+
+        PurchTable purchTable = this.createLeadOrderInPool(AAXBlindReceiptTestBase::BlindPool, vendAccount);
+        this.assertEquals(NoYes::Yes, purchTable.ChangeRequestRequired, 'The lead order should be under change management.');
+
+        return purchTable;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receive</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Starts Blind PO receiving onto a license plate and confirms the test item.
+    /// </summary>
+    /// <param name = "_purchTable">The blind receipt order.</param>
+    /// <param name = "_licensePlateId">The license plate to build.</param>
+    /// <param name = "_qty">The quantity to confirm.</param>
+    /// <returns>The mobile device flow.</returns>
+    private AtlWhsWorkExecuteMixedLPReceiving receive(PurchTable _purchTable, WHSLicensePlateId _licensePlateId, Qty _qty)
+    {
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+
+        mixedLP.setLicensePlateId(_licensePlateId);
+        mixedLP.setPurchaseOrderNumber(_purchTable.PurchId);
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(_qty);
+        mixedLP.confirmUnitSelection();
+
+        return mixedLP;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

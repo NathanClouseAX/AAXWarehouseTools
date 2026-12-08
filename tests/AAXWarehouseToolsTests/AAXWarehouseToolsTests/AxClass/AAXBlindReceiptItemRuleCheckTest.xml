@@ -1,0 +1,566 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptItemRuleCheckTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the item rules of the blind receipt profile: which items a vendor's order may get, the item
+/// search the device lists, whether a vendor can be used at all, and the approved vendor list rule with
+/// its configuration key off.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS)),
+    SysTestCaseConfigurationKeyDependency(configurationKeyStr(WHSCatchWeight), true)
+]
+public final class AAXBlindReceiptItemRuleCheckTest extends AAXBlindReceiptTestBase
+{
+    private const ItemId ItemAlpha = 'AAXRULEALPHA';
+    private const ItemId ItemBeta  = 'AAXRULEBETA';
+
+    private VendAccount vendAccount;
+    private VendAccount otherVendAccount;
+    private date        today;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates two vendors and two items with searchable names.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        vendAccount      = this.newVendor();
+        otherVendAccount = this.newVendor();
+        today            = DateTimeUtil::getSystemDate(DateTimeUtil::getCompanyTimeZone());
+
+        this.nameItem(items.whs(ItemAlpha), 'AAX Rule Zebra Alpha');
+        this.nameItem(items.whs(ItemBeta), 'AAX Rule Zebra Beta');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorList_EffectiveEntry_IsAllowed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item whose approved vendor list has the vendor today is allowed.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorList_EffectiveEntry_IsAllowed()
+    {
+        // Given
+        this.approve(ItemAlpha, vendAccount, today - 10, dateMax());
+
+        // When / Then
+        this.assertEquals('', AAXBlindReceiptItemRuleCheck::itemError(this.profile(AAXBlindReceiptItemRule::ApprovedVendorList), vendAccount, ItemAlpha),
+            'An item approved for the vendor today should be allowed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorList_ExpiredEntry_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An approval that ended yesterday doesn't allow the item.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorList_ExpiredEntry_IsRefused()
+    {
+        // Given
+        this.approve(ItemAlpha, vendAccount, today - 30, today - 1);
+
+        // When / Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemNotApproved", ItemAlpha, vendAccount),
+            AAXBlindReceiptItemRuleCheck::itemError(this.profile(AAXBlindReceiptItemRule::ApprovedVendorList), vendAccount, ItemAlpha),
+            'An expired approval should refuse the item.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorList_FutureEntry_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An approval that starts next week doesn't allow the item yet.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorList_FutureEntry_IsRefused()
+    {
+        // Given
+        this.approve(ItemAlpha, vendAccount, today + 7, dateMax());
+
+        // When / Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemNotApproved", ItemAlpha, vendAccount),
+            AAXBlindReceiptItemRuleCheck::itemError(this.profile(AAXBlindReceiptItemRule::ApprovedVendorList), vendAccount, ItemAlpha),
+            'A future approval should refuse the item.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorList_OtherVendor_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An item approved for another vendor only is refused.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorList_OtherVendor_IsRefused()
+    {
+        // Given
+        this.approve(ItemAlpha, otherVendAccount, today - 10, dateMax());
+
+        // When / Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemNotApproved", ItemAlpha, vendAccount),
+            AAXBlindReceiptItemRuleCheck::itemError(this.profile(AAXBlindReceiptItemRule::ApprovedVendorList), vendAccount, ItemAlpha),
+            'An item approved for another vendor should be refused.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>primaryVendor_SameVendor_IsAllowed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The primary vendor rule allows an item whose primary vendor is the order's vendor, and refuses it
+    /// for another vendor.
+    /// </summary>
+    [SysTestMethod]
+    public void primaryVendor_SameVendor_IsAllowed()
+    {
+        // Given
+        this.makeClientItem(InventTable::find(ItemAlpha), vendAccount);
+        AAXBlindReceiptProfile profile = this.profile(AAXBlindReceiptItemRule::PrimaryVendor);
+
+        // When / Then
+        this.assertEquals('', AAXBlindReceiptItemRuleCheck::itemError(profile, vendAccount, ItemAlpha),
+            'The primary vendor\'s item should be allowed.');
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemOtherVendor", ItemAlpha, otherVendAccount),
+            AAXBlindReceiptItemRuleCheck::itemError(profile, otherVendAccount, ItemAlpha),
+            'Another vendor\'s item should be refused.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>anyItem_NoVendorRelation_IsAllowed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The any item rule allows an item with no relation to the vendor, but still refuses an unknown item.
+    /// </summary>
+    [SysTestMethod]
+    public void anyItem_NoVendorRelation_IsAllowed()
+    {
+        // Given
+        AAXBlindReceiptProfile profile = this.profile(AAXBlindReceiptItemRule::AnyItem);
+
+        // When / Then
+        this.assertEquals('', AAXBlindReceiptItemRuleCheck::itemError(profile, vendAccount, ItemAlpha),
+            'Any warehouse item should be allowed.');
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemNotFound", 'AAXNOSUCHITEM'),
+            AAXBlindReceiptItemRuleCheck::itemError(profile, vendAccount, 'AAXNOSUCHITEM'),
+            'An unknown item should be refused.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>catchWeightItem_ProfileRefuses_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A catch weight item is refused when the profile refuses catch weight items, and allowed when it
+    /// doesn't.
+    /// </summary>
+    [SysTestMethod]
+    public void catchWeightItem_ProfileRefuses_IsRefused()
+    {
+        // Given
+        InventTable cwItem = items.whsCatchWeightItem();
+        this.makeClientItem(cwItem, vendAccount);
+
+        AAXBlindReceiptProfile refusing  = this.profile(AAXBlindReceiptItemRule::PrimaryVendor);
+        AAXBlindReceiptProfile accepting = this.profile(AAXBlindReceiptItemRule::PrimaryVendor, NoYes::No);
+
+        // When / Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrCatchWeightItem", cwItem.ItemId),
+            AAXBlindReceiptItemRuleCheck::itemError(refusing, vendAccount, cwItem.ItemId),
+            'The profile should refuse the catch weight item.');
+        this.assertEquals('', AAXBlindReceiptItemRuleCheck::itemError(accepting, vendAccount, cwItem.ItemId),
+            'The profile that accepts catch weight should allow the item.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems_ByNumber_FindsBothItems</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item search finds the allowed items whose number contains the text, in item number order.
+    /// </summary>
+    [SysTestMethod]
+    public void matchingItems_ByNumber_FindsBothItems()
+    {
+        // When
+        container found = AAXBlindReceiptItemRuleCheck::matchingItems(this.profile(AAXBlindReceiptItemRule::AnyItem), vendAccount, 'aaxrule');
+
+        // Then
+        this.assertEquals(2, conLen(found), 'Both items with the text in their number should be found.');
+        this.assertEquals(ItemAlpha, conPeek(conPeek(found, 1), 1), 'The items should be in item number order.');
+        this.assertEquals('AAX Rule Zebra Alpha', conPeek(conPeek(found, 1), 2), 'The item name should be returned.');
+        this.assertEquals(ItemBeta, conPeek(conPeek(found, 2), 1), 'The second item should follow.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems_ByName_FindsMatchingItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item search finds items by a part of their product name, ignoring case.
+    /// </summary>
+    [SysTestMethod]
+    public void matchingItems_ByName_FindsMatchingItem()
+    {
+        // Given
+        AAXBlindReceiptProfile profile = this.profile(AAXBlindReceiptItemRule::AnyItem);
+
+        // When
+        container zebra = AAXBlindReceiptItemRuleCheck::matchingItems(profile, vendAccount, 'rule zebra');
+        container beta  = AAXBlindReceiptItemRuleCheck::matchingItems(profile, vendAccount, ' Zebra BETA ');
+
+        // Then
+        this.assertEquals(2, conLen(zebra), 'Both items with the text in their name should be found.');
+        this.assertEquals(1, conLen(beta), 'Only the item with the full text in its name should be found.');
+        this.assertEquals(ItemBeta, conPeek(conPeek(beta, 1), 1), 'The matching item should be found.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems_PrimaryVendorRule_LimitsToVendorsItems</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item search lists only the items the primary vendor rule allows.
+    /// </summary>
+    [SysTestMethod]
+    public void matchingItems_PrimaryVendorRule_LimitsToVendorsItems()
+    {
+        // Given
+        this.makeClientItem(InventTable::find(ItemAlpha), vendAccount);
+        this.makeClientItem(InventTable::find(ItemBeta), otherVendAccount);
+
+        // When
+        container found = AAXBlindReceiptItemRuleCheck::matchingItems(this.profile(AAXBlindReceiptItemRule::PrimaryVendor), vendAccount, 'zebra');
+
+        // Then
+        this.assertEquals(1, conLen(found), 'Only the vendor\'s own item should be found.');
+        this.assertEquals(ItemAlpha, conPeek(conPeek(found, 1), 1), 'The vendor\'s item should be found.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems_ApprovedVendorRule_LimitsToApprovedItems</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item search lists only items approved for the vendor today.
+    /// </summary>
+    [SysTestMethod]
+    public void matchingItems_ApprovedVendorRule_LimitsToApprovedItems()
+    {
+        // Given
+        this.approve(ItemAlpha, vendAccount, today - 30, today - 1);
+        this.approve(ItemBeta, vendAccount, today - 1, dateMax());
+
+        // When
+        container found = AAXBlindReceiptItemRuleCheck::matchingItems(this.profile(AAXBlindReceiptItemRule::ApprovedVendorList), vendAccount, 'zebra');
+
+        // Then
+        this.assertEquals(1, conLen(found), 'Only the item approved today should be found.');
+        this.assertEquals(ItemBeta, conPeek(conPeek(found, 1), 1), 'The approved item should be found.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems_MaxCount_LimitsResult</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item search returns no more items than asked for.
+    /// </summary>
+    [SysTestMethod]
+    public void matchingItems_MaxCount_LimitsResult()
+    {
+        // When
+        container found = AAXBlindReceiptItemRuleCheck::matchingItems(this.profile(AAXBlindReceiptItemRule::AnyItem), vendAccount, 'zebra', 1);
+
+        // Then
+        this.assertEquals(1, conLen(found), 'The search should stop at the maximum count.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>matchingItems_CatchWeightRefused_IsNotListed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The item search leaves out catch weight items when the profile refuses them.
+    /// </summary>
+    [SysTestMethod]
+    public void matchingItems_CatchWeightRefused_IsNotListed()
+    {
+        // Given
+        InventTable cwItem = items.whsCatchWeightItem();
+        this.makeClientItem(cwItem, vendAccount);
+
+        // When
+        container refused  = AAXBlindReceiptItemRuleCheck::matchingItems(this.profile(AAXBlindReceiptItemRule::PrimaryVendor), vendAccount, cwItem.ItemId);
+        container accepted = AAXBlindReceiptItemRuleCheck::matchingItems(this.profile(AAXBlindReceiptItemRule::PrimaryVendor, NoYes::No), vendAccount, cwItem.ItemId);
+
+        // Then
+        this.assertEquals(0, conLen(refused), 'The catch weight item should not be listed.');
+        this.assertEquals(1, conLen(accepted), 'The catch weight item should be listed when the profile accepts it.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorHasItems_ByRule</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor without approved items can't be used under the approved vendor list rule, can once an
+    /// item is approved, and always can under the any item rule.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorHasItems_ByRule()
+    {
+        // Given
+        AAXBlindReceiptProfile approvedList = this.profile(AAXBlindReceiptItemRule::ApprovedVendorList);
+
+        // When / Then
+        this.assertFalse(AAXBlindReceiptItemRuleCheck::vendorHasItems(approvedList, vendAccount), 'A vendor with no approved items should have no items.');
+        this.assertTrue(AAXBlindReceiptItemRuleCheck::vendorHasItems(this.profile(AAXBlindReceiptItemRule::AnyItem), vendAccount), 'Any item rule should always have items.');
+        this.assertFalse(AAXBlindReceiptItemRuleCheck::vendorHasItems(this.profile(AAXBlindReceiptItemRule::PrimaryVendor), vendAccount), 'A vendor that is no item\'s primary vendor should have no items.');
+
+        this.approve(ItemAlpha, vendAccount, today, dateMax());
+        this.assertTrue(AAXBlindReceiptItemRuleCheck::vendorHasItems(approvedList, vendAccount), 'A vendor with an approved item should have items.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorListKeyOff_ProfileSave_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the approved vendor list configuration key off, a profile with the approved vendor list rule
+    /// can't be saved or get the rule, and a new profile starts with the primary vendor rule.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorListKeyOff_ProfileSave_IsRefused()
+    {
+        using (var keyOff = AAXBlindReceiptItemRuleCheck::overrideApprovedVendorListKey(false))
+        {
+            // Given
+            AAXBlindReceiptProfile profile = this.savableProfile(AAXBlindReceiptItemRule::ApprovedVendorList);
+            str expected = strFmt("@AAXBlindReceiving:ErrProfileApprovedVendorListOff", profile.ProfileId);
+
+            // When / Then
+            int infologStart = infologLine();
+            this.assertFalse(profile.validateWrite(), 'The profile should not save with the approved vendor list rule.');
+            this.assertTrue(strContains(this.infologText(infologStart), expected), 'Saving should name the configuration key to turn on.');
+
+            infologStart = infologLine();
+            this.assertFalse(profile.validateField(fieldNum(AAXBlindReceiptProfile, ItemRule)), 'The approved vendor list rule should be refused on entry.');
+            this.assertTrue(strContains(this.infologText(infologStart), expected), 'The field check should name the configuration key to turn on.');
+
+            this.assertTrue(this.savableProfile(AAXBlindReceiptItemRule::PrimaryVendor).validateWrite(), 'Another rule should still save.');
+
+            AAXBlindReceiptProfile newProfile;
+            newProfile.initValue();
+            this.assertEquals(AAXBlindReceiptItemRule::PrimaryVendor, newProfile.ItemRule, 'A new profile should start with a rule that can be used.');
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorListKeyOff_Device_ShowsSetupError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the approved vendor list configuration key off, an existing profile with the approved vendor
+    /// list rule gives the worker one setup error for the vendor and for any item, even an approved one,
+    /// while a profile with another rule works as before.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorListKeyOff_Device_ShowsSetupError()
+    {
+        // Given
+        this.approve(ItemAlpha, vendAccount, today - 10, dateMax());
+        this.makeClientItem(InventTable::find(ItemAlpha), vendAccount);
+
+        AAXBlindReceiptProfile approvedList  = this.savableProfile(AAXBlindReceiptItemRule::ApprovedVendorList);
+        AAXBlindReceiptProfile primaryVendor = this.savableProfile(AAXBlindReceiptItemRule::PrimaryVendor);
+
+        using (var keyOff = AAXBlindReceiptItemRuleCheck::overrideApprovedVendorListKey(false))
+        {
+            str expected = strFmt("@AAXBlindReceiving:ErrApprovedVendorListOff", approvedList.ProfileId);
+
+            // When / Then
+            this.assertEquals(expected, AAXBlindReceiptItemRuleCheck::setupError(approvedList), 'The profile should have a setup error.');
+            this.assertEquals(expected, AAXBlindReceiptOrderService::vendorError(approvedList, vendAccount), 'Vendor entry should show the setup error.');
+            this.assertEquals(expected, AAXBlindReceiptItemRuleCheck::itemError(approvedList, vendAccount, ItemAlpha), 'An approved item should get the setup error.');
+            this.assertEquals(expected, AAXBlindReceiptItemRuleCheck::itemError(approvedList, vendAccount, 'AAXNOSUCHITEM'), 'Any item text should get the setup error.');
+            this.assertEquals(0, conLen(AAXBlindReceiptItemRuleCheck::matchingItems(approvedList, vendAccount, 'zebra')), 'No item should be listed.');
+            this.assertFalse(AAXBlindReceiptItemRuleCheck::vendorHasItems(approvedList, vendAccount), 'The vendor should have no usable items.');
+
+            this.assertEquals('', AAXBlindReceiptItemRuleCheck::setupError(primaryVendor), 'Another rule should have no setup error.');
+            this.assertEquals('', AAXBlindReceiptOrderService::vendorError(primaryVendor, vendAccount), 'Another rule should accept the vendor.');
+            this.assertEquals('', AAXBlindReceiptItemRuleCheck::itemError(primaryVendor, vendAccount, ItemAlpha), 'Another rule should allow its item.');
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approvedVendorListKeyOn_IsUnchanged</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the approved vendor list configuration key on, the approved vendor list rule saves and allows
+    /// the vendor and its approved item as before, and the override ends with its using block.
+    /// </summary>
+    [SysTestMethod]
+    public void approvedVendorListKeyOn_IsUnchanged()
+    {
+        // Given
+        this.approve(ItemAlpha, vendAccount, today - 10, dateMax());
+        AAXBlindReceiptProfile approvedList = this.savableProfile(AAXBlindReceiptItemRule::ApprovedVendorList);
+
+        using (var keyOn = AAXBlindReceiptItemRuleCheck::overrideApprovedVendorListKey(true))
+        {
+            // When / Then
+            this.assertTrue(approvedList.validateWrite(), 'The profile should save.');
+            this.assertEquals('', AAXBlindReceiptItemRuleCheck::setupError(approvedList), 'The profile should have no setup error.');
+            this.assertEquals('', AAXBlindReceiptOrderService::vendorError(approvedList, vendAccount), 'The vendor should be accepted.');
+            this.assertEquals('', AAXBlindReceiptItemRuleCheck::itemError(approvedList, vendAccount, ItemAlpha), 'The approved item should be allowed.');
+            this.assertEquals(strFmt("@AAXBlindReceiving:ErrItemNotApproved", ItemBeta, vendAccount),
+                AAXBlindReceiptItemRuleCheck::itemError(approvedList, vendAccount, ItemBeta), 'An item not approved should still be refused one by one.');
+
+            using (var keyOff = AAXBlindReceiptItemRuleCheck::overrideApprovedVendorListKey(false))
+            {
+                this.assertFalse(AAXBlindReceiptItemRuleCheck::isRuleAvailable(AAXBlindReceiptItemRule::ApprovedVendorList), 'The inner override should turn the key off.');
+            }
+
+            this.assertTrue(AAXBlindReceiptItemRuleCheck::isRuleAvailable(AAXBlindReceiptItemRule::ApprovedVendorList), 'Ending the inner override should restore the outer one.');
+        }
+
+        this.assertEquals(isConfigurationkeyEnabled(configurationKeyNum(PdsAVL)),
+            AAXBlindReceiptItemRuleCheck::isRuleAvailable(AAXBlindReceiptItemRule::ApprovedVendorList),
+            'Ending the override should go back to the real configuration key.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>savableProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds a profile buffer with every field a save needs; it isn't saved.
+    /// </summary>
+    /// <param name = "_itemRule">The item rule.</param>
+    /// <returns>The profile buffer, not saved.</returns>
+    private AAXBlindReceiptProfile savableProfile(AAXBlindReceiptItemRule _itemRule)
+    {
+        AAXBlindReceiptProfile profile = this.profile(_itemRule);
+
+        profile.ProfileId   = 'AAXRULEKEY';
+        profile.PurchPoolId = AAXBlindReceiptTestBase::BlindPool;
+
+        return profile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>profile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds a profile buffer with an item rule; the checks only read it.
+    /// </summary>
+    /// <param name = "_itemRule">The item rule.</param>
+    /// <param name = "_refuseCatchWeight">Whether catch weight items are refused.</param>
+    /// <returns>The profile buffer, not saved.</returns>
+    private AAXBlindReceiptProfile profile(AAXBlindReceiptItemRule _itemRule, NoYes _refuseCatchWeight = NoYes::Yes)
+    {
+        AAXBlindReceiptProfile profile;
+
+        profile.initValue();
+        profile.ItemRule          = _itemRule;
+        profile.RefuseCatchWeight = _refuseCatchWeight;
+
+        return profile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>approve</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Puts a vendor on an item's approved vendor list for a period.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_vendAccount">The vendor.</param>
+    /// <param name = "_validFrom">The first day of the approval.</param>
+    /// <param name = "_validTo">The last day of the approval.</param>
+    private void approve(ItemId _itemId, VendAccount _vendAccount, date _validFrom, date _validTo)
+    {
+        PdsApprovedVendorList approvedVendorList;
+
+        ttsbegin;
+
+        approvedVendorList.validTimeStateUpdateMode(ValidTimeStateUpdate::CreateNewTimePeriod);
+        approvedVendorList.ItemId            = _itemId;
+        approvedVendorList.PdsApprovedVendor = _vendAccount;
+        approvedVendorList.ValidFrom         = _validFrom;
+        approvedVendorList.ValidTo           = _validTo;
+        approvedVendorList.insert();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>nameItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the product name of an item in every language.
+    /// </summary>
+    /// <param name = "_item">The item.</param>
+    /// <param name = "_name">The name.</param>
+    private void nameItem(InventTable _item, EcoResProductName _name)
+    {
+        EcoResProductTranslation translation;
+
+        ttsbegin;
+
+        while select forupdate translation
+            where translation.Product == _item.Product
+        {
+            translation.Name = _name;
+            translation.update();
+        }
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

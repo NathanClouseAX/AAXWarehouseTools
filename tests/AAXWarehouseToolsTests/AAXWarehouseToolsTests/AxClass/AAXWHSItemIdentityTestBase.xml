@@ -1,0 +1,832 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityTestBase</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Shared setup of the item identity tests: the feature on with the shipped defaults and caching off,
+/// an empty identity cache, and helpers that create profiles, profile lines, menu item settings, items
+/// with variants, external item numbers, GTINs, barcodes and product translations, and that resolve
+/// requests the way the device and Test resolution do.
+/// </summary>
+public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
+{
+    // Scope the product stores resolved values under
+    protected const str CacheScope = 'AAXWHSItemIdentity';
+
+    protected const str SizeSmall  = 'AAXS';
+    protected const str SizeLarge  = 'AAXL';
+    protected const str ColorBlack = 'AAXBlack';
+    protected const str ColorRed   = 'AAXRed';
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Clears the identity cache and turns the feature on with the shipped defaults, except caching,
+    /// which is off so a value cached by another test can't leak in.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        AAXWHSItemIdentityTestBase::clearCache();
+
+        ttsbegin;
+
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find(true);
+        parameters.Enabled           = NoYes::Yes;
+        parameters.DefaultLabel      = "@AAXWarehouseTools:IdentityDefaultLabelValue";
+        parameters.FallbackBehavior  = AAXWHSItemIdentityFallback::Hide;
+        parameters.FallbackText      = '';
+        parameters.ExtContentDefault = AAXWHSItemIdentityExtContent::Id;
+        parameters.CacheTtlMinutes   = 0;
+        parameters.update();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>tearDown</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Clears the identity cache, which a rollback doesn't undo.
+    /// </summary>
+    public void tearDown()
+    {
+        AAXWHSItemIdentityTestBase::clearCache();
+
+        super();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>clearCache</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes every resolved value from the process-wide identity cache.
+    /// </summary>
+    protected static void clearCache()
+    {
+        new SysGlobalObjectCache().clear(AAXWHSItemIdentityTestBase::CacheScope);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setEnabled</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns the feature on or off.
+    /// </summary>
+    /// <param name = "_enabled">Yes to turn the feature on.</param>
+    protected void setEnabled(NoYes _enabled)
+    {
+        ttsbegin;
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find(true);
+        parameters.Enabled = _enabled;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setFallback</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets what the line shows when no source resolves.
+    /// </summary>
+    /// <param name = "_fallback">The fallback behavior.</param>
+    /// <param name = "_fallbackText">The text of the fixed text fallback.</param>
+    protected void setFallback(AAXWHSItemIdentityFallback _fallback, str _fallbackText = '')
+    {
+        ttsbegin;
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find(true);
+        parameters.FallbackBehavior = _fallback;
+        parameters.FallbackText     = _fallbackText;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setCacheTtl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the cache duration.
+    /// </summary>
+    /// <param name = "_minutes">The cache duration in minutes; zero turns caching off.</param>
+    protected void setCacheTtl(int _minutes)
+    {
+        ttsbegin;
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find(true);
+        parameters.CacheTtlMinutes = _minutes;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setExtContentDefault</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets what an external item number resolves to when the profile line defers to the parameters.
+    /// </summary>
+    /// <param name = "_content">The external item content.</param>
+    protected void setExtContentDefault(AAXWHSItemIdentityExtContent _content)
+    {
+        ttsbegin;
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find(true);
+        parameters.ExtContentDefault = _content;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setDefaultLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the caption every menu item without an override uses.
+    /// </summary>
+    /// <param name = "_label">The caption; empty for none.</param>
+    protected void setDefaultLabel(str _label)
+    {
+        ttsbegin;
+        AAXWHSItemIdentityParameters parameters = AAXWHSItemIdentityParameters::find(true);
+        parameters.DefaultLabel = _label;
+        parameters.update();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createProfile</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a profile.
+    /// </summary>
+    /// <param name = "_profileId">The profile id.</param>
+    /// <param name = "_mode">The resolution mode; first hit by default.</param>
+    /// <param name = "_separator">The concatenation separator; the shipped one when empty.</param>
+    /// <param name = "_asTyped">Yes to use the separator exactly as typed instead of padded.</param>
+    /// <returns>The profile.</returns>
+    protected AAXWHSItemIdentityProfile createProfile(
+        AAXWHSItemIdentityProfileId      _profileId,
+        AAXWHSItemIdentityResolutionMode _mode      = AAXWHSItemIdentityResolutionMode::FirstHit,
+        str                              _separator = '',
+        NoYes                            _asTyped   = NoYes::No)
+    {
+        AAXWHSItemIdentityProfile profile;
+
+        ttsbegin;
+
+        profile.initValue();
+        profile.ProfileId        = _profileId;
+        profile.Description      = _profileId;
+        profile.ResolutionMode   = _mode;
+        profile.SeparatorAsTyped = _asTyped;
+
+        if (_separator)
+        {
+            profile.Separator = _separator;
+        }
+
+        profile.insert();
+
+        ttscommit;
+
+        return profile;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds a source line to a profile.
+    /// </summary>
+    /// <param name = "_profileId">The profile.</param>
+    /// <param name = "_source">The identity source.</param>
+    /// <param name = "_appendDims">Yes to append the dimension summary.</param>
+    /// <param name = "_extContent">The external item content; the parameter default by default.</param>
+    /// <param name = "_lineNum">The sequence; the next free one when zero.</param>
+    /// <returns>The profile line.</returns>
+    protected AAXWHSItemIdentityProfileLine addLine(
+        AAXWHSItemIdentityProfileId  _profileId,
+        AAXWHSItemIdentitySource     _source,
+        NoYes                        _appendDims = NoYes::No,
+        AAXWHSItemIdentityExtContent _extContent = AAXWHSItemIdentityExtContent::Default,
+        LineNum                      _lineNum    = 0)
+    {
+        AAXWHSItemIdentityProfileLine profileLine;
+
+        ttsbegin;
+
+        profileLine.ProfileId              = _profileId;
+        profileLine.Source                 = _source;
+        profileLine.AppendDimensionSummary = _appendDims;
+        profileLine.ExtContent             = _extContent;
+        profileLine.LineNum                = _lineNum;
+        profileLine.insert();
+
+        ttscommit;
+
+        return profileLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>storeSeparator</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Stores a separator on a saved profile directly, as a profile saved by an earlier version holds it.
+    /// </summary>
+    /// <param name = "_profileId">The profile.</param>
+    /// <param name = "_separator">The separator to store.</param>
+    protected void storeSeparator(AAXWHSItemIdentityProfileId _profileId, str _separator)
+    {
+        ttsbegin;
+        AAXWHSItemIdentityProfile profile = AAXWHSItemIdentityProfile::find(_profileId, true);
+        profile.Separator = _separator;
+        profile.doUpdate();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createSetting</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Assigns a profile to a mobile device menu item.
+    /// </summary>
+    /// <param name = "_menuItemName">The menu item.</param>
+    /// <param name = "_profileId">The profile.</param>
+    /// <param name = "_labelOverride">The caption override; none by default.</param>
+    /// <param name = "_enabled">Whether the setting is enabled; yes by default.</param>
+    /// <returns>The setting.</returns>
+    protected AAXWHSItemIdentityMenuItemSetting createSetting(
+        WHSMenuItemName             _menuItemName,
+        AAXWHSItemIdentityProfileId _profileId,
+        str                         _labelOverride = '',
+        NoYes                       _enabled       = NoYes::Yes)
+    {
+        AAXWHSItemIdentityMenuItemSetting menuItemSetting;
+
+        ttsbegin;
+
+        menuItemSetting.initValue();
+        menuItemSetting.MenuItemName  = _menuItemName;
+        menuItemSetting.ProfileId     = _profileId;
+        menuItemSetting.LabelOverride = _labelOverride;
+        menuItemSetting.Enabled       = _enabled;
+        menuItemSetting.insert();
+
+        ttscommit;
+
+        return menuItemSetting;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>plainItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a warehouse item without product dimensions.
+    /// </summary>
+    /// <param name = "_searchName">The search name; none by default.</param>
+    /// <returns>The item.</returns>
+    protected InventTable plainItem(ItemNameAlias _searchName = '')
+    {
+        AtlEcoResReleasedProductEntity builder = items.whsBuilder();
+
+        if (_searchName)
+        {
+            builder.setSearchName(_searchName);
+        }
+
+        InventTable inventTable = builder.create();
+
+        // ATL fills the search name from the item number; clear it when the test wants none
+        if (!_searchName && inventTable.NameAlias)
+        {
+            ttsbegin;
+            InventTable clearedItem = InventTable::find(inventTable.ItemId, true);
+            clearedItem.NameAlias = '';
+            clearedItem.doUpdate();
+            ttscommit;
+        }
+
+        return InventTable::find(inventTable.ItemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a warehouse product master with size and color and the four variants of two sizes and
+    /// two colors.
+    /// </summary>
+    /// <returns>The item.</returns>
+    protected InventTable variantItem()
+    {
+        InventTable inventTable = items.whsBuilder()
+            .setProductDimGroup(data.products().productDimGroups().sizeCol())
+            .create();
+
+        this.addVariant(inventTable, SizeSmall, ColorBlack);
+        this.addVariant(inventTable, SizeSmall, ColorRed);
+        this.addVariant(inventTable, SizeLarge, ColorBlack);
+        this.addVariant(inventTable, SizeLarge, ColorRed);
+
+        return InventTable::find(inventTable.ItemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addVariant</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates and releases one size and color variant of a product master.
+    /// </summary>
+    /// <param name = "_item">The product master.</param>
+    /// <param name = "_sizeId">The size.</param>
+    /// <param name = "_colorId">The color.</param>
+    /// <returns>The variant.</returns>
+    protected InventDimCombination addVariant(InventTable _item, str _sizeId, str _colorId)
+    {
+        return data.products().variants().builder()
+            .setItem(_item)
+            .setSize(data.products().sizes().findOrCreate(_sizeId))
+            .setColor(data.products().colors().findOrCreate(_colorId))
+            .create();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>productDimId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds or creates the inventory dimension that carries only a size and a color, the way
+    /// registrations and external item numbers for a variant store it.
+    /// </summary>
+    /// <param name = "_sizeId">The size.</param>
+    /// <param name = "_colorId">The color.</param>
+    /// <returns>The inventory dimension id.</returns>
+    protected InventDimId productDimId(str _sizeId, str _colorId)
+    {
+        InventDim inventDim;
+
+        inventDim.InventSizeId  = _sizeId;
+        inventDim.InventColorId = _colorId;
+
+        return InventDim::findOrCreate(inventDim).inventDimId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>storageDimId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds or creates an inventory dimension that carries a variant's size and color plus storage
+    /// dimensions, the way a work line or an order line carries it.
+    /// </summary>
+    /// <param name = "_sizeId">The size.</param>
+    /// <param name = "_colorId">The color.</param>
+    /// <param name = "_location">The warehouse location.</param>
+    /// <returns>The inventory dimension id.</returns>
+    protected InventDimId storageDimId(str _sizeId, str _colorId, WMSLocation _location)
+    {
+        InventDim inventDim;
+
+        inventDim.InventSizeId     = _sizeId;
+        inventDim.InventColorId    = _colorId;
+        inventDim.InventLocationId = _location.inventLocationId;
+        inventDim.InventSiteId     = InventLocation::find(_location.inventLocationId).InventSiteId;
+        inventDim.wMSLocationId    = _location.wMSLocationId;
+
+        return InventDim::findOrCreate(inventDim).inventDimId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantRecId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the distinct product variant of an item's size and color.
+    /// </summary>
+    /// <param name = "_item">The product master.</param>
+    /// <param name = "_sizeId">The size.</param>
+    /// <param name = "_colorId">The color.</param>
+    /// <returns>The record id of the distinct product variant.</returns>
+    protected EcoResProductRecId variantRecId(InventTable _item, str _sizeId, str _colorId)
+    {
+        return InventDimCombination::find(_item.ItemId, this.productDimId(_sizeId, _colorId)).DistinctProductVariant;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setTranslation</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets the name of a product or variant in a language.
+    /// </summary>
+    /// <param name = "_productRecId">The product or distinct product variant.</param>
+    /// <param name = "_languageId">The language.</param>
+    /// <param name = "_name">The name.</param>
+    protected void setTranslation(EcoResProductRecId _productRecId, LanguageId _languageId, EcoResProductName _name)
+    {
+        ttsbegin;
+
+        EcoResProductTranslation translation = EcoResProductTranslation::findByProductLanguage(_productRecId, _languageId, true);
+
+        translation.Name = _name;
+
+        if (translation.RecId)
+        {
+            translation.update();
+        }
+        else
+        {
+            translation.Product    = _productRecId;
+            translation.LanguageId = _languageId;
+            translation.insert();
+        }
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>newCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a customer.
+    /// </summary>
+    /// <returns>The customer account.</returns>
+    protected CustAccount newCustomer()
+    {
+        return customers.createDefault().parmCustomerAccount();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>newVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a vendor.
+    /// </summary>
+    /// <returns>The vendor account.</returns>
+    protected VendAccount newVendor()
+    {
+        return data.vend().vendors().createDefault().record().AccountNum;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addExternalItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers an external item number, for an account or for an external item description group.
+    /// </summary>
+    /// <param name = "_module">Customer, customer group, vendor or vendor group.</param>
+    /// <param name = "_relation">The account or group.</param>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The product dimensions; blank for item level.</param>
+    /// <param name = "_externalItemId">The external item number.</param>
+    /// <param name = "_externalItemTxt">The external description; none by default.</param>
+    /// <returns>The registration.</returns>
+    protected CustVendExternalItem addExternalItem(
+        ModuleInventPurchSalesVendCustGroup _module,
+        CustVendRel                         _relation,
+        ItemId                              _itemId,
+        InventDimId                         _inventDimId,
+        ExternalItemId                      _externalItemId,
+        ExternalItemFreeTxt                 _externalItemTxt = '')
+    {
+        CustVendExternalItem externalItem;
+
+        ttsbegin;
+
+        externalItem.ModuleType       = _module;
+        externalItem.CustVendRelation = _relation;
+        externalItem.ItemId           = _itemId;
+        externalItem.InventDimId      = _inventDimId ? _inventDimId : InventDim::inventDimIdBlank();
+        externalItem.ExternalItemId   = _externalItemId;
+        externalItem.ExternalItemTxt  = _externalItemTxt;
+        externalItem.insert();
+
+        ttscommit;
+
+        return externalItem;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createExternalItemGroup</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates an external item description group.
+    /// </summary>
+    /// <param name = "_module">Customer or vendor.</param>
+    /// <param name = "_groupId">The group id.</param>
+    /// <returns>The group id.</returns>
+    protected CustVendItemGroupId createExternalItemGroup(ModuleInventCustVend _module, CustVendItemGroupId _groupId)
+    {
+        CustVendItemGroup itemGroup;
+
+        ttsbegin;
+
+        itemGroup.Module  = _module;
+        itemGroup.GroupId = _groupId;
+        itemGroup.Name    = _groupId;
+        itemGroup.insert();
+
+        ttscommit;
+
+        return _groupId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>setCustomerItemGroup</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Puts a customer in an external item description group.
+    /// </summary>
+    /// <param name = "_custAccount">The customer.</param>
+    /// <param name = "_groupId">The group; empty to take the customer out.</param>
+    protected void setCustomerItemGroup(CustAccount _custAccount, CustVendItemGroupId _groupId)
+    {
+        ttsbegin;
+        CustTable custTable = CustTable::find(_custAccount, true);
+        custTable.CustItemGroupId = _groupId;
+        custTable.doUpdate();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addGtin</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers a GTIN for an item and product dimensions.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The product dimensions; blank for item level.</param>
+    /// <param name = "_gtin">The GTIN.</param>
+    /// <param name = "_unitId">The unit; none by default.</param>
+    protected void addGtin(ItemId _itemId, InventDimId _inventDimId, str _gtin, UnitOfMeasureSymbol _unitId = '')
+    {
+        InventItemGTIN itemGtin;
+
+        ttsbegin;
+
+        itemGtin.ItemId                = _itemId;
+        itemGtin.InventDimId           = _inventDimId ? _inventDimId : InventDim::inventDimIdBlank();
+        itemGtin.GlobalTradeItemNumber = _gtin;
+        itemGtin.UnitId                = _unitId;
+        itemGtin.doInsert();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addBarcode</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers a barcode for an item and product dimensions.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The product dimensions; blank for item level.</param>
+    /// <param name = "_barcode">The barcode.</param>
+    /// <param name = "_useForInput">Whether the barcode is used for scanning.</param>
+    protected void addBarcode(ItemId _itemId, InventDimId _inventDimId, ItemBarCode _barcode, NoYes _useForInput)
+    {
+        InventItemBarcode itemBarcode;
+
+        ttsbegin;
+
+        itemBarcode.ItemId      = _itemId;
+        itemBarcode.InventDimId = _inventDimId ? _inventDimId : InventDim::inventDimIdBlank();
+        itemBarcode.ItemBarCode = _barcode;
+        itemBarcode.UseForInput = _useForInput;
+        itemBarcode.doInsert();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>newRequest</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds a resolution request in the session language with the product's defaults: cache allowed,
+    /// no trace.
+    /// </summary>
+    /// <param name = "_profileId">The profile.</param>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The inventory dimensions; none by default.</param>
+    /// <param name = "_partnerContext">The partner context; none by default.</param>
+    /// <param name = "_partnerAccount">The partner account; none by default.</param>
+    /// <returns>The request.</returns>
+    protected AAXWHSItemIdentityRequest newRequest(
+        AAXWHSItemIdentityProfileId      _profileId,
+        ItemId                           _itemId,
+        InventDimId                      _inventDimId    = '',
+        AAXWHSItemIdentityPartnerContext _partnerContext = AAXWHSItemIdentityPartnerContext::None,
+        CustVendAC                       _partnerAccount = '')
+    {
+        AAXWHSItemIdentityRequest request = AAXWHSItemIdentityRequest::construct();
+
+        request.parmProfileId(_profileId);
+        request.parmItemId(_itemId);
+        request.parmInventDimId(_inventDimId);
+        request.parmPartnerContext(_partnerContext);
+        request.parmPartnerAccount(_partnerAccount);
+        request.parmLanguageId(currentUserLanguage());
+
+        return request;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolve</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves a request.
+    /// </summary>
+    /// <param name = "_request">The request.</param>
+    /// <returns>The outcome.</returns>
+    protected AAXWHSItemIdentityResult resolve(AAXWHSItemIdentityRequest _request)
+    {
+        return AAXWHSItemIdentityResolver::construct().resolve(_request);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves a request and returns the value only.
+    /// </summary>
+    /// <param name = "_profileId">The profile.</param>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The inventory dimensions; none by default.</param>
+    /// <param name = "_partnerContext">The partner context; none by default.</param>
+    /// <param name = "_partnerAccount">The partner account; none by default.</param>
+    /// <returns>The resolved value; empty when no source resolved.</returns>
+    protected str resolveValue(
+        AAXWHSItemIdentityProfileId      _profileId,
+        ItemId                           _itemId,
+        InventDimId                      _inventDimId    = '',
+        AAXWHSItemIdentityPartnerContext _partnerContext = AAXWHSItemIdentityPartnerContext::None,
+        CustVendAC                       _partnerAccount = '')
+    {
+        return this.resolve(this.newRequest(_profileId, _itemId, _inventDimId, _partnerContext, _partnerAccount)).parmValue();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>traceText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Joins the trace lines of an outcome, one per line, so an assertion can show and search them.
+    /// </summary>
+    /// <param name = "_result">The outcome.</param>
+    /// <returns>The trace lines; empty when no trace was collected.</returns>
+    protected str traceText(AAXWHSItemIdentityResult _result)
+    {
+        str  text;
+        List traceLines = _result.parmTrace();
+
+        if (traceLines)
+        {
+            ListEnumerator traceEnumerator = traceLines.getEnumerator();
+
+            while (traceEnumerator.moveNext())
+            {
+                text += traceEnumerator.current() + '\n';
+            }
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>hitText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Formats the trace line of a source that resolved.
+    /// </summary>
+    /// <param name = "_source">The source.</param>
+    /// <param name = "_value">The value.</param>
+    /// <returns>The trace line.</returns>
+    protected str hitText(AAXWHSItemIdentitySource _source, str _value)
+    {
+        return strFmt("@AAXWarehouseTools:IdentityTestHit", enum2Str(_source), _value);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>missText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Formats the trace line of a source that missed.
+    /// </summary>
+    /// <param name = "_source">The source.</param>
+    /// <param name = "_reason">The miss reason.</param>
+    /// <returns>The trace line.</returns>
+    protected str missText(AAXWHSItemIdentitySource _source, str _reason)
+    {
+        return strFmt("@AAXWarehouseTools:IdentityTestMiss", enum2Str(_source), _reason);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Collects the messages added to the infolog since a line, so a failure names its cause.
+    /// </summary>
+    /// <param name = "_fromLine">The infolog line to start after.</param>
+    /// <returns>The messages, one per line.</returns>
+    protected str infologText(int _fromLine = 0)
+    {
+        str text;
+
+        for (int i = _fromLine + 1; i <= infologLine(); i++)
+        {
+            text += infolog.text(i) + '\n';
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>warningCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the warnings added to the infolog since a line.
+    /// </summary>
+    /// <param name = "_fromLine">The infolog line to start after.</param>
+    /// <returns>The number of warnings.</returns>
+    protected int warningCount(int _fromLine = 0)
+    {
+        int warnings;
+
+        for (int i = _fromLine + 1; i <= infologLine(); i++)
+        {
+            if (infolog.level(i) == Exception::Warning)
+            {
+                warnings++;
+            }
+        }
+
+        return warnings;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

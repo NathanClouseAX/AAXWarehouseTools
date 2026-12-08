@@ -1,0 +1,500 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptLineRegistrationTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the registration of device-added lines one license plate per line at the warehouse's
+/// default receipt location, with the standard put-away work.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTestBase
+{
+    private const AAXBlindReceiptProfileId ProfileId = 'AAXPERLINE';
+
+    private AAXBlindReceiptProfile profile;
+    private WHSMenuItemName        menuItemName;
+    private PurchTable             purchTable;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a device-created profile, its license plate per line menu item and an order.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        profile      = this.createProfile(ProfileId, AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool);
+        menuItemName = this.perLineMenuItem(ProfileId).MenuItemName;
+        purchTable   = this.createDeviceOrder(profile);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerLine_NewLicensePlate_RegistersAndCreatesPutawayWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registering a line puts its quantity on a new license plate at the receipt location and creates
+    /// open put-away work for it.
+    /// </summary>
+    [SysTestMethod]
+    public void registerLine_NewLicensePlate_RegistersAndCreatesPutawayWork()
+    {
+        // Given
+        InventDim noTrackingDim;
+        PurchLine purchLine = this.addLine(purchTable, item.ItemId, 5);
+
+        // When
+        WHSLicensePlateId licensePlateId = AAXBlindReceiptLineRegistration::registerLine(purchLine, noTrackingDim, this.userId(), menuItemName);
+
+        // Then
+        purchLine = PurchLine::findInventTransId(purchLine.InventTransId);
+
+        this.assertNotEqual('', licensePlateId, 'A license plate should be returned.');
+        this.assertTrue(WHSLicensePlate::exist(licensePlateId), 'The license plate should be created.');
+        this.assertEquals(5.0, purchLine.registered(), 'The line\'s quantity should be registered.');
+        this.assertEquals(licensePlateId, this.registeredLicensePlate(purchLine), 'The quantity should be registered on the new plate.');
+
+        WHSWorkTable workTable;
+        select firstonly workTable
+            where workTable.OrderNum      == purchTable.PurchId
+               && workTable.WorkTransType == WHSWorkTransType::Purch;
+
+        this.assertNotEqual(0, workTable.RecId, 'Put-away work should be created for the order.');
+        this.assertEquals(WHSWorkStatus::Open, workTable.WorkStatus, 'The put-away work should be open.');
+        this.assertEquals(licensePlateId, workTable.TargetLicensePlateId, 'The work should move the new plate.');
+
+        WHSWorkLine workLine;
+        select firstonly workLine
+            where workLine.WorkId        == workTable.WorkId
+               && workLine.InventTransId == purchLine.InventTransId;
+
+        this.assertNotEqual(0, workLine.RecId, 'The work should have lines for the order line.');
+        this.assertEquals(warehouse.WMSLocationIdDefaultReceipt, (select firstonly wmsLocationId from WHSWorkLine
+            where WHSWorkLine.WorkId == workTable.WorkId
+               && WHSWorkLine.WorkType == WHSWorkType::Pick).WMSLocationId, 'The work should pick at the default receipt location.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerLine_NothingOpen_Throws</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A line whose quantity is registered can't be registered again.
+    /// </summary>
+    [SysTestMethod]
+    public void registerLine_NothingOpen_Throws()
+    {
+        // Given
+        InventDim noTrackingDim;
+        PurchLine purchLine = this.addLine(purchTable, item.ItemId, 5);
+        AAXBlindReceiptLineRegistration::registerLine(purchLine, noTrackingDim, this.userId(), menuItemName);
+
+        // When / Then
+        this.parmExceptionExpected(true, strFmt("@AAXBlindReceiving:ErrNothingToRegister", '1', purchTable.PurchId));
+        AAXBlindReceiptLineRegistration::registerLine(purchLine, noTrackingDim, this.userId(), menuItemName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerOrder_TwoLines_OneLicensePlatePerLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registering the order puts each line on its own license plate with its own put-away work.
+    /// </summary>
+    [SysTestMethod]
+    public void registerOrder_TwoLines_OneLicensePlatePerLine()
+    {
+        // Given
+        PurchLine firstLine  = this.addLine(purchTable, item.ItemId, 2);
+        PurchLine secondLine = this.addLine(purchTable, item.ItemId, 3);
+
+        // When
+        str error = AAXBlindReceiptLineRegistration::registerOrder(purchTable.PurchId, this.userId(), menuItemName);
+
+        // Then
+        this.assertEquals('', error, 'Every line should be registered.');
+
+        WHSLicensePlateId firstPlate  = this.registeredLicensePlate(PurchLine::findInventTransId(firstLine.InventTransId));
+        WHSLicensePlateId secondPlate = this.registeredLicensePlate(PurchLine::findInventTransId(secondLine.InventTransId));
+
+        this.assertNotEqual('', firstPlate, 'The first line should be registered.');
+        this.assertNotEqual('', secondPlate, 'The second line should be registered.');
+        this.assertNotEqual(firstPlate, secondPlate, 'Each line should get its own plate.');
+        this.assertEquals(2, this.workCount(purchTable.PurchId), 'Each plate should get its own put-away work.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerOrder_BatchItemWithoutBatch_FailsAndKeepsOtherLines</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A batch item without a batch number fails with a clear message, and the other lines of the order
+    /// stay registered.
+    /// </summary>
+    [SysTestMethod]
+    public void registerOrder_BatchItemWithoutBatch_FailsAndKeepsOtherLines()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        PurchLine   batchLine = this.addLine(purchTable, batchItem.ItemId, 2);
+        PurchLine   plainLine = this.addLine(purchTable, item.ItemId, 3);
+
+        // When
+        str error = AAXBlindReceiptLineRegistration::registerOrder(purchTable.PurchId, this.userId(), menuItemName);
+
+        // Then
+        str batchMissing = strFmt("@AAXBlindReceiving:ErrBatchMissing", batchItem.ItemId, AAXBlindReceiptScreenBuilder::lineNumberText(batchLine.LineNumber));
+
+        this.assertTrue(strContains(error, batchMissing), strFmt('The batch line should fail with the batch message, got: %1', error));
+        this.assertTrue(strContains(error, batchItem.ItemId), 'The message should name the item.');
+        this.assertEquals(0.0, PurchLine::findInventTransId(batchLine.InventTransId).registered(), 'The batch line should not be registered.');
+        this.assertEquals(3.0, PurchLine::findInventTransId(plainLine.InventTransId).registered(), 'The other line should stay registered.');
+        this.assertEquals(1, this.workCount(purchTable.PurchId), 'The other line should have its put-away work.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerLine_AfterQuantityChange_RegistersNewQuantity</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A line whose quantity the worker changed before registration is registered at the new quantity.
+    /// </summary>
+    [SysTestMethod]
+    public void registerLine_AfterQuantityChange_RegistersNewQuantity()
+    {
+        // Given
+        InventDim noTrackingDim;
+        PurchLine purchLine = this.addLine(purchTable, item.ItemId, 4);
+
+        // When
+        AAXBlindReceiptLineCreator::setQuantity(purchLine.InventTransId, 6, purchLine.PurchUnit, AAXBlindReceiptPricing::Zero);
+
+        // Then
+        purchLine = PurchLine::findInventTransId(purchLine.InventTransId);
+        this.assertEquals(6.0, purchLine.PurchQty, 'The purchase quantity should change.');
+        this.assertEquals(6.0, purchLine.QtyOrdered, 'The ordered inventory quantity should change.');
+        this.assertEquals(6.0, AAXBlindReceiptLineRegistration::openInventQty(purchLine.InventTransId), 'The ordered inventory transactions should change.');
+
+        AAXBlindReceiptLineRegistration::registerLine(purchLine, noTrackingDim, this.userId(), menuItemName);
+        this.assertEquals(6.0, PurchLine::findInventTransId(purchLine.InventTransId).registered(), 'The new quantity should be registered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerOrder_NewBatchOnLine_CreatesAndRegistersBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A line created with a batch that doesn't exist yet creates the batch, carries it through a
+    /// quantity change, and registering the order registers the line with it.
+    /// </summary>
+    [SysTestMethod]
+    public void registerOrder_NewBatchOnLine_CreatesAndRegistersBatch()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        InventDim   noProductDim;
+        InventDim   trackingDim;
+        trackingDim.inventBatchId = 'AAXBATCHLINE';
+
+        PurchLine batchLine = AAXBlindReceiptLineCreator::createLine(
+            PurchTable::find(purchTable.PurchId),
+            batchItem.ItemId,
+            noProductDim,
+            2,
+            InventTableModule::find(batchItem.ItemId, ModuleInventPurchSales::Purch).UnitId,
+            this.userId(),
+            AAXBlindReceiptPricing::Zero,
+            trackingDim);
+
+        AAXBlindReceiptLineCreator::setQuantity(batchLine.InventTransId, 4, batchLine.PurchUnit, AAXBlindReceiptPricing::Zero);
+        batchLine = PurchLine::findInventTransId(batchLine.InventTransId);
+
+        this.assertEquals('AAXBATCHLINE', batchLine.inventDim().inventBatchId, 'The line should keep its batch through the quantity change.');
+        this.assertTrue(InventBatch::exist('AAXBATCHLINE', batchItem.ItemId), 'The new batch should be created with the line.');
+
+        // When
+        str error = AAXBlindReceiptLineRegistration::registerOrder(purchTable.PurchId, this.userId(), menuItemName);
+
+        // Then
+        this.assertEquals('', error, 'The line should be registered.');
+        this.assertEquals(4.0, PurchLine::findInventTransId(batchLine.InventTransId).registered(), 'The changed quantity should be registered.');
+
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+        InventDim         inventDim;
+
+        select firstonly RecId from inventTrans
+            where inventTrans.StatusReceipt == StatusReceipt::Registered
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == batchLine.InventTransId
+            exists join inventDim
+                where inventDim.inventDimId   == inventTrans.inventDimId
+                   && inventDim.inventBatchId == 'AAXBATCHLINE';
+
+        this.assertNotEqual(0, inventTrans.RecId, 'The line should be registered with its batch.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerLine_BatchEntered_RegistersBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A batch the worker entered is registered on the line's license plate.
+    /// </summary>
+    [SysTestMethod]
+    public void registerLine_BatchEntered_RegistersBatch()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        PurchLine   batchLine = this.addLine(purchTable, batchItem.ItemId, 2);
+
+        ttsbegin;
+        InventBatch inventBatch;
+        inventBatch.inventBatchId = 'AAXBATCHREG';
+        inventBatch.itemId        = batchItem.ItemId;
+        inventBatch.insert();
+        ttscommit;
+
+        InventDim trackingDim;
+        trackingDim.inventBatchId = inventBatch.inventBatchId;
+
+        // When
+        WHSLicensePlateId licensePlateId = AAXBlindReceiptLineRegistration::registerLine(batchLine, trackingDim, this.userId(), menuItemName);
+
+        // Then
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+        InventDim         inventDim;
+
+        select firstonly RecId from inventTrans
+            where inventTrans.StatusReceipt == StatusReceipt::Registered
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == batchLine.InventTransId
+            exists join inventDim
+                where inventDim.inventDimId    == inventTrans.inventDimId
+                   && inventDim.inventBatchId  == inventBatch.inventBatchId
+                   && inventDim.LicensePlateId == licensePlateId;
+
+        this.assertNotEqual(0, inventTrans.RecId, 'The batch should be registered on the plate.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelWork_LineWithNewBatch_DeletesLineAndBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Cancelling the put-away work of a registered line with unregistering on deletes the line and the
+    /// batch the line created.
+    /// </summary>
+    [SysTestMethod]
+    public void cancelWork_LineWithNewBatch_DeletesLineAndBatch()
+    {
+        // Given
+        ttsbegin;
+        WHSParameters parameters = WHSParameters::find(true);
+        parameters.UnregisterAtWorkCancel = NoYes::Yes;
+        parameters.update();
+        ttscommit;
+
+        InventTable batchItem = items.whsBatchAbove();
+        PurchLine   batchLine = this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHWORK');
+        InventDim   noTrackingDim;
+
+        AAXBlindReceiptLineRegistration::registerLine(batchLine, noTrackingDim, this.userId(), menuItemName);
+
+        WHSWorkTable workTable;
+        select firstonly WorkId from workTable
+            where workTable.OrderNum      == purchTable.PurchId
+               && workTable.WorkTransType == WHSWorkTransType::Purch;
+
+        // When
+        WHSWorkTable::cancelWork(workTable.WorkId);
+
+        // Then
+        this.assertEquals(0, this.lineCount(purchTable.PurchId), 'The unregistered line should be deleted.');
+        this.assertFalse(InventBatch::exist('AAXBATCHWORK', batchItem.ItemId), 'The batch the line created should be deleted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteDeviceBatch_BatchRegisteredOnOtherLine_KeepsBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removing a line keeps its new batch while another line has quantity registered with it.
+    /// </summary>
+    [SysTestMethod]
+    public void deleteDeviceBatch_BatchRegisteredOnOtherLine_KeepsBatch()
+    {
+        // Given
+        InventTable batchItem  = items.whsBatchAbove();
+        PurchLine   firstLine  = this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHREGD');
+        InventDim   noTrackingDim;
+
+        AAXBlindReceiptLineRegistration::registerLine(firstLine, noTrackingDim, this.userId(), menuItemName);
+
+        PurchLine secondLine = this.addBatchLine(batchItem.ItemId, 3, 'AAXBATCHREGD');
+
+        ttsbegin;
+        boolean lineDeleted = AAXBlindReceiptLineCleanup::deleteIfUnregistered(secondLine.InventTransId);
+        ttscommit;
+
+        // When
+        boolean batchDeleted = AAXBlindReceiptLineCreator::deleteDeviceBatchOfLine(secondLine);
+
+        // Then
+        this.assertTrue(lineDeleted, 'The unregistered line should be deleted.');
+        this.assertFalse(batchDeleted, 'The batch should not be deleted.');
+        this.assertTrue(InventBatch::exist('AAXBATCHREGD', batchItem.ItemId), 'A batch with registered quantity should be kept.');
+        this.assertEquals(2.0, PurchLine::findInventTransId(firstLine.InventTransId).registered(), 'The other line should stay registered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteDeviceBatchesOfOrder_CancelledOrder_DeletesItsNewBatches</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// After an order is deleted, the batches its device lines created go too, and a batch of another
+    /// order stays.
+    /// </summary>
+    [SysTestMethod]
+    public void deleteDeviceBatchesOfOrder_CancelledOrder_DeletesItsNewBatches()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHORD1');
+        this.addBatchLine(batchItem.ItemId, 1, 'AAXBATCHORD2');
+
+        PurchTable otherOrder = this.createDeviceOrder(profile);
+        AAXBlindReceiptLineCreator::createLine(otherOrder, batchItem.ItemId, this.noDim(), 1,
+            InventTableModule::find(batchItem.ItemId, ModuleInventPurchSales::Purch).UnitId, this.userId(),
+            AAXBlindReceiptPricing::Zero, this.batchDim('AAXBATCHOTHER'));
+
+        ttsbegin;
+        PurchTable::find(purchTable.PurchId, true).delete();
+        ttscommit;
+
+        // When
+        int deleted = AAXBlindReceiptLineCreator::deleteDeviceBatchesOfOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals(2, deleted, 'Both batches of the order should be deleted.');
+        this.assertFalse(InventBatch::exist('AAXBATCHORD1', batchItem.ItemId), 'The first batch should be deleted.');
+        this.assertFalse(InventBatch::exist('AAXBATCHORD2', batchItem.ItemId), 'The second batch should be deleted.');
+        this.assertTrue(InventBatch::exist('AAXBATCHOTHER', batchItem.ItemId), 'The other order\'s batch should be kept.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>deleteDeviceBatch_InsideTransaction_KeepsBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Inside a transaction the batch delete does nothing and never fails the caller, since the removed
+    /// line's on-hand only clears at the commit.
+    /// </summary>
+    [SysTestMethod]
+    public void deleteDeviceBatch_InsideTransaction_KeepsBatch()
+    {
+        // Given
+        InventTable batchItem = items.whsBatchAbove();
+        PurchLine   batchLine = this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHTTS');
+
+        // When
+        ttsbegin;
+        boolean lineDeleted  = AAXBlindReceiptLineCleanup::deleteIfUnregistered(batchLine.InventTransId);
+        boolean batchDeleted = AAXBlindReceiptLineCreator::deleteDeviceBatchOfLine(batchLine);
+        ttscommit;
+
+        // Then
+        this.assertTrue(lineDeleted, 'The line should be deleted.');
+        this.assertFalse(batchDeleted, 'The batch should not be deleted inside the transaction.');
+        this.assertEquals(0, this.lineCount(purchTable.PurchId), 'The line deletion should be committed.');
+        this.assertTrue(AAXBlindReceiptLineCreator::deleteDeviceBatchOfLine(batchLine), 'After the commit the batch should be deleted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addBatchLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds a device line with a batch to the test order, as the device does, creating a batch that
+    /// doesn't exist yet.
+    /// </summary>
+    /// <param name = "_itemId">The batch item.</param>
+    /// <param name = "_qty">The quantity in the item's purchase unit.</param>
+    /// <param name = "_batchId">The batch number.</param>
+    /// <returns>The new line.</returns>
+    private PurchLine addBatchLine(ItemId _itemId, PurchQty _qty, InventBatchId _batchId)
+    {
+        return AAXBlindReceiptLineCreator::createLine(
+            PurchTable::find(purchTable.PurchId),
+            _itemId,
+            this.noDim(),
+            _qty,
+            InventTableModule::find(_itemId, ModuleInventPurchSales::Purch).UnitId,
+            this.userId(),
+            AAXBlindReceiptPricing::Zero,
+            this.batchDim(_batchId));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>batchDim</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds tracking dimensions holding a batch number.
+    /// </summary>
+    /// <param name = "_batchId">The batch number.</param>
+    /// <returns>The tracking dimensions.</returns>
+    private InventDim batchDim(InventBatchId _batchId)
+    {
+        InventDim trackingDim;
+
+        trackingDim.inventBatchId = _batchId;
+
+        return trackingDim;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>noDim</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets empty inventory dimensions, for an item without product dimensions.
+    /// </summary>
+    /// <returns>An empty buffer.</returns>
+    private InventDim noDim()
+    {
+        InventDim inventDim;
+
+        return inventDim;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

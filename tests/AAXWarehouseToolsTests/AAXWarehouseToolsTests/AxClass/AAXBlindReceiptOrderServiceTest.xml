@@ -1,0 +1,541 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptOrderServiceTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the order service the mobile device uses to check vendors and to create, price, confirm,
+/// cancel and summarize the purchase orders it creates.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXBlindReceiptOrderServiceTest extends AAXBlindReceiptTestBase
+{
+    private const AAXBlindReceiptProfileId ProfileId = 'AAXDEVICE';
+
+    private AAXBlindReceiptProfile profile;
+    private VendAccount            vendAccount;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a device-created profile and a vendor whose primary items include the test item.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        profile     = this.createProfile(ProfileId, AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool);
+        vendAccount = this.newVendor();
+        this.makeClientItem(item, vendAccount);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorError_ValidVendor_IsEmpty</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor with items the rule allows can be used.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorError_ValidVendor_IsEmpty()
+    {
+        this.assertEquals('', AAXBlindReceiptOrderService::vendorError(profile, vendAccount), 'The vendor should be accepted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorError_UnknownVendor_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor account that doesn't exist is refused.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorError_UnknownVendor_IsRefused()
+    {
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrVendorNotFound", 'AAXNOVEND'),
+            AAXBlindReceiptOrderService::vendorError(profile, 'AAXNOVEND'),
+            'An unknown vendor should be refused.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorError_OnHold_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor on hold for all transactions is refused with the standard purchase order message.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorError_OnHold_IsRefused()
+    {
+        // Given
+        ttsbegin;
+        VendTable vendTable = VendTable::find(vendAccount, true);
+        vendTable.Blocked = CustVendorBlocked::All;
+        vendTable.update();
+        ttscommit;
+
+        // When / Then
+        this.assertEquals(strFmt("@SYS22005", vendAccount, CustVendorBlocked::All),
+            AAXBlindReceiptOrderService::vendorError(profile, vendAccount),
+            'A vendor on hold should be refused.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorError_NoItems_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A vendor without items the rule allows is refused.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorError_NoItems_IsRefused()
+    {
+        VendAccount noItemsVendor = this.newVendor();
+
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrVendorNoItems", noItemsVendor),
+            AAXBlindReceiptOrderService::vendorError(profile, noItemsVendor),
+            'A vendor without items should be refused.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder_SetsPoolWarehouseAndVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The order gets the vendor, the profile's pool and the worker's site and warehouse.
+    /// </summary>
+    [SysTestMethod]
+    public void createOrder_SetsPoolWarehouseAndVendor()
+    {
+        // When
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+
+        // Then
+        PurchTable saved = PurchTable::find(purchTable.PurchId);
+        this.assertNotEqual(0, saved.RecId, 'The order should be saved.');
+        this.assertEquals(vendAccount, saved.OrderAccount, 'The order should be for the vendor.');
+        this.assertEquals(PurchaseType::Purch, saved.PurchaseType, 'The order should be a purchase order.');
+        this.assertEquals(AAXBlindReceiptTestBase::DevicePool, saved.PurchPoolId, 'The order should be in the profile\'s pool.');
+        this.assertEquals(warehouse.InventLocationId, saved.InventLocationId, 'The order should be for the worker\'s warehouse.');
+        this.assertEquals(warehouse.InventSiteId, saved.InventSiteId, 'The order should be for the warehouse\'s site.');
+        this.assertEquals('', saved.AAXBlindReceiptCustAccount, 'None should bill no customer.');
+        this.assertEquals(0, this.lineCount(saved.PurchId), 'The order should start without lines.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder_FixedPerVendor_SetsCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With FixedPerVendor the order is billed to the customer the worker chose.
+    /// </summary>
+    [SysTestMethod]
+    public void createOrder_FixedPerVendor_SetsCustomer()
+    {
+        // Given
+        AAXBlindReceiptProfile fixedProfile = this.createProfile('AAXFIXED', AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool,
+            AAXBlindReceiptItemRule::PrimaryVendor, AAXBlindReceiptPricing::Zero, AAXBlindReceiptBillToMethod::FixedPerVendor);
+        CustAccount custAccount = this.newCustomer();
+
+        // When
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(fixedProfile, vendAccount, warehouse.InventLocationId, custAccount, this.userId());
+
+        // Then
+        this.assertEquals(custAccount, PurchTable::find(purchTable.PurchId).AAXBlindReceiptCustAccount, 'The order should be billed to the customer.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder_SkipChangeManagement_StartsApproved</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With change management on in the purchase parameters, a profile that skips it creates an order
+    /// without change management that is approved right away.
+    /// </summary>
+    [SysTestMethod]
+    public void createOrder_SkipChangeManagement_StartsApproved()
+    {
+        // Given
+        this.turnOnChangeManagement();
+
+        // When
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+
+        // Then
+        PurchTable saved = PurchTable::find(purchTable.PurchId);
+        this.assertEquals(NoYes::No, saved.ChangeRequestRequired, 'The order should skip change management.');
+        this.assertEquals(VersioningDocumentState::Approved, saved.DocumentState, 'The order should start approved.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder_LeaveOpen_StaysDraftAndConfirmIsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A profile that leaves change management open creates a draft order, and confirming it is refused
+    /// with a message while the order stays open.
+    /// </summary>
+    [SysTestMethod]
+    public void createOrder_LeaveOpen_StaysDraftAndConfirmIsRefused()
+    {
+        // Given
+        this.turnOnChangeManagement();
+        AAXBlindReceiptProfile openProfile = this.createProfile('AAXOPEN', AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::OtherPool,
+            AAXBlindReceiptItemRule::PrimaryVendor, AAXBlindReceiptPricing::Zero, AAXBlindReceiptBillToMethod::None, AAXBlindReceiptApprovalHandling::LeaveOpen);
+
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(openProfile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        this.addLine(purchTable, item.ItemId, 2);
+
+        // When
+        str error = AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId);
+
+        // Then
+        PurchTable saved = PurchTable::find(purchTable.PurchId);
+        this.assertEquals(NoYes::Yes, saved.ChangeRequestRequired, 'The order should keep change management.');
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrConfirmNeedsApproval", purchTable.PurchId), error, 'Confirming a draft should be refused.');
+        this.assertEquals(VersioningDocumentState::Draft, saved.DocumentState, 'The order should stay a draft.');
+        this.assertFalse(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The order should not be confirmed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder_VendorChangeManagement_StartsApprovedAndConfirms</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With change management on for the vendor only, a profile that skips it still creates the order
+    /// without change management, approved, and the worker can confirm it right away.
+    /// </summary>
+    [SysTestMethod]
+    public void createOrder_VendorChangeManagement_StartsApprovedAndConfirms()
+    {
+        // Given
+        this.turnOnVendorChangeManagement(vendAccount);
+        this.assertTrue(VendTable::find(vendAccount).isChangeManagementEnabled(), 'The vendor should have change management on.');
+
+        // When
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        PurchTable created    = PurchTable::find(purchTable.PurchId);
+        this.addLine(purchTable, item.ItemId, 3);
+        str error = AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals(NoYes::No, created.ChangeRequestRequired, 'The device order should skip the vendor\'s change management.');
+        this.assertEquals(VersioningDocumentState::Approved, created.DocumentState, 'The device order should start approved.');
+        this.assertEquals('', error, 'The order should be confirmed without a message.');
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The order should be confirmed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createOrder_SetsOrdererFromMobileWorker</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The order records the worker linked to the mobile device user as the orderer.
+    /// </summary>
+    [SysTestMethod]
+    public void createOrder_SetsOrdererFromMobileWorker()
+    {
+        // Given
+        HcmWorkerRecId worker = WHSWorker::find(WHSWorkUser::find(this.userId()).Worker).Worker;
+        this.assertNotEqual(0, worker, 'The mobile device user should be linked to a worker.');
+
+        // When
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+
+        // Then
+        this.assertEquals(worker, PurchTable::find(purchTable.PurchId).WorkerPurchPlacer, 'The mobile worker should be the orderer.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createLine_StandardPricing_UsesTradeAgreement</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Standard pricing takes the price of the vendor's purchase price agreement; zero pricing keeps
+    /// the line at $0.
+    /// </summary>
+    [SysTestMethod]
+    public void createLine_StandardPricing_UsesTradeAgreement()
+    {
+        // Given
+        this.createPurchasePrice(item.ItemId, vendAccount, 12.5);
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+
+        // When
+        PurchLine standardLine = this.addLine(purchTable, item.ItemId, 4, AAXBlindReceiptPricing::Standard);
+        PurchLine zeroLine     = this.addLine(purchTable, item.ItemId, 4, AAXBlindReceiptPricing::Zero);
+
+        // Then
+        standardLine = PurchLine::findInventTransId(standardLine.InventTransId);
+        zeroLine     = PurchLine::findInventTransId(zeroLine.InventTransId);
+
+        this.assertEquals(12.5, standardLine.PurchPrice, 'Standard pricing should take the agreement price.');
+        this.assertEquals(50.0, standardLine.LineAmount, 'Standard pricing should give the line an amount.');
+        this.assertEquals(0.0, zeroLine.PurchPrice, 'Zero pricing should keep the price at 0.');
+        this.assertEquals(0.0, zeroLine.LineAmount, 'Zero pricing should keep the amount at 0.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirmOrder_WithLines_IsConfirmed</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The standard confirmation confirms an order with lines.
+    /// </summary>
+    [SysTestMethod]
+    public void confirmOrder_WithLines_IsConfirmed()
+    {
+        // Given
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        this.addLine(purchTable, item.ItemId, 3);
+
+        // When
+        str error = AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals('', error, 'The order should be confirmed without a message.');
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The order should be confirmed.');
+        this.assertTrue(VendPurchOrderJour::exist(purchTable.PurchId), 'A confirmation journal should be posted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirmOrder_StandardFails_ReturnsTextOrderStaysOpen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the standard confirmation fails, the reason is returned and the order stays open.
+    /// </summary>
+    [SysTestMethod]
+    public void confirmOrder_StandardFails_ReturnsTextOrderStaysOpen()
+    {
+        // Given
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+
+        // When
+        // The standard confirmation has nothing to confirm on an order without lines
+        str error = AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId);
+
+        // Then
+        this.assertNotEqual('', error, 'The reason the confirmation failed should be returned.');
+        this.assertFalse(AAXBlindReceiptOrderService::isConfirmed(purchTable.PurchId), 'The order should not be confirmed.');
+        this.assertTrue(PurchTable::exist(purchTable.PurchId), 'The order should stay open.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelOrder_UnconfirmedEmpty_IsDeleted</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An unconfirmed order without registered quantity is deleted.
+    /// </summary>
+    [SysTestMethod]
+    public void cancelOrder_UnconfirmedEmpty_IsDeleted()
+    {
+        // Given
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        this.addLine(purchTable, item.ItemId, 3);
+
+        // When
+        str error = AAXBlindReceiptOrderService::cancelOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals('', error, 'The order should be cancelled without a message.');
+        this.assertFalse(PurchTable::exist(purchTable.PurchId), 'The order should be deleted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelOrder_Confirmed_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A confirmed order isn't cancelled on the device.
+    /// </summary>
+    [SysTestMethod]
+    public void cancelOrder_Confirmed_IsRefused()
+    {
+        // Given
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        this.addLine(purchTable, item.ItemId, 3);
+        this.assertEquals('', AAXBlindReceiptOrderService::confirmOrder(purchTable.PurchId), 'The order should be confirmed.');
+
+        // When
+        str error = AAXBlindReceiptOrderService::cancelOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrCancelConfirmed", purchTable.PurchId), error, 'Cancelling a confirmed order should be refused.');
+        this.assertTrue(PurchTable::exist(purchTable.PurchId), 'The order should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelOrder_Registered_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order with registered quantity isn't cancelled.
+    /// </summary>
+    [SysTestMethod]
+    public void cancelOrder_Registered_IsRefused()
+    {
+        // Given
+        InventDim  noTrackingDim;
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        PurchLine  purchLine  = this.addLine(purchTable, item.ItemId, 3);
+        AAXBlindReceiptLineRegistration::registerLine(purchLine, noTrackingDim, this.userId(), this.perLineMenuItem(ProfileId).MenuItemName);
+
+        // When
+        str error = AAXBlindReceiptOrderService::cancelOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrCancelRegistered", purchTable.PurchId), error, 'Cancelling a registered order should be refused.');
+        this.assertTrue(PurchTable::exist(purchTable.PurchId), 'The order should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelOrder_NotBlindOrder_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An order outside the pool of every profile is never deleted.
+    /// </summary>
+    [SysTestMethod]
+    public void cancelOrder_NotBlindOrder_IsRefused()
+    {
+        // Given
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::OtherPool);
+
+        // When
+        str error = AAXBlindReceiptOrderService::cancelOrder(purchTable.PurchId);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrNotBlindOrder", purchTable.PurchId), error, 'Cancelling an order that isn\'t a blind receipt order should be refused.');
+        this.assertTrue(PurchTable::exist(purchTable.PurchId), 'The order should stay.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>summaryLines_TwoLines_ListsBothInLineOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The summary lists every line with its number, item, name, quantity and unit, in line order.
+    /// </summary>
+    [SysTestMethod]
+    public void summaryLines_TwoLines_ListsBothInLineOrder()
+    {
+        // Given
+        InventTable secondItem = items.whs('AAXSUMMARY2');
+        this.makeClientItem(secondItem, vendAccount);
+
+        PurchTable purchTable = AAXBlindReceiptOrderService::createOrder(profile, vendAccount, warehouse.InventLocationId, '', this.userId());
+        PurchLine  firstLine  = this.addLine(purchTable, item.ItemId, 3);
+        PurchLine  secondLine = this.addLine(purchTable, secondItem.ItemId, 7);
+
+        // When
+        container lines = AAXBlindReceiptOrderService::summaryLines(purchTable.PurchId);
+
+        // Then
+        this.assertEquals(2, conLen(lines), 'Both lines should be listed.');
+
+        TradeLineNumber lineNumber;
+        ItemId          itemId;
+        str             itemName;
+        str             dimensions;
+        PurchQty        qty;
+        PurchUnit       unit;
+
+        [lineNumber, itemId, itemName, dimensions, qty, unit] = conPeek(lines, 1);
+        this.assertEquals(firstLine.LineNumber, lineNumber, 'The first line should come first.');
+        this.assertEquals(item.ItemId, itemId, 'The first line\'s item should be listed.');
+        this.assertEquals(item.defaultProductName(), itemName, 'The item name should be listed.');
+        this.assertEquals(3.0, qty, 'The first line\'s quantity should be listed.');
+        this.assertEquals(firstLine.PurchUnit, unit, 'The first line\'s unit should be listed.');
+
+        [lineNumber, itemId, itemName, dimensions, qty, unit] = conPeek(lines, 2);
+        this.assertEquals(secondLine.LineNumber, lineNumber, 'The second line should come second.');
+        this.assertEquals(secondItem.ItemId, itemId, 'The second line\'s item should be listed.');
+        this.assertEquals(7.0, qty, 'The second line\'s quantity should be listed.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>turnOnChangeManagement</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Turns on change management for purchase orders.
+    /// </summary>
+    private void turnOnChangeManagement()
+    {
+        ttsbegin;
+        purch.parameters().setChangeManagement(NoYes::Yes);
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createPurchasePrice</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a purchase price agreement for an item and a vendor.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_vendAccount">The vendor.</param>
+    /// <param name = "_price">The price per purchase unit.</param>
+    private void createPurchasePrice(ItemId _itemId, VendAccount _vendAccount, Price _price)
+    {
+        PriceDiscTable priceDiscTable;
+
+        ttsbegin;
+
+        // Vendor and item price agreements are only searched when activated
+        PriceParameters priceParameters = PriceParameters::find();
+        priceParameters.selectForUpdate(true);
+        priceParameters.PurchPriceAccountItem = NoYes::Yes;
+        priceParameters.update();
+
+        priceDiscTable.Module             = ModuleInventCustVend::Vend;
+        priceDiscTable.relation           = PriceType::PricePurch;
+        priceDiscTable.ItemCode           = PriceDiscProductCodeType::Table;
+        priceDiscTable.ItemRelation       = _itemId;
+        priceDiscTable.AccountCode        = PriceDiscPartyCodeType::Table;
+        priceDiscTable.AccountRelation    = _vendAccount;
+        priceDiscTable.Currency           = VendTable::find(_vendAccount).Currency;
+        priceDiscTable.UnitId             = InventTableModule::find(_itemId, ModuleInventPurchSales::Purch).UnitId;
+        priceDiscTable.InventDimId        = InventDim::inventDimIdBlank();
+        priceDiscTable.QuantityAmountFrom = 0;
+        priceDiscTable.PriceUnit          = 1;
+        priceDiscTable.Amount             = _price;
+        priceDiscTable.insert();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

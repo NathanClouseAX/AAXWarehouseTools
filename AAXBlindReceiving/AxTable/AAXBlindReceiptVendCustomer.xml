@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxTable xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptVendCustomer</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Maps a vendor to a customer that purchase orders created on the mobile device for the vendor can
+/// be billed to, for the FixedPerVendor bill-to method of the blind receipt profile.
+/// </summary>
+public class AAXBlindReceiptVendCustomer extends common
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>exist</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a customer is set up as a bill-to customer of a vendor.
+    /// </summary>
+    /// <param name = "_vendAccount">The vendor account.</param>
+    /// <param name = "_custAccount">The customer account.</param>
+    /// <returns>True if the mapping exists; otherwise, false.</returns>
+    public static boolean exist(VendAccount _vendAccount, CustAccount _custAccount)
+    {
+        AAXBlindReceiptVendCustomer vendCustomer;
+
+        select firstonly RecId from vendCustomer
+            where vendCustomer.VendAccount == _vendAccount
+               && vendCustomer.CustAccount == _custAccount;
+
+        return vendCustomer.RecId != 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Shows the vendor name next to the vendor account.
+    /// </summary>
+    /// <returns>The vendor name.</returns>
+    public display VendName vendName()
+    {
+        return VendTable::find(this.VendAccount).name();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>custName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Shows the customer name next to the customer account.
+    /// </summary>
+    /// <returns>The customer name.</returns>
+    public display CustName custName()
+    {
+        return CustTable::find(this.CustAccount).name();
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+	<DeveloperDocumentation>@AAXBlindReceiving:VendCustomerTableDevDoc</DeveloperDocumentation>
+	<FormRef>AAXBlindReceiptVendCustomer</FormRef>
+	<Label>@AAXBlindReceiving:VendCustomerTable</Label>
+	<TableGroup>Group</TableGroup>
+	<TitleField1>VendAccount</TitleField1>
+	<TitleField2>CustAccount</TitleField2>
+	<AllowRowVersionChangeTracking>Yes</AllowRowVersionChangeTracking>
+	<CacheLookup>Found</CacheLookup>
+	<ClusteredIndex>VendCustIdx</ClusteredIndex>
+	<PrimaryIndex>VendCustIdx</PrimaryIndex>
+	<ReplacementKey>VendCustIdx</ReplacementKey>
+	<DeleteActions />
+	<FieldGroups>
+		<AxTableFieldGroup>
+			<Name>AutoReport</Name>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>VendAccount</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>CustAccount</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoLookup</Name>
+			<Fields>
+				<AxTableFieldGroupField>
+					<DataField>VendAccount</DataField>
+				</AxTableFieldGroupField>
+				<AxTableFieldGroupField>
+					<DataField>CustAccount</DataField>
+				</AxTableFieldGroupField>
+			</Fields>
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoIdentification</Name>
+			<AutoPopulate>Yes</AutoPopulate>
+			<Fields />
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoSummary</Name>
+			<Fields />
+		</AxTableFieldGroup>
+		<AxTableFieldGroup>
+			<Name>AutoBrowse</Name>
+			<Fields />
+		</AxTableFieldGroup>
+	</FieldGroups>
+	<Fields>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldString">
+			<Name>VendAccount</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>VendAccount</ExtendedDataType>
+			<Mandatory>Yes</Mandatory>
+		</AxTableField>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldString">
+			<Name>CustAccount</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>CustAccount</ExtendedDataType>
+			<Mandatory>Yes</Mandatory>
+		</AxTableField>
+	</Fields>
+	<FullTextIndexes />
+	<Indexes>
+		<AxTableIndex>
+			<Name>VendCustIdx</Name>
+			<AlternateKey>Yes</AlternateKey>
+			<Fields>
+				<AxTableIndexField>
+					<DataField>VendAccount</DataField>
+				</AxTableIndexField>
+				<AxTableIndexField>
+					<DataField>CustAccount</DataField>
+				</AxTableIndexField>
+			</Fields>
+		</AxTableIndex>
+	</Indexes>
+	<Mappings />
+	<Relations>
+		<AxTableRelation>
+			<Name>VendTable</Name>
+			<Cardinality>ZeroMore</Cardinality>
+			<EDTRelation>Yes</EDTRelation>
+			<OnDelete>Restricted</OnDelete>
+			<RelatedTable>VendTable</RelatedTable>
+			<RelatedTableCardinality>ExactlyOne</RelatedTableCardinality>
+			<RelationshipType>Association</RelationshipType>
+			<Constraints>
+				<AxTableRelationConstraint xmlns=""
+					i:type="AxTableRelationConstraintField">
+					<Name>VendAccount</Name>
+					<SourceEDT>VendAccount</SourceEDT>
+					<Field>VendAccount</Field>
+					<RelatedField>AccountNum</RelatedField>
+				</AxTableRelationConstraint>
+			</Constraints>
+		</AxTableRelation>
+		<AxTableRelation>
+			<Name>CustTable</Name>
+			<Cardinality>ZeroMore</Cardinality>
+			<EDTRelation>Yes</EDTRelation>
+			<OnDelete>Restricted</OnDelete>
+			<RelatedTable>CustTable</RelatedTable>
+			<RelatedTableCardinality>ExactlyOne</RelatedTableCardinality>
+			<RelationshipType>Association</RelationshipType>
+			<Constraints>
+				<AxTableRelationConstraint xmlns=""
+					i:type="AxTableRelationConstraintField">
+					<Name>CustAccount</Name>
+					<SourceEDT>CustAccount</SourceEDT>
+					<Field>CustAccount</Field>
+					<RelatedField>AccountNum</RelatedField>
+				</AxTableRelationConstraint>
+			</Constraints>
+		</AxTableRelation>
+	</Relations>
+	<StateMachines />
+</AxTable>

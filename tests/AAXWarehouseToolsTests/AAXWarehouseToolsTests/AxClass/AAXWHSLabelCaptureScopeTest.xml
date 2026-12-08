@@ -1,0 +1,598 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelCaptureScopeTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of <c>AAXWHSLabelCaptureScope</c>, the session-wide capture context opened around a label
+/// print: what it stages, with which Work linkage, layout and size, the per-print duplicate check,
+/// nesting, staging inside the print transaction, the session's staged rows, and the template rebuild.
+/// </summary>
+public final class AAXWHSLabelCaptureScopeTest extends SysTestCase
+{
+    private WHSWorkTable         work;
+    private WHSLicensePlateLabel label;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a Work record and a license plate label printed for it.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        work  = AAXWHSLabelTestHelper::createWork();
+        label = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>tearDown</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Checks that no test leaves a capture scope open for the session.
+    /// </summary>
+    public void tearDown()
+    {
+        this.assertNull(AAXWHSLabelCaptureScope::current(), 'A test left a capture scope open.');
+
+        super();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>current_NoPrintInProgress_IsNull</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Outside a print there is no capture scope.
+    /// </summary>
+    [SysTestMethod]
+    public void current_NoPrintInProgress_IsNull()
+    {
+        this.assertNull(AAXWHSLabelCaptureScope::current(), 'No scope should be open.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_ActiveScope_StagesPendingRowForWork</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An active scope stages the label as a pending row linked to the label's Work and license plate,
+    /// with the printer, the layout, the ZPL and its SHA-256 hash, the parameter density, and the size
+    /// the label declares, converted to millimeters.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_ActiveScope_StagesPendingRowForWork()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderDefaults(254, 4, 6);
+        str zpl = AAXWHSLabelTestHelper::zplBlock('STAGE', 400, 200);
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            this.assertTrue(scope.isActive(), 'The scope should be active.');
+            this.assertTrue(AAXWHSLabelCaptureScope::current() == scope, 'The new scope should be current.');
+            scope.parmLayoutId('AAXLAYOUT');
+            scope.stageLabel('AAXPRINTER', zpl);
+        }
+
+        // Then
+        this.assertEquals(1, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'One row should be staged.');
+        AAXWHSLabelCaptureStaging staging = this.firstStaging(work.WorkId);
+
+        this.assertEquals(AAXWHSLabelCaptureStatus::Pending, staging.Status, 'The row should wait for rendering.');
+        this.assertEquals(label.LicensePlateId, staging.LicensePlateId, 'The row should carry the license plate.');
+        this.assertEquals('AAXPRINTER', staging.PrinterName, 'The row should carry the printer.');
+        this.assertEquals('AAXLAYOUT', staging.LayoutId, 'The row should carry the layout.');
+        this.assertEquals(zpl, staging.FinalZpl, 'The row should carry the ZPL as printed.');
+        this.assertEquals(AAXWHSLabelTestHelper::sha256Hex(zpl), staging.ZplHash, 'The hash should be the SHA-256 of the ZPL.');
+        this.assertEquals(0, staging.RetryCount, 'The row should not have been tried.');
+        this.assertEquals(10, staging.Dpmm, '254 DPI should be stored as 10 dots/mm.');
+        this.assertEquals(40.0, staging.WidthMm, '400 dots at 10 dots/mm should be 40 mm.');
+        this.assertEquals(20.0, staging.HeightMm, '200 dots at 10 dots/mm should be 20 mm.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_LabelWithoutSize_StoresFallbackSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label that declares no size is staged with the parameter fallback size, which the render uses
+    /// for it later even if the parameters change.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_LabelWithoutSize_StoresFallbackSize()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setRenderDefaults(203, 2, 1);
+
+        // When
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::stageThroughScope(label, AAXWHSLabelTestHelper::zplBlockWithoutSize('NOSIZE'));
+
+        // Then
+        this.assertEquals(8, staging.Dpmm, '203 DPI should be stored as 8 dots/mm.');
+        this.assertEquals(50.8, staging.WidthMm, 'The fallback width of 2 in should be stored.');
+        this.assertEquals(25.4, staging.HeightMm, 'The fallback height of 1 in should be stored.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_WhitespaceZpl_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label of white space only has nothing to render and is not staged, nor counted as offered.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_WhitespaceZpl_StagesNothing()
+    {
+        // When
+        int offered;
+
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageLabel('AAXPRINTER', '   \r\n\t ');
+            offered = scope.labelsOffered();
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+        this.assertEquals(0, offered, 'A blank label should not count as offered.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_InsideTransaction_StagesWithoutRenderer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Staging inside the print transaction completes without an exception, hashes the label like the
+    /// renderer does, and its row commits with the print.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_InsideTransaction_StagesWithoutRenderer()
+    {
+        // Given
+        str     zpl = AAXWHSLabelTestHelper::zplBlock('INTTS');
+        boolean thrown;
+
+        // When
+        try
+        {
+            ttsbegin;
+
+            using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+            {
+                scope.stageLabel('AAXPRINTER', zpl);
+            }
+
+            ttscommit;
+        }
+        catch
+        {
+            thrown = true;
+        }
+
+        // Then
+        this.assertFalse(thrown, 'Staging should not throw.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'The row should commit with the print.');
+        this.assertEquals(AAXWHSLabelTestHelper::sha256Hex(zpl), AAXWHSLabelCaptureScope::computeHash(zpl), 'The staging hash should be the SHA-256 of the ZPL, as the renderer computes it.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_StagedRows_RememberedForTheSession</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The rows a session stages are remembered for the render after the step, and taking them clears the
+    /// list.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_StagedRows_RememberedForTheSession()
+    {
+        // Given
+        AAXWHSLabelCaptureScope::takeSessionStaged();
+
+        // When
+        AAXWHSLabelCaptureStaging staging = AAXWHSLabelTestHelper::stageThroughScope(label, AAXWHSLabelTestHelper::zplBlock('SESSION'));
+
+        // Then
+        this.assertTrue(AAXWHSLabelCaptureScope::hasSessionStaged(), 'The row should be remembered.');
+
+        List           staged    = AAXWHSLabelCaptureScope::takeSessionStaged();
+        ListEnumerator stagedEnum = staged.getEnumerator();
+        DataAreaId     dataAreaId;
+        RecId          recId;
+
+        this.assertEquals(1, staged.elements(), 'One row should be remembered.');
+        stagedEnum.moveNext();
+        [dataAreaId, recId] = stagedEnum.current();
+        this.assertEquals(staging.RecId, recId, 'The staged row should be remembered.');
+        this.assertEquals(curExt(), dataAreaId, 'The row company should be remembered.');
+        this.assertFalse(AAXWHSLabelCaptureScope::hasSessionStaged(), 'Taking the rows should clear the list.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_InactiveScope_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An inactive scope, opened when capture is off or the label has no Work, stages nothing.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_InactiveScope_StagesNothing()
+    {
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, false))
+        {
+            this.assertFalse(scope.isActive(), 'The scope should be inactive.');
+            scope.stageLabel('AAXPRINTER', AAXWHSLabelTestHelper::zplBlock('OFF'));
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_EmptyZpl_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An empty label is not staged.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_EmptyZpl_StagesNothing()
+    {
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageLabel('AAXPRINTER', '');
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_SameZplTwiceInOnePrint_StagesOnce</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The same label passed twice within one print is staged once; a different label is staged too.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_SameZplTwiceInOnePrint_StagesOnce()
+    {
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageLabel('AAXPRINTER', AAXWHSLabelTestHelper::zplBlock('SAME'));
+            scope.stageLabel('AAXOTHER', AAXWHSLabelTestHelper::zplBlock('SAME'));
+            scope.stageLabel('AAXPRINTER', AAXWHSLabelTestHelper::zplBlock('DIFFERENT'));
+        }
+
+        // Then
+        this.assertEquals(2, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'The repeated label should be staged once.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_SameZplInNextPrint_StagesAgain</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The duplicate check covers one print only: a reprint stages the label again, and the render
+    /// skips it by hash.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_SameZplInNextPrint_StagesAgain()
+    {
+        // Given
+        str zpl = AAXWHSLabelTestHelper::zplBlock('REPRINT');
+
+        // When
+        using (AAXWHSLabelCaptureScope first = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            first.stageLabel('AAXPRINTER', zpl);
+        }
+
+        using (AAXWHSLabelCaptureScope second = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            second.stageLabel('AAXPRINTER', zpl);
+        }
+
+        // Then
+        this.assertEquals(2, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Each print should stage the label.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>newFromLabel_NestedScopes_DisposeRestoresPrevious</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Scopes nest: the inner scope is current and stages for its own Work, and disposing it restores the
+    /// outer scope.
+    /// </summary>
+    [SysTestMethod]
+    public void newFromLabel_NestedScopes_DisposeRestoresPrevious()
+    {
+        // Given
+        WHSWorkTable         innerWork  = AAXWHSLabelTestHelper::createWork();
+        WHSLicensePlateLabel innerLabel = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), innerWork.WorkId);
+
+        // When
+        using (AAXWHSLabelCaptureScope outerScope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            using (AAXWHSLabelCaptureScope innerScope = AAXWHSLabelCaptureScope::newFromLabel(innerLabel, true))
+            {
+                this.assertTrue(AAXWHSLabelCaptureScope::current() == innerScope, 'The inner scope should be current.');
+                AAXWHSLabelCaptureScope::current().stageLabel('AAXPRINTER', AAXWHSLabelTestHelper::zplBlock('INNER'));
+            }
+
+            this.assertTrue(AAXWHSLabelCaptureScope::current() == outerScope, 'The outer scope should be current again.');
+            AAXWHSLabelCaptureScope::current().stageLabel('AAXPRINTER', AAXWHSLabelTestHelper::zplBlock('OUTER'));
+        }
+
+        // Then
+        this.assertNull(AAXWHSLabelCaptureScope::current(), 'No scope should be left open.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::stagingCount(innerWork.WorkId), 'The inner label should be staged for the inner Work.');
+        this.assertEquals(1, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'The outer label should be staged for the outer Work.');
+        this.assertEquals(AAXWHSLabelTestHelper::zplBlock('INNER'), this.firstStaging(innerWork.WorkId).FinalZpl, 'The inner Work should get the inner label.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageLabel_StagingInsideRolledBackPrint_IsDiscarded</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Staging runs in the print transaction, so a print that is rolled back leaves no staging row.
+    /// </summary>
+    [SysTestMethod]
+    public void stageLabel_StagingInsideRolledBackPrint_IsDiscarded()
+    {
+        // When
+        try
+        {
+            ttsbegin;
+
+            using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+            {
+                scope.stageLabel('AAXPRINTER', AAXWHSLabelTestHelper::zplBlock('ROLLBACK'));
+            }
+
+            throw error('Print failed');
+        }
+        catch (Exception::Error)
+        {
+            // The print failed after staging
+        }
+
+        // Then
+        this.assertEquals(0, appl.ttsLevel(), 'The print transaction should be closed.');
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'The rolled back print should leave no row.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine_TemplateLayout_StagesLabelsOfThePrintedLabel</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// For a template layout, the scope expands the template over the layout's data source limited to the
+    /// printed label, with the routing line bound as the print path binds it, and stages each label with
+    /// the layout id and no printer.
+    /// </summary>
+    [SysTestMethod]
+    public void stageTemplateLayoutLine_TemplateLayout_StagesLabelsOfThePrintedLabel()
+    {
+        // Given
+        WHSLicensePlateLabel     otherLabel  = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource('AAXLP');
+        WHSLabelLayout           labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            AAXWHSLabelTestHelper::licensePlateTemplateZpl(), WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true, dataSource.LabelLayoutDataSourceId);
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageTemplateLayoutLine(this.labelLayoutLine(labelLayout, 'AAXPRINTER'), label);
+        }
+
+        // Then
+        AAXWHSLabelCaptureStaging staging = this.firstStaging(work.WorkId);
+
+        this.assertEquals(1, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Only the printed label should be staged.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(staging.FinalZpl, label.LicensePlateId), 'The row should fill its label: ' + staging.FinalZpl);
+        this.assertFalse(AAXWHSLabelTestHelper::contains(staging.FinalZpl, otherLabel.LicensePlateId), 'Other labels should be left out: ' + staging.FinalZpl);
+        this.assertEquals(labelLayout.LabelLayoutId, staging.LayoutId, 'The layout should be stored.');
+        this.assertEquals('', staging.PrinterName, 'No printer was selected, so none should be stored.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine_PlainLayout_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A plain ZPL layout is not rebuilt: its label reaches printLabelToPrinter with or without a printer
+    /// and is staged there, so a rebuild would only stage it twice.
+    /// </summary>
+    [SysTestMethod]
+    public void stageTemplateLayoutLine_PlainLayout_StagesNothing()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(AAXWHSLabelTestHelper::zplBlock('$LicensePlateId$'));
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageTemplateLayoutLine(this.labelLayoutLine(labelLayout), label);
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine_VariablesLayout_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A Variables layout is not ZPL and is not staged.
+    /// </summary>
+    [SysTestMethod]
+    public void stageTemplateLayoutLine_VariablesLayout_StagesNothing()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            '', WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::Variables);
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageTemplateLayoutLine(this.labelLayoutLine(labelLayout), label);
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine_TemplateWithoutDataSource_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A template layout without a data source can't print, so nothing is staged.
+    /// </summary>
+    [SysTestMethod]
+    public void stageTemplateLayoutLine_TemplateWithoutDataSource_StagesNothing()
+    {
+        // Given
+        WHSLabelLayout labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            AAXWHSLabelTestHelper::zplBlock('TEMPLATE'), WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true);
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageTemplateLayoutLine(this.labelLayoutLine(labelLayout), label);
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine_EmptyActiveVersion_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A template layout whose active version has no ZPL is not staged.
+    /// </summary>
+    [SysTestMethod]
+    public void stageTemplateLayoutLine_EmptyActiveVersion_StagesNothing()
+    {
+        // Given
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource('AAXLP');
+        WHSLabelLayout           labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            '', WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true, dataSource.LabelLayoutDataSourceId);
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, true))
+        {
+            scope.stageTemplateLayoutLine(this.labelLayoutLine(labelLayout), label);
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stageTemplateLayoutLine_InactiveScope_StagesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An inactive scope doesn't expand the template.
+    /// </summary>
+    [SysTestMethod]
+    public void stageTemplateLayoutLine_InactiveScope_StagesNothing()
+    {
+        // Given
+        WHSLabelLayoutDataSource dataSource  = AAXWHSLabelTestHelper::createLicensePlateLabelDataSource('AAXLP');
+        WHSLabelLayout           labelLayout = AAXWHSLabelTestHelper::createLabelLayout(
+            AAXWHSLabelTestHelper::licensePlateTemplateZpl(), WHSLabelLayoutType::LicensePlateLabel, WHSLabelLayoutDefinitionType::ZPL, true, dataSource.LabelLayoutDataSourceId);
+
+        // When
+        using (AAXWHSLabelCaptureScope scope = AAXWHSLabelCaptureScope::newFromLabel(label, false))
+        {
+            scope.stageTemplateLayoutLine(this.labelLayoutLine(labelLayout), label);
+        }
+
+        // Then
+        this.assertEquals(0, AAXWHSLabelTestHelper::stagingCount(work.WorkId), 'Nothing should be staged.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>labelLayoutLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds a label layout routing line in memory.
+    /// </summary>
+    /// <param name = "_labelLayout">The label layout of the line.</param>
+    /// <param name = "_printerName">The printer of the line; optional.</param>
+    /// <returns>The routing line buffer.</returns>
+    private WHSDocumentRoutingLabelLayoutLine labelLayoutLine(WHSLabelLayout _labelLayout, WHSPrinterName _printerName = '')
+    {
+        WHSDocumentRoutingLabelLayoutLine routingLine;
+
+        routingLine.LabelLayout = _labelLayout.RecId;
+        routingLine.PrinterName = _printerName;
+
+        return routingLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstStaging</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the first staging row of a Work id.
+    /// </summary>
+    /// <param name = "_workId">The Work id.</param>
+    /// <returns>The staging row.</returns>
+    private AAXWHSLabelCaptureStaging firstStaging(WHSWorkId _workId)
+    {
+        AAXWHSLabelCaptureStaging staging;
+
+        select firstonly staging
+            order by RecId
+            where staging.WorkId == _workId;
+
+        return staging;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

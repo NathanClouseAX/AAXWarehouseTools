@@ -4,9 +4,8 @@
 	<SourceCode>
 		<Declaration><![CDATA[
 /// <summary>
-/// Extension of the <c>PurchTable</c> table for the AAXBlindReceiving model. Keeps change
-/// management off on blind receipt orders, and keeps a received blind receipt order open for Blind
-/// PO receiving.
+/// Extension of the <c>PurchTable</c> table for the AAXBlindReceiving model. Keeps a received blind
+/// receipt order open for Blind PO receiving.
 /// </summary>
 [ExtensionOf(tableStr(PurchTable))]
 final class PurchTable_AAXBlindReceiving_Extension
@@ -14,30 +13,6 @@ final class PurchTable_AAXBlindReceiving_Extension
 }
 ]]></Declaration>
 		<Methods>
-			<Method>
-				<Name>validateWrite</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Extends <c>validateWrite</c> to refuse a blind receipt order that has change management
-    /// turned on, after the base implementation is called with <c>next</c>.
-    /// </summary>
-    /// <returns>True if the record is valid; otherwise, false.</returns>
-    public boolean validateWrite()
-    {
-        boolean ret = next validateWrite();
-
-        if (ret
-            && this.ChangeRequestRequired
-            && AAXBlindReceiptOrder::isBlindReceiptOrder(this))
-        {
-            ret = checkFailed(strFmt("@AAXBlindReceiving:ErrChangeManagement", this.PurchId));
-        }
-
-        return ret;
-    }
-
-]]></Source>
-			</Method>
 			<Method>
 				<Name>isOpenOrder</Name>
 				<Source><![CDATA[

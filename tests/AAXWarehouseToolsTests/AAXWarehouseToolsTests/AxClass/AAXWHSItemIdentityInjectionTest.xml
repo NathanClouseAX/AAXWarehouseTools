@@ -1,0 +1,388 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSItemIdentityInjectionTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests the facade the mobile flows call for the identity line of a menu item: the feature switch,
+/// the menu item setting, caption precedence, the three fallbacks, the session language, and that a
+/// broken setup never raises an error.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXWHSItemIdentityInjectionTest extends AAXWHSItemIdentityTestBase
+{
+    private const AAXWHSItemIdentityProfileId ProfileId  = 'AAXIDINJ';
+    private const AAXWHSItemIdentityProfileId ExtOnlyId  = 'AAXIDEXTONLY';
+    private const WHSMenuItemName             MenuItem   = 'AAX identity picking';
+    private const WHSMenuItemName             OtherItem  = 'AAX identity receiving';
+
+    private InventTable inventTable;
+    private CustAccount custAccount;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up an item with a customer number, a profile that resolves it, a profile with only the
+    /// external item number, and two work menu items.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        inventTable = this.plainItem();
+        custAccount = this.newCustomer();
+        this.addExternalItem(ModuleInventPurchSalesVendCustGroup::Cust, custAccount, inventTable.ItemId, '', 'CR-CABLE');
+
+        this.createProfile(ProfileId);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ExternalItemNumber);
+        this.addLine(ProfileId, AAXWHSItemIdentitySource::ItemNumber);
+
+        this.createProfile(ExtOnlyId);
+        this.addLine(ExtOnlyId, AAXWHSItemIdentitySource::ExternalItemNumber);
+
+        this.createMenuItem(MenuItem);
+        this.createMenuItem(OtherItem);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>createMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a work menu item.
+    /// </summary>
+    /// <param name = "_name">The menu item name.</param>
+    private void createMenuItem(WHSMenuItemName _name)
+    {
+        WHSRFMenuItemTable menuItemTable;
+
+        ttsbegin;
+
+        menuItemTable.MenuItemName    = _name;
+        menuItemTable.RFTitle         = _name;
+        menuItemTable.MenuItemMode    = WHSMenuItemMode::Work;
+        menuItemTable.UseExistingWork = NoYes::Yes;
+        menuItemTable.insert();
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>identityLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the identity line of a menu item for the test item and customer.
+    /// </summary>
+    /// <param name = "_menuItemName">The menu item; the picking menu item by default.</param>
+    /// <param name = "_custAccount">The customer; the test customer by default.</param>
+    /// <returns>The [label, value] line, or <c>conNull</c> when nothing is shown.</returns>
+    private container identityLine(WHSMenuItemName _menuItemName = MenuItem, CustAccount _custAccount = custAccount)
+    {
+        return AAXWHSItemIdentityInjectionService::identityLineForMenuItem(
+            _menuItemName, inventTable.ItemId, InventDim::inventDimIdBlank(), AAXWHSItemIdentityPartnerContext::Customer, _custAccount);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts the caption and value of an identity line.
+    /// </summary>
+    /// <param name = "_line">The line.</param>
+    /// <param name = "_label">The expected caption.</param>
+    /// <param name = "_value">The expected value.</param>
+    private void assertLine(container _line, str _label, str _value)
+    {
+        this.assertFalse(_line == conNull(), 'An identity line should be shown.');
+        this.assertEquals(_label, conPeek(_line, 1), 'Unexpected caption.');
+        this.assertEquals(_value, conPeek(_line, 2), 'Unexpected value.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>configured_Resolves_ShowsShippedCaptionAndValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A configured menu item gets the shipped caption and the resolved value.
+    /// </summary>
+    [SysTestMethod]
+    public void configured_Resolves_ShowsShippedCaptionAndValue()
+    {
+        // Given
+        this.createSetting(MenuItem, ProfileId);
+
+        // When
+        container line = this.identityLine();
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", 'CR-CABLE');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>featureOff_ConfiguredMenuItem_ShowsNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With the feature off, a configured menu item shows nothing.
+    /// </summary>
+    [SysTestMethod]
+    public void featureOff_ConfiguredMenuItem_ShowsNothing()
+    {
+        // Given
+        this.createSetting(MenuItem, ProfileId);
+        this.setEnabled(NoYes::No);
+
+        // When
+        container line = this.identityLine();
+
+        // Then
+        this.assertTrue(line == conNull(), 'The feature switch should hide the line everywhere.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>unconfiguredMenuItem_ShowsNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A menu item without a setting shows nothing, while another configured one does.
+    /// </summary>
+    [SysTestMethod]
+    public void unconfiguredMenuItem_ShowsNothing()
+    {
+        // Given
+        this.createSetting(MenuItem, ProfileId);
+
+        // When
+        container line = this.identityLine(OtherItem);
+
+        // Then
+        this.assertTrue(line == conNull(), 'A menu item without a setting should show nothing.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>disabledSetting_ShowsNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A setting row that is not enabled shows nothing, without deleting the row.
+    /// </summary>
+    [SysTestMethod]
+    public void disabledSetting_ShowsNothing()
+    {
+        // Given
+        this.createSetting(MenuItem, ProfileId, '', NoYes::No);
+
+        // When
+        container line = this.identityLine();
+
+        // Then
+        this.assertTrue(line == conNull(), 'A disabled setting should show nothing.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>caption_Override_WinsForItsMenuItemOnly</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A label override is the caption on its menu item only; another menu item keeps the parameter default.
+    /// </summary>
+    [SysTestMethod]
+    public void caption_Override_WinsForItsMenuItemOnly()
+    {
+        // Given
+        this.createSetting(MenuItem, ProfileId, 'Customer item');
+        this.createSetting(OtherItem, ProfileId);
+        this.setDefaultLabel('Identity');
+
+        // When
+        container line      = this.identityLine();
+        container otherLine = this.identityLine(OtherItem);
+
+        // Then
+        this.assertLine(line, 'Customer item', 'CR-CABLE');
+        this.assertLine(otherLine, 'Identity', 'CR-CABLE');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>caption_BlankParameterDefault_UsesShippedCaption</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With no override and a blank parameter default, the shipped caption is used.
+    /// </summary>
+    [SysTestMethod]
+    public void caption_BlankParameterDefault_UsesShippedCaption()
+    {
+        // Given
+        this.createSetting(MenuItem, ProfileId);
+        this.setDefaultLabel('');
+
+        // When
+        container line = this.identityLine();
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", 'CR-CABLE');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fallback_Hide_ShowsNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When nothing resolves and the fallback is Hide, no line is shown.
+    /// </summary>
+    [SysTestMethod]
+    public void fallback_Hide_ShowsNothing()
+    {
+        // Given
+        this.createSetting(MenuItem, ExtOnlyId);
+        this.setFallback(AAXWHSItemIdentityFallback::Hide);
+
+        // When
+        container line = this.identityLine(MenuItem, this.newCustomer());
+
+        // Then
+        this.assertTrue(line == conNull(), 'Hide should show no line.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fallback_ItemNumber_ShowsItemNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When nothing resolves and the fallback is Item number, the item number shows.
+    /// </summary>
+    [SysTestMethod]
+    public void fallback_ItemNumber_ShowsItemNumber()
+    {
+        // Given
+        this.createSetting(MenuItem, ExtOnlyId);
+        this.setFallback(AAXWHSItemIdentityFallback::ItemNumber);
+
+        // When
+        container line = this.identityLine(MenuItem, this.newCustomer());
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", inventTable.ItemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fallback_FixedText_ShowsText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When nothing resolves and the fallback is Fixed text, the fallback text shows.
+    /// </summary>
+    [SysTestMethod]
+    public void fallback_FixedText_ShowsText()
+    {
+        // Given
+        this.createSetting(MenuItem, ExtOnlyId);
+        this.setFallback(AAXWHSItemIdentityFallback::FixedText, 'NO CUSTOMER NO.');
+
+        // When
+        container line = this.identityLine(MenuItem, this.newCustomer());
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", 'NO CUSTOMER NO.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fallback_ResolvedValue_IsNeverReplaced</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The fallback applies only when nothing resolves.
+    /// </summary>
+    [SysTestMethod]
+    public void fallback_ResolvedValue_IsNeverReplaced()
+    {
+        // Given
+        this.createSetting(MenuItem, ExtOnlyId);
+        this.setFallback(AAXWHSItemIdentityFallback::FixedText, 'NO CUSTOMER NO.');
+
+        // When
+        container line = this.identityLine();
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", 'CR-CABLE');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>brokenSetup_MissingProfile_FollowsFallbackWithoutError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A setting that points at a profile that doesn't exist follows the fallback and adds nothing to
+    /// the infolog.
+    /// </summary>
+    [SysTestMethod]
+    public void brokenSetup_MissingProfile_FollowsFallbackWithoutError()
+    {
+        // Given
+        this.createSetting(MenuItem, 'AAXNOSUCH');
+        this.setFallback(AAXWHSItemIdentityFallback::ItemNumber);
+        int infologStart = infologLine();
+
+        // When
+        container line = this.identityLine();
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", inventTable.ItemId);
+        this.assertEquals(infologStart, infologLine(), 'A broken setup should add nothing to the infolog: ' + this.infologText(infologStart));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>language_SessionLanguage_PicksTheTranslation</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The line resolves the variant name in the session language.
+    /// </summary>
+    [SysTestMethod]
+    public void language_SessionLanguage_PicksTheTranslation()
+    {
+        // Given
+        InventTable variant = this.variantItem();
+        this.setTranslation(this.variantRecId(variant, SizeSmall, ColorRed), currentUserLanguage(), 'AAX session language name');
+        this.setTranslation(this.variantRecId(variant, SizeSmall, ColorRed), currentUserLanguage() == 'fr' ? 'de' : 'fr', 'AAX other language name');
+        this.createProfile('AAXIDLANG');
+        this.addLine('AAXIDLANG', AAXWHSItemIdentitySource::VariantProductName);
+        this.createSetting(MenuItem, 'AAXIDLANG');
+
+        // When
+        container line = AAXWHSItemIdentityInjectionService::identityLineForMenuItem(
+            MenuItem, variant.ItemId, this.productDimId(SizeSmall, ColorRed), AAXWHSItemIdentityPartnerContext::None, '');
+
+        // Then
+        this.assertLine(line, "@AAXWarehouseTools:IdentityDefaultLabelValue", 'AAX session language name');
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

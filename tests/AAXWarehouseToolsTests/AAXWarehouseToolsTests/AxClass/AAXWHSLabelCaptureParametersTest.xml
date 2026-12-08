@@ -1,0 +1,487 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelCaptureParametersTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of the label capture parameters on <c>WHSParameters</c>: the defaults, the unit conversions,
+/// the fallback for values that aren't positive, the validation of entered values, and the automatic
+/// turn-off of capture.
+/// </summary>
+public final class AAXWHSLabelCaptureParametersTest extends SysTestCase
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>accessors_Unset_ReturnDefaults</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Unset parameters read as the defaults: 14 days auto-off, 14 days retention, 203 DPI (8 dots/mm),
+    /// 4 by 6 inches.
+    /// </summary>
+    [SysTestMethod]
+    public void accessors_Unset_ReturnDefaults()
+    {
+        // Given
+        WHSParameters parameters;
+
+        // Then
+        this.assertEquals(14, parameters.aaxPreviewAutoOffDays(), 'Auto-off should default to 14 days.');
+        this.assertEquals(14, parameters.aaxPreviewRetentionDays(), 'Retention should default to 14 days.');
+        this.assertEquals(8, parameters.aaxPreviewDefaultDpmm(), '203 DPI should round to 8 dots/mm.');
+        this.assertEquals(101.6, parameters.aaxPreviewDefaultWidthMm(), 'The width should default to 4 in.');
+        this.assertEquals(152.4, parameters.aaxPreviewDefaultHeightMm(), 'The height should default to 6 in.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>accessors_NotPositive_FallBackToDefaults</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Values that aren't positive, as stored by an import that skips validation, read as the defaults.
+    /// </summary>
+    [SysTestMethod]
+    public void accessors_NotPositive_FallBackToDefaults()
+    {
+        // Given
+        WHSParameters parameters;
+        parameters.AAXPreviewAutoOffDays     = -3;
+        parameters.AAXPreviewRetentionDays   = -1;
+        parameters.AAXPreviewDefaultDpi      = -203;
+        parameters.AAXPreviewDefaultWidthIn  = -4;
+        parameters.AAXPreviewDefaultHeightIn = 0;
+
+        // Then
+        this.assertEquals(14, parameters.aaxPreviewAutoOffDays(), 'A negative auto-off should read as 14 days.');
+        this.assertEquals(14, parameters.aaxPreviewRetentionDays(), 'A negative retention should read as 14 days.');
+        this.assertEquals(8, parameters.aaxPreviewDefaultDpmm(), 'A negative density should read as 203 DPI.');
+        this.assertEquals(101.6, parameters.aaxPreviewDefaultWidthMm(), 'A negative width should read as 4 in.');
+        this.assertEquals(152.4, parameters.aaxPreviewDefaultHeightMm(), 'A zero height should read as 6 in.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>accessors_Set_ConvertInchesAndDpi</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Set values are used, with inches converted to millimeters and DPI rounded to dots per millimeter.
+    /// </summary>
+    [SysTestMethod]
+    public void accessors_Set_ConvertInchesAndDpi()
+    {
+        // Given
+        WHSParameters parameters;
+        parameters.AAXPreviewAutoOffDays     = 7;
+        parameters.AAXPreviewRetentionDays   = 30;
+        parameters.AAXPreviewDefaultDpi      = 300;
+        parameters.AAXPreviewDefaultWidthIn  = 3;
+        parameters.AAXPreviewDefaultHeightIn = 2;
+
+        // Then
+        this.assertEquals(7, parameters.aaxPreviewAutoOffDays(), 'The auto-off days should be used.');
+        this.assertEquals(30, parameters.aaxPreviewRetentionDays(), 'The retention days should be used.');
+        this.assertEquals(12, parameters.aaxPreviewDefaultDpmm(), '300 DPI should round to 12 dots/mm.');
+        this.assertEquals(76.2, parameters.aaxPreviewDefaultWidthMm(), '3 in should be 76.2 mm.');
+        this.assertEquals(50.8, parameters.aaxPreviewDefaultHeightMm(), '2 in should be 50.8 mm.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>initValue_NewRecord_AppliesDefaults</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new parameters record starts with the capture defaults stored and capture off.
+    /// </summary>
+    [SysTestMethod]
+    public void initValue_NewRecord_AppliesDefaults()
+    {
+        // Given
+        WHSParameters parameters;
+
+        // When
+        parameters.initValue();
+
+        // Then
+        this.assertEquals(NoYes::No, parameters.AAXPreviewToWorkAttachment, 'Capture should start off.');
+        this.assertEquals(14, parameters.AAXPreviewAutoOffDays, 'Auto-off days should be stored.');
+        this.assertEquals(14, parameters.AAXPreviewRetentionDays, 'Retention days should be stored.');
+        this.assertEquals(203, parameters.AAXPreviewDefaultDpi, 'The density should be stored.');
+        this.assertEquals(4.0, parameters.AAXPreviewDefaultWidthIn, 'The width should be stored.');
+        this.assertEquals(6.0, parameters.AAXPreviewDefaultHeightIn, 'The height should be stored.');
+        this.assertEquals(30, parameters.AAXPreviewProcessingTimeoutMinutes, 'The processing time-out should be stored.');
+        this.assertEquals(NoYes::No, parameters.AAXPreviewRenderInBatchOnly, 'Labels should render after each step.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processingTimeout_UnsetOrSet_ReadsDefaultOrValue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The processing time-out reads as 30 minutes when unset or not positive, and as its value otherwise.
+    /// </summary>
+    [SysTestMethod]
+    public void processingTimeout_UnsetOrSet_ReadsDefaultOrValue()
+    {
+        // Given
+        WHSParameters parameters;
+
+        // Then
+        this.assertEquals(30, parameters.aaxPreviewProcessingTimeoutMinutes(), 'Unset should read as 30 minutes.');
+        parameters.AAXPreviewProcessingTimeoutMinutes = -5;
+        this.assertEquals(30, parameters.aaxPreviewProcessingTimeoutMinutes(), 'A negative value should read as 30 minutes.');
+        parameters.AAXPreviewProcessingTimeoutMinutes = 90;
+        this.assertEquals(90, parameters.aaxPreviewProcessingTimeoutMinutes(), 'A set value should be used.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateField_NegativeValues_AreRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Each count, size and density parameter refuses a negative value with a message naming the field,
+    /// and accepts zero, which reads as the default.
+    /// </summary>
+    [SysTestMethod]
+    public void validateField_NegativeValues_AreRefused()
+    {
+        // Given
+        container fields = [
+            fieldNum(WHSParameters, AAXPreviewAutoOffDays),
+            fieldNum(WHSParameters, AAXPreviewRetentionDays),
+            fieldNum(WHSParameters, AAXPreviewProcessingTimeoutMinutes),
+            fieldNum(WHSParameters, AAXPreviewDefaultDpi),
+            fieldNum(WHSParameters, AAXPreviewDefaultWidthIn),
+            fieldNum(WHSParameters, AAXPreviewDefaultHeightIn)];
+
+        for (int i = 1; i <= conLen(fields); i++)
+        {
+            FieldId       fieldId = conPeek(fields, i);
+            WHSParameters parameters;
+            int           infologStart = infologLine();
+
+            // When
+            parameters.(fieldId) = -1;
+            boolean negativeValid = parameters.validateField(fieldId);
+            str     text          = AAXWHSLabelTestHelper::infologText(infologStart);
+
+            parameters.(fieldId) = 0;
+            boolean zeroValid = parameters.validateField(fieldId);
+
+            // Then
+            str fieldLabel = fieldId2PName(tableNum(WHSParameters), fieldId);
+            this.assertFalse(negativeValid, strFmt('A negative %1 should be refused.', fieldLabel));
+            this.assertTrue(AAXWHSLabelTestHelper::contains(text, strFmt("@AAXWarehouseTools:ParameterNotNegative", fieldLabel)), 'The message should name the field: ' + text);
+            this.assertTrue(zeroValid, strFmt('A zero %1 should be accepted.', fieldLabel));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateField_TooLargeDensityOrSize_IsRefused</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The density cannot exceed 600 DPI and the fallback size cannot exceed 40 inches; the limits
+    /// themselves are accepted.
+    /// </summary>
+    [SysTestMethod]
+    public void validateField_TooLargeDensityOrSize_IsRefused()
+    {
+        // Given
+        WHSParameters parameters;
+
+        // When
+        parameters.AAXPreviewDefaultDpi      = 601;
+        parameters.AAXPreviewDefaultWidthIn  = 40.5;
+        parameters.AAXPreviewDefaultHeightIn = 41;
+        boolean dpiValid    = parameters.validateField(fieldNum(WHSParameters, AAXPreviewDefaultDpi));
+        boolean widthValid  = parameters.validateField(fieldNum(WHSParameters, AAXPreviewDefaultWidthIn));
+        boolean heightValid = parameters.validateField(fieldNum(WHSParameters, AAXPreviewDefaultHeightIn));
+
+        parameters.AAXPreviewDefaultDpi      = 600;
+        parameters.AAXPreviewDefaultWidthIn  = 40;
+        parameters.AAXPreviewDefaultHeightIn = 40;
+
+        // Then
+        this.assertFalse(dpiValid, '601 DPI should be refused.');
+        this.assertFalse(widthValid, 'A width over 40 in should be refused.');
+        this.assertFalse(heightValid, 'A height over 40 in should be refused.');
+        this.assertTrue(parameters.validateField(fieldNum(WHSParameters, AAXPreviewDefaultDpi)), '600 DPI should be accepted.');
+        this.assertTrue(parameters.validateField(fieldNum(WHSParameters, AAXPreviewDefaultWidthIn)), '40 in should be accepted.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>validateWrite_NegativeValue_RefusesSave</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Saving the parameters with a negative label preview value is refused, and the stored values are
+    /// valid ones.
+    /// </summary>
+    [SysTestMethod]
+    public void validateWrite_NegativeValue_RefusesSave()
+    {
+        // Given
+        WHSParameters parameters = WHSParameters::find();
+        parameters.aaxApplyPreviewDefaultsIfUnset();
+        boolean storedValid = parameters.aaxValidatePreviewParameters();
+
+        // When
+        parameters.AAXPreviewRetentionDays = -14;
+        boolean negativeValid = parameters.validateWrite();
+
+        // Then
+        this.assertTrue(storedValid, 'The default label preview parameters should be valid.');
+        this.assertFalse(negativeValid, 'A negative retention should refuse the save.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applyDefaultsIfUnset_SomeSet_KeepsSetValues</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Applying the defaults fills only the unset values.
+    /// </summary>
+    [SysTestMethod]
+    public void applyDefaultsIfUnset_SomeSet_KeepsSetValues()
+    {
+        // Given
+        WHSParameters parameters;
+        parameters.AAXPreviewDefaultDpi    = 300;
+        parameters.AAXPreviewRetentionDays = 45;
+
+        // When
+        parameters.aaxApplyPreviewDefaultsIfUnset();
+
+        // Then
+        this.assertEquals(300, parameters.AAXPreviewDefaultDpi, 'A set density should be kept.');
+        this.assertEquals(45, parameters.AAXPreviewRetentionDays, 'A set retention should be kept.');
+        this.assertEquals(14, parameters.AAXPreviewAutoOffDays, 'The unset auto-off should be filled.');
+        this.assertEquals(4.0, parameters.AAXPreviewDefaultWidthIn, 'The unset width should be filled.');
+        this.assertEquals(6.0, parameters.AAXPreviewDefaultHeightIn, 'The unset height should be filled.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>modifiedField_TurnOn_SetsTurnOffTime</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Switching capture on sets the turn-off time to now plus the auto-off days.
+    /// </summary>
+    [SysTestMethod]
+    public void modifiedField_TurnOn_SetsTurnOffTime()
+    {
+        // Given
+        WHSParameters parameters;
+        parameters.AAXPreviewAutoOffDays      = 3;
+        parameters.AAXPreviewToWorkAttachment = NoYes::Yes;
+
+        // When
+        parameters.modifiedField(fieldNum(WHSParameters, AAXPreviewToWorkAttachment));
+
+        // Then
+        this.assertNearNow(parameters.AAXPreviewAttachmentTurnsOff, 3, 'The turn-off time should be three days ahead.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>modifiedField_TurnOff_KeepsTurnOffTime</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Switching capture off leaves the turn-off time as it was.
+    /// </summary>
+    [SysTestMethod]
+    public void modifiedField_TurnOff_KeepsTurnOffTime()
+    {
+        // Given
+        utcDateTime   turnsOff = DateTimeUtil::addDays(DateTimeUtil::utcNow(), 2);
+        WHSParameters parameters;
+        parameters.AAXPreviewAttachmentTurnsOff = turnsOff;
+        parameters.AAXPreviewToWorkAttachment   = NoYes::No;
+
+        // When
+        parameters.modifiedField(fieldNum(WHSParameters, AAXPreviewToWorkAttachment));
+
+        // Then
+        this.assertEquals(turnsOff, parameters.AAXPreviewAttachmentTurnsOff, 'The turn-off time should not change.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isEnabled_Off_ReturnsFalse</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Capture that is off is not enabled, whatever the turn-off time.
+    /// </summary>
+    [SysTestMethod]
+    public void isEnabled_Off_ReturnsFalse()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::No, DateTimeUtil::addDays(DateTimeUtil::utcNow(), 1));
+
+        // Then
+        this.assertFalse(WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled(), 'Capture should be off.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isEnabled_OnWithinWindow_ReturnsTrue</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Capture that is on and not yet expired is enabled and stays on.
+    /// </summary>
+    [SysTestMethod]
+    public void isEnabled_OnWithinWindow_ReturnsTrue()
+    {
+        // Given
+        utcDateTime turnsOff = DateTimeUtil::addDays(DateTimeUtil::utcNow(), 1);
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, turnsOff, 5);
+
+        // When
+        boolean enabled = WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled();
+
+        // Then
+        WHSParameters stored = WHSParameters::find();
+        this.assertTrue(enabled, 'Capture should be on.');
+        this.assertEquals(NoYes::Yes, stored.AAXPreviewToWorkAttachment, 'Capture should stay on.');
+        this.assertEquals(turnsOff, stored.AAXPreviewAttachmentTurnsOff, 'The turn-off time should not change.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isEnabled_Expired_TurnsCaptureOff</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Capture whose turn-off time has passed is not enabled, and the first check switches it off.
+    /// </summary>
+    [SysTestMethod]
+    public void isEnabled_Expired_TurnsCaptureOff()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -1), 5);
+
+        // When
+        boolean enabled = WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled();
+
+        // Then
+        this.assertFalse(enabled, 'Expired capture should not be enabled.');
+        this.assertEquals(NoYes::No, WHSParameters::find().AAXPreviewToWorkAttachment, 'Expired capture should be switched off.');
+        this.assertFalse(WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled(), 'Capture should stay off.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isEnabled_ExpiredInsideTransaction_WritesNothing</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Inside a transaction, such as a print in a mobile flow, expired capture reads as off without writing
+    /// the parameters, so the check cannot fail the caller's transaction.
+    /// </summary>
+    [SysTestMethod]
+    public void isEnabled_ExpiredInsideTransaction_WritesNothing()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -1), 5);
+
+        // When
+        ttsbegin;
+        boolean enabled = WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled();
+        ttscommit;
+
+        // Then
+        this.assertFalse(enabled, 'Expired capture should not be enabled.');
+        this.assertEquals(NoYes::Yes, WHSParameters::find().AAXPreviewToWorkAttachment, 'Nothing should be written inside the transaction.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isEnabled_OnWithoutTurnOffTime_StartsWindow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Capture that is on without a turn-off time, as when it is switched on outside the form, is enabled
+    /// and starts its auto-off window.
+    /// </summary>
+    [SysTestMethod]
+    public void isEnabled_OnWithoutTurnOffTime_StartsWindow()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, utcDateTimeNull(), 5);
+
+        // When
+        boolean enabled = WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled();
+
+        // Then
+        WHSParameters stored = WHSParameters::find();
+        this.assertTrue(enabled, 'Capture should be on.');
+        this.assertEquals(NoYes::Yes, stored.AAXPreviewToWorkAttachment, 'Capture should stay on.');
+        this.assertNearNow(stored.AAXPreviewAttachmentTurnsOff, 5, 'The window should start now and last five days.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isEnabled_StaleExpiredBuffer_KeepsRenewedWindow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A buffer read before capture was switched on again for a new window doesn't switch the renewed
+    /// capture off.
+    /// </summary>
+    [SysTestMethod]
+    public void isEnabled_StaleExpiredBuffer_KeepsRenewedWindow()
+    {
+        // Given
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, DateTimeUtil::addHours(DateTimeUtil::utcNow(), -1), 5);
+        WHSParameters stale = WHSParameters::find();
+
+        utcDateTime renewed = DateTimeUtil::addDays(DateTimeUtil::utcNow(), 5);
+        AAXWHSLabelTestHelper::setCaptureWindow(NoYes::Yes, renewed, 5);
+
+        // When
+        boolean enabled = stale.aaxIsPreviewToWorkAttachmentEnabled();
+
+        // Then
+        WHSParameters stored = WHSParameters::find();
+        this.assertFalse(enabled, 'The stale buffer reads as expired.');
+        this.assertEquals(NoYes::Yes, stored.AAXPreviewToWorkAttachment, 'The renewed capture should stay on.');
+        this.assertEquals(renewed, stored.AAXPreviewAttachmentTurnsOff, 'The renewed window should be kept.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertNearNow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts that a time is a number of days from now, within two minutes.
+    /// </summary>
+    /// <param name = "_actual">The time to check.</param>
+    /// <param name = "_days">The expected number of days from now.</param>
+    /// <param name = "_message">The assertion message.</param>
+    private void assertNearNow(utcDateTime _actual, int _days, str _message)
+    {
+        utcDateTime expected = DateTimeUtil::addDays(DateTimeUtil::utcNow(), _days);
+        int64       seconds  = DateTimeUtil::getDifference(expected, _actual);
+
+        this.assertTrue(seconds >= 0 && seconds <= 120, strFmt('%1 Expected about %2, got %3.', _message, expected, _actual));
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

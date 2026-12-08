@@ -1,0 +1,728 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptDeviceMixedLPTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Scenario tests for the mixed license plate Blind PO receiving flow with a profile that creates orders
+/// on the device: the vendor step replaces the order number, Purchase order complete shows the summary
+/// where the worker confirms or cancels the order, and completing a plate of one unconfirmed order
+/// returns to that order. A serial number already in inventory or on an open plate is refused when it
+/// is scanned, and a barcode quantity wins over the item's default. Driven through the ATL mobile device driver.
+/// </summary>
+[
+    SysTestCaseAutomaticNumberSequences,
+    SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
+]
+public final class AAXBlindReceiptDeviceMixedLPTest extends AAXBlindReceiptTestBase
+{
+    #WHSRF
+    #WHSWorkExecuteControlElements
+
+    private const AAXBlindReceiptProfileId ProfileId = 'AAXDEVMLP';
+
+    private VendAccount vendAccount;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a device-created profile on the Blind PO receiving menu item and a vendor whose primary
+    /// items include the test item.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        this.createProfile(ProfileId, AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool);
+        this.mixedLPMenuItem(ProfileId);
+
+        vendAccount = this.newVendor();
+        this.makeClientItem(item, vendAccount);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorStep_ValidVendor_CreatesOrderAndAsksForItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// After the license plate the worker is asked for the vendor instead of an order number, and a valid
+    /// vendor creates the order in the profile's pool and asks for the item.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorStep_ValidVendor_CreatesOrderAndAsksForItem()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP01');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The vendor step should replace the order number: ' + driver.screenText());
+        this.assertFalse(driver.hasControl(#PONum), 'The order number should not be asked for.');
+
+        // When
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+
+        // Then
+        PurchTable purchTable = PurchTable::find(driver.passValue(#PONum));
+
+        this.assertNotEqual(0, purchTable.RecId, 'An order should be created: ' + driver.screenText());
+        this.assertEquals(vendAccount, purchTable.OrderAccount, 'The order should be for the vendor.');
+        this.assertEquals(AAXBlindReceiptTestBase::DevicePool, purchTable.PurchPoolId, 'The order should be in the profile\'s pool.');
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderCreated", purchTable.PurchId, vendAccount), driver.getMessageText(), 'The worker should see the new order.');
+        this.assertTrue(driver.hasControl(#ItemId), 'The item should be asked for next: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>vendorStep_UnknownVendor_ShowsReason</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// An unknown vendor keeps the worker on the vendor step with the reason, and creates no order.
+    /// </summary>
+    [SysTestMethod]
+    public void vendorStep_UnknownVendor_ShowsReason()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP02');
+
+        // When
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, 'AAXNOVEND').click();
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:ErrVendorNotFound", 'AAXNOVEND'), driver.getMessageText(), 'The reason should be shown.');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The vendor should be asked for again.');
+        this.assertEquals('', driver.passValue(#PONum), 'No order should be created.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>customerStep_TwoCustomers_WorkerPicksCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With FixedPerVendor and two customers for the vendor, the worker picks the bill-to customer and
+    /// the order is billed to it.
+    /// </summary>
+    [SysTestMethod]
+    public void customerStep_TwoCustomers_WorkerPicksCustomer()
+    {
+        // Given
+        this.createProfile('AAXDEVFIX', AAXBlindReceiptOrderStart::DeviceCreated, AAXBlindReceiptTestBase::DevicePool,
+            AAXBlindReceiptItemRule::PrimaryVendor, AAXBlindReceiptPricing::Zero, AAXBlindReceiptBillToMethod::FixedPerVendor);
+        this.mixedLPMenuItem('AAXDEVFIX');
+
+        CustAccount first  = this.newCustomer();
+        CustAccount second = this.newCustomer();
+        this.mapCustomer(first);
+        this.mapCustomer(second);
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP03');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::CustAccountControl), 'The customer should be asked for: ' + driver.screenText());
+        this.assertEquals('', driver.passValue(#PONum), 'No order should exist before the customer is picked.');
+
+        // When
+        driver.setValue(AAXBlindReceiptScreenBuilder::CustAccountControl, second).click();
+
+        // Then
+        PurchTable purchTable = PurchTable::find(driver.passValue(#PONum));
+        this.assertNotEqual(0, purchTable.RecId, 'An order should be created: ' + driver.screenText());
+        this.assertEquals(second, purchTable.AAXBlindReceiptCustAccount, 'The order should be billed to the picked customer.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>orderComplete_AfterPlateComplete_ConfirmsOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The worker receives an item and completes the plate, which holds only this order: the device
+    /// returns to the order, and the next plate receives onto it. Purchase order complete lists the
+    /// line and Confirm runs the standard confirmation. The line is registered with put-away work.
+    /// </summary>
+    [SysTestMethod]
+    public void orderComplete_AfterPlateComplete_ConfirmsOrder()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP04');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(driver.stateContainer());
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(5);
+        mixedLP.confirmUnitSelection();
+        mixedLP.clickLPComplete();
+
+        // The ATL driver takes any message but its own completion messages for an error, so the list is submitted here
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer()).click();
+
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+        this.assertEquals(5.0, purchLine.registered(), 'The plate should be registered: ' + driver.screenText());
+        this.assertEquals(0.0, purchLine.PurchPrice, 'Zero pricing should keep the line at $0.');
+
+        // When
+        // Completing the plate returns to its order: the next plate prompt shows it and can complete it
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobilePlateCompleteOrderResumed", purchId), driver.getMessageText(), 'The worker should be back on the order: ' + driver.screenText());
+        this.assertEquals(1, driver.messageCount(), 'The plate prompt should have one message line: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(#LicensePlateId), 'The next license plate should be asked for: ' + driver.screenText());
+        this.assertEquals(purchId, driver.passValue(#PONum), 'The order should be kept.');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::OrderCompleteButton), 'Purchase order complete should be offered with the plate prompt: ' + driver.screenText());
+
+        mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(driver.stateContainer());
+        mixedLP.setLicensePlateId('AAXDLP04B');
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertFalse(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The vendor should not be asked for again: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(#ItemId), 'The next plate should receive onto the order: ' + driver.screenText());
+        this.assertEquals(purchId, driver.passValue(#PONum), 'The next plate should be for the same order.');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::OrderCompleteButton), 'Purchase order complete should be offered: ' + driver.screenText());
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::ConfirmButton), 'The summary should offer Confirm: ' + driver.screenText());
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileOrderConfirmed", purchId), driver.getMessageText(), 'The worker should see the confirmation: ' + driver.screenText());
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchId), 'The order should be confirmed.');
+        this.assertEquals(1, this.workCount(purchId), 'The plate should have put-away work.');
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The next order should start with the vendor: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>orderComplete_PlateStillOpen_PlateCanBeCompletedAfterConfirm</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// When the worker confirms the order while its items are still on the open plate, the plate can
+    /// still be completed afterwards, which registers the items and creates the put-away work. The
+    /// confirmed order isn't returned to.
+    /// </summary>
+    [SysTestMethod]
+    public void orderComplete_PlateStillOpen_PlateCanBeCompletedAfterConfirm()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP05');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(driver.stateContainer());
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(5);
+        mixedLP.confirmUnitSelection();
+
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        driver.click(AAXBlindReceiptScreenBuilder::OrderCompleteButton);
+        driver.click(AAXBlindReceiptScreenBuilder::ConfirmButton);
+        this.assertTrue(AAXBlindReceiptOrderService::isConfirmed(purchId), 'The order should be confirmed: ' + driver.screenText());
+
+        // When
+        this.assertTrue(driver.hasControl(#RFLPComplete), 'The open plate should still be completable after the order is confirmed: ' + driver.screenText());
+        mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(driver.stateContainer());
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        this.assertEquals(5.0, this.singleLine(PurchTable::find(purchId)).registered(), 'The plate should be registered.');
+        this.assertEquals(1, this.workCount(purchId), 'The plate should have put-away work.');
+
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertEquals('', driver.passValue(#PONum), 'The confirmed order should not be returned to: ' + driver.screenText());
+        this.assertFalse(driver.hasControl(AAXBlindReceiptScreenBuilder::OrderCompleteButton), 'No order should be offered for completion: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>plateComplete_TwoOrdersOnPlate_StartsWithTheVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A plate that holds lines of two orders created on the device doesn't return to either order when
+    /// it is completed: the next plate starts with the vendor, as before.
+    /// </summary>
+    [SysTestMethod]
+    public void plateComplete_TwoOrdersOnPlate_StartsWithTheVendor()
+    {
+        // Given
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP08');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId firstOrder = driver.passValue(#PONum);
+        this.receiveItem(driver, 5);
+
+        // A new session on the open plate asks for the vendor of the next order
+        driver = this.startOnPlate('AAXDLP08');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId secondOrder = driver.passValue(#PONum);
+        this.assertNotEqual(firstOrder, secondOrder, 'A second order should be created: ' + driver.screenText());
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = this.receiveItem(driver, 3);
+
+        // When
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        this.assertEquals(5.0, this.singleLine(PurchTable::find(firstOrder)).registered(), 'The first order\'s line should be registered.');
+        this.assertEquals(3.0, this.singleLine(PurchTable::find(secondOrder)).registered(), 'The second order\'s line should be registered.');
+
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertEquals('', driver.passValue(#PONum), 'Neither order should be returned to: ' + driver.screenText());
+        this.assertFalse(driver.hasControl(AAXBlindReceiptScreenBuilder::OrderCompleteButton), 'No order should be offered for completion: ' + driver.screenText());
+
+        mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(driver.stateContainer());
+        mixedLP.setLicensePlateId('AAXDLP08B');
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::VendAccountControl), 'The next plate should start with the vendor: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>plateComplete_LeadCreated_AsksForTheNextOrderNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With a lead-created profile, completing a plate of one order doesn't return to the order: the
+    /// next plate asks for the order number, as before.
+    /// </summary>
+    [SysTestMethod]
+    public void plateComplete_LeadCreated_AsksForTheNextOrderNumber()
+    {
+        // Given
+        this.createProfile('AAXLEADMLP', AAXBlindReceiptOrderStart::LeadCreated, AAXBlindReceiptTestBase::BlindPool);
+        this.mixedLPMenuItem('AAXLEADMLP');
+        PurchTable purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
+
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId('AAXDLP09');
+        mixedLP.setPurchaseOrderNumber(purchTable.PurchId);
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(5);
+        mixedLP.confirmUnitSelection();
+
+        // When
+        mixedLP.clickLPComplete();
+        mixedLP.completeReceiving();
+
+        // Then
+        mixedLP.assertWorkCompleted();
+        this.assertEquals(5.0, this.singleLine(purchTable).registered(), 'The plate should be registered.');
+
+        AAXBlindReceiptMobileDriver driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertEquals('', driver.passValue(#PONum), 'The lead\'s order should not be returned to: ' + driver.screenText());
+
+        mixedLP.setLicensePlateId('AAXDLP09B');
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertTrue(driver.hasControl(#PONum), 'The next plate should ask for the order number: ' + driver.screenText());
+        this.assertEquals('', driver.passValue(#PONum), 'No order should be kept: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>changeVendor_EmptyOrder_CancelsItForTheNextVendor</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Change vendor on an order without lines returns to the vendor step, and the empty order is
+    /// cancelled when the next vendor is entered.
+    /// </summary>
+    [SysTestMethod]
+    public void changeVendor_EmptyOrder_CancelsItForTheNextVendor()
+    {
+        // Given
+        VendAccount otherVendor = this.newVendor();
+        InventTable otherItem   = items.whs('AAXDEVOTHER');
+        this.makeClientItem(otherItem, otherVendor);
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP06');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId firstOrder = driver.passValue(#PONum);
+
+        // When
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::ChangeVendorButton), 'Change vendor should be offered: ' + driver.screenText());
+        driver.click(AAXBlindReceiptScreenBuilder::ChangeVendorButton);
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, otherVendor).click();
+
+        // Then
+        PurchId secondOrder = driver.passValue(#PONum);
+        this.assertFalse(PurchTable::exist(firstOrder), 'The empty first order should be cancelled.');
+        this.assertEquals(otherVendor, PurchTable::find(secondOrder).OrderAccount, 'The new order should be for the other vendor: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>itemText_PartOfName_ListsAllowedItems</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Text that isn't an item number lists the vendor's matching items, and the picked item is received.
+    /// </summary>
+    [SysTestMethod]
+    public void itemText_PartOfName_ListsAllowedItems()
+    {
+        // Given
+        InventTable namedItem = items.whs('AAXDEVNAMED');
+        this.makeClientItem(namedItem, vendAccount);
+
+        ttsbegin;
+        EcoResProductTranslation translation;
+        while select forupdate translation
+            where translation.Product == namedItem.Product
+        {
+            translation.Name = 'AAX Quokka Crate';
+            translation.update();
+        }
+        ttscommit;
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLP07');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+
+        // When
+        driver.setValue(#ItemId, 'quokka').click();
+        this.assertTrue(driver.hasControl(AAXBlindReceiptScreenBuilder::ItemChoiceControl), 'The matching items should be listed: ' + driver.screenText());
+        driver.setValue(AAXBlindReceiptScreenBuilder::ItemChoiceControl, namedItem.ItemId).click();
+
+        // Then
+        this.assertEquals(namedItem.ItemId, driver.passValue(#ItemId), 'The picked item should be received: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(#Qty), 'The quantity should be asked for next: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>serial_InInventory_IsRefusedWhenScanned</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A serial number already in inventory is refused when the worker scans it, with the serial number
+    /// asked for again, and nothing is staged on the plate.
+    /// </summary>
+    [SysTestMethod]
+    public void serial_InInventory_IsRefusedWhenScanned()
+    {
+        // Given
+        InventTable  serialItem = this.serialItem();
+        InventSerial serial     = invent.serials().create(serialItem);
+
+        invent.onHand().adjust().forItem(serialItem).forInventDims(
+            [warehouse, whs.locations(warehouse).floor(), serial, whs.licensePlates().create(), whs.inventStatuses().available()]).addOnHandQty(1);
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLPS1');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+
+        // When
+        driver = this.scanSerial(this.toSerialStep(driver, serialItem), serial.InventSerialId);
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileSerialInUse", serial.InventSerialId, serialItem.ItemId), driver.getMessageText(), 'The serial number in inventory should be refused: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(#SerialId), 'The serial number should be asked for again: ' + driver.screenText());
+        this.assertEquals('', driver.controlValue(#SerialId), 'The refused serial number should be cleared.');
+        this.assertEquals(0, this.stagedCount(serial.InventSerialId), 'Nothing should be staged on the plate.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>serial_AlreadyOnOpenPlate_IsRefusedWhenScanned</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A serial number already staged on the open plate, not registered yet, is refused when it is
+    /// scanned again for the next unit, and a new serial number is then accepted.
+    /// </summary>
+    [SysTestMethod]
+    public void serial_AlreadyOnOpenPlate_IsRefusedWhenScanned()
+    {
+        // Given
+        InventTable serialItem = this.serialItem();
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLPS2');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        driver = this.scanSerial(this.toSerialStep(driver, serialItem), 'AAXMLPDUP');
+        this.assertEquals(1, this.stagedCount('AAXMLPDUP'), 'The first unit should be staged: ' + driver.screenText());
+
+        // When
+        driver = this.scanSerial(this.toSerialStep(driver, serialItem), 'AAXMLPDUP');
+
+        // Then
+        this.assertEquals(strFmt("@AAXBlindReceiving:MobileSerialInUse", 'AAXMLPDUP', serialItem.ItemId), driver.getMessageText(), 'The serial number on the plate should be refused: ' + driver.screenText());
+        this.assertTrue(driver.hasControl(#SerialId), 'The serial number should be asked for again: ' + driver.screenText());
+        this.assertEquals(1, this.stagedCount('AAXMLPDUP'), 'The serial number should be staged once.');
+
+        driver = this.scanSerial(driver, 'AAXMLPDUP2');
+        this.assertEquals(1, this.stagedCount('AAXMLPDUP2'), 'A new serial number should be accepted after the refusal: ' + driver.screenText());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>serial_New_IsRegisteredAtPlateComplete</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A new serial number is accepted and registered with the plate when it is completed. Once
+    /// registered, it counts as in inventory for the next receipt.
+    /// </summary>
+    [SysTestMethod]
+    public void serial_New_IsRegisteredAtPlateComplete()
+    {
+        // Given
+        InventTable serialItem = this.serialItem();
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLPS3');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+        driver = this.scanSerial(this.toSerialStep(driver, serialItem), 'AAXMLPNEW');
+        this.assertEquals(1, this.stagedCount('AAXMLPNEW'), 'The serial number should be accepted: ' + driver.screenText());
+
+        // When
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(driver.stateContainer());
+        mixedLP.clickLPComplete();
+        driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer()).click();
+
+        // Then
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+        this.assertEquals(1.0, purchLine.registered(), 'The unit should be registered: ' + driver.screenText());
+        this.assertEquals('AAXMLPNEW', this.registeredSerial(purchLine), 'The unit should be registered with the scanned serial number.');
+        this.assertNotEqual('', AAXBlindReceiptLineRegistration::serialInUseError(serialItem.ItemId, 'AAXMLPNEW', ''), 'The registered serial number should count as in inventory.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>barcodeQty_ItemWithDefaultQty_BarcodeQtyWins</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A barcode that carries a quantity receives that quantity, not the item's default quantity, as
+    /// standard mixed license plate receiving does.
+    /// </summary>
+    [SysTestMethod]
+    public void barcodeQty_ItemWithDefaultQty_BarcodeQtyWins()
+    {
+        // Given
+        ItemBarCode barcode = 'AAXMLPQTY7';
+
+        ttsbegin;
+
+        WHSInventTable whsInventTable = WHSInventTable::find(item.ItemId, true);
+        whsInventTable.ProdQty = 3;
+        whsInventTable.update();
+
+        BarcodeSetup barcodeSetup;
+        barcodeSetup.barcodeSetupId = 'AAXC128';
+        barcodeSetup.barcodeType    = BarcodeType::Code128;
+        barcodeSetup.maximumLength  = 30;
+        barcodeSetup.insert();
+
+        InventItemBarcode itemBarcode;
+        itemBarcode.itemId         = item.ItemId;
+        itemBarcode.itemBarCode    = barcode;
+        itemBarcode.barcodeSetupId = barcodeSetup.barcodeSetupId;
+        itemBarcode.UnitID         = InventTableModule::find(item.ItemId, ModuleInventPurchSales::Purch).UnitId;
+        itemBarcode.qty            = 7;
+        itemBarcode.useForInput    = NoYes::Yes;
+        itemBarcode.inventDimId    = InventDim::inventDimIdBlank();
+        itemBarcode.insert();
+
+        ttscommit;
+
+        AAXBlindReceiptMobileDriver driver = this.startOnPlate('AAXDLPQ1');
+        driver.setValue(AAXBlindReceiptScreenBuilder::VendAccountControl, vendAccount).click();
+        PurchId purchId = driver.passValue(#PONum);
+
+        // When
+        driver.setValue(#ItemId, barcode).click();
+
+        // A quantity screen, if one is shown, offers the barcode's quantity
+        if (driver.hasControl(#Qty) && driver.passValue(#ItemId))
+        {
+            this.assertEquals(7.0, WHSWorkExecuteDisplay::str2numDisplay(driver.controlValue(#Qty)), 'The barcode quantity should be offered: ' + driver.screenText());
+            driver.click();
+        }
+
+        // Then
+        PurchLine purchLine = this.singleLine(PurchTable::find(purchId));
+        this.assertEquals(7.0, purchLine.PurchQty, 'The line should get the barcode quantity: ' + driver.screenText());
+        this.assertEquals(7.0, WHSMixedLicensePlateReceiptLine::getTotalOpenQtyOnTransId(purchLine.InventTransId), 'The barcode quantity should be staged on the plate.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>serialItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets a serial item whose serial numbers are captured at receiving, among the vendor's primary items.
+    /// </summary>
+    /// <returns>The item.</returns>
+    private InventTable serialItem()
+    {
+        InventTable serialItem = items.whsSerialAbove();
+
+        this.makeClientItem(serialItem, vendAccount);
+
+        return serialItem;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>toSerialStep</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Receives one unit of a serial item, which brings the worker to the standard tracking dimension
+    /// screen that asks for the serial number.
+    /// </summary>
+    /// <param name = "_driver">A driver on the item prompt.</param>
+    /// <param name = "_serialItem">The serial item.</param>
+    /// <returns>A driver on the tracking dimension screen.</returns>
+    private AAXBlindReceiptMobileDriver toSerialStep(AAXBlindReceiptMobileDriver _driver, InventTable _serialItem)
+    {
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(_driver.stateContainer());
+        mixedLP.setItemId(_serialItem.ItemId);
+        mixedLP.setQuantity(1);
+        mixedLP.confirmUnitSelection();
+
+        AAXBlindReceiptMobileDriver driver = AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+        this.assertTrue(driver.hasControl(#SerialId), 'The serial number should be asked for: ' + driver.screenText());
+
+        return driver;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>scanSerial</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Scans a serial number for one unit on the tracking dimension screen.
+    /// </summary>
+    /// <param name = "_driver">A driver on the tracking dimension screen.</param>
+    /// <param name = "_serialId">The serial number.</param>
+    /// <returns>The driver on the next screen.</returns>
+    private AAXBlindReceiptMobileDriver scanSerial(AAXBlindReceiptMobileDriver _driver, InventSerialId _serialId)
+    {
+        _driver.setValue(#SerialId, _serialId);
+
+        if (_driver.hasControl(#DimQty))
+        {
+            _driver.setValue(#DimQty, '1');
+        }
+
+        return _driver.click();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stagedCount</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Counts the open license plate lines that hold a serial number.
+    /// </summary>
+    /// <param name = "_serialId">The serial number.</param>
+    /// <returns>The number of open license plate lines.</returns>
+    private int stagedCount(InventSerialId _serialId)
+    {
+        WHSMixedLicensePlateReceiptLine receiptLine;
+        WHSMixedLicensePlateReceipt     receipt;
+        InventDim                       inventDim;
+
+        select count(RecId) from receiptLine
+            exists join receipt
+                where receipt.RecId           == receiptLine.MixedLPReceivingTable
+                   && receipt.MixedLPComplete == NoYes::No
+            exists join inventDim
+                where inventDim.inventDimId    == receiptLine.InventDimId
+                   && inventDim.InventSerialId == _serialId;
+
+        return int642int(receiptLine.RecId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registeredSerial</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the serial number a line's quantity is registered with.
+    /// </summary>
+    /// <param name = "_purchLine">The purchase line.</param>
+    /// <returns>The serial number, or an empty value when nothing is registered.</returns>
+    private InventSerialId registeredSerial(PurchLine _purchLine)
+    {
+        InventTrans       inventTrans;
+        InventTransOrigin inventTransOrigin;
+        InventDim         inventDim;
+
+        select firstonly InventSerialId from inventDim
+            exists join inventTrans
+                where inventTrans.inventDimId   == inventDim.inventDimId
+                   && inventTrans.StatusReceipt == StatusReceipt::Registered
+            exists join inventTransOrigin
+                where inventTransOrigin.RecId         == inventTrans.InventTransOrigin
+                   && inventTransOrigin.InventTransId == _purchLine.InventTransId;
+
+        return inventDim.InventSerialId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>startOnPlate</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Opens Blind PO receiving and enters a license plate.
+    /// </summary>
+    /// <param name = "_licensePlateId">The license plate to build.</param>
+    /// <returns>A driver on the screen after the license plate.</returns>
+    private AAXBlindReceiptMobileDriver startOnPlate(WHSLicensePlateId _licensePlateId)
+    {
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();
+        mixedLP.setLicensePlateId(_licensePlateId);
+
+        return AAXBlindReceiptMobileDriver::construct(mixedLP.stateContainer());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiveItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Receives the test item onto the license plate of the order being entered.
+    /// </summary>
+    /// <param name = "_driver">A driver on the item prompt.</param>
+    /// <param name = "_qty">The quantity.</param>
+    /// <returns>The mixed license plate flow, back on the item prompt.</returns>
+    private AtlWhsWorkExecuteMixedLPReceiving receiveItem(AAXBlindReceiptMobileDriver _driver, Qty _qty)
+    {
+        AtlWhsWorkExecuteMixedLPReceiving mixedLP = new AtlWhsWorkExecuteMixedLPReceiving(_driver.stateContainer());
+        mixedLP.setItemId(item.ItemId);
+        mixedLP.setQuantity(_qty);
+        mixedLP.confirmUnitSelection();
+
+        return mixedLP;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mapCustomer</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Sets up a customer as a bill-to customer of the test vendor.
+    /// </summary>
+    /// <param name = "_custAccount">The customer.</param>
+    private void mapCustomer(CustAccount _custAccount)
+    {
+        AAXBlindReceiptVendCustomer vendCustomer;
+
+        ttsbegin;
+        vendCustomer.VendAccount = vendAccount;
+        vendCustomer.CustAccount = _custAccount;
+        vendCustomer.insert();
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

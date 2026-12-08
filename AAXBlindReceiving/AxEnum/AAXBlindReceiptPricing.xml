@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxEnum xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptPricing</Name>
+	<Label>@AAXBlindReceiving:Pricing</Label>
+	<EnumValues>
+		<AxEnumValue>
+			<Name>Standard</Name>
+			<Label>@AAXBlindReceiving:PricingStandard</Label>
+		</AxEnumValue>
+		<AxEnumValue>
+			<Name>Zero</Name>
+			<Label>@AAXBlindReceiving:PricingZero</Label>
+			<Value>1</Value>
+		</AxEnumValue>
+	</EnumValues>
+</AxEnum>

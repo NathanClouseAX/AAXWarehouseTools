@@ -1,0 +1,422 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXWHSLabelPreviewDialogTest</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Tests of the <c>AAXWHSLabelPreviewDialog</c> form, opened on a preview context as the controller
+/// opens it: the pager and its buttons, per-page rotation, the size override controls, refresh,
+/// preview of edits, and save.
+/// </summary>
+public final class AAXWHSLabelPreviewDialogTest extends SysTestCase
+{
+    private const str TokenZpl = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^XZ';
+
+    private WHSWorkTable         work;
+    private WHSLicensePlateLabel label;
+    private FormRun              formRun;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>setUp</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates a license plate label for a Work record to preview against.
+    /// </summary>
+    public void setUp()
+    {
+        super();
+
+        work  = AAXWHSLabelTestHelper::createWork();
+        label = AAXWHSLabelTestHelper::createLicensePlateLabel(AAXWHSLabelTestHelper::uniqueId('AAXLP'), work.WorkId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>tearDown</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Closes the dialog a test opened.
+    /// </summary>
+    public void tearDown()
+    {
+        if (formRun)
+        {
+            formRun.close();
+            formRun = null;
+        }
+
+        super();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>open_ThreeLabels_ShowsFirstPage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The dialog opens on the first of three pages with the badge, the source and translated ZPL, the
+    /// image at the label size, paging buttons that start at the first page, and the size override off at
+    /// the 4 by 6 inch, 203 DPI defaults.
+    /// </summary>
+    [SysTestMethod]
+    public void open_ThreeLabels_ShowsFirstPage()
+    {
+        // Given
+        WHSDocumentRoutingLayout  layout  = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl + TokenZpl + TokenZpl);
+        AAXWHSLabelPreviewContext context = AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId);
+
+        // When
+        this.open(context);
+
+        // Then
+        this.assertEquals(strFmt("@AAXWarehouseTools:LabelNofM", 1, 3), this.staticText('PagerText'), 'The pager should show page 1 of 3.');
+        this.assertEquals(context.badgeDisplayText(), this.staticText('BadgeText'), 'The badge should be shown.');
+        this.assertEquals(context.parmSourceZpl(), this.stringControl('SourceZplText').text(), 'The source ZPL should be shown for editing.');
+        this.assertEquals(context.parmFinalZpl(), this.stringControl('ZplText').text(), 'The translated ZPL should be shown.');
+        this.assertTrue(this.button('PrevPageButton').visible() && !this.button('PrevPageButton').enabled(), 'Previous should show, disabled on the first page.');
+        this.assertTrue(this.button('NextPageButton').visible() && this.button('NextPageButton').enabled(), 'Next should show, enabled.');
+        this.assertTrue(this.button('SaveButton').visible(), 'Save should be offered for a ZPL layout.');
+        this.assertImageSize(400, 200, 'The image should have the label size.');
+
+        FormCheckBoxControl overrideCheck = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, OverrideSizeCheck));
+        FormRealControl     widthControl  = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, SizeWidthIn));
+        FormRealControl     heightControl = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, SizeHeightIn));
+        FormIntControl      dpiControl    = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, SizeDpi));
+
+        this.assertEquals(0, overrideCheck.value(), 'The size override should be off.');
+        this.assertEquals(4.0, widthControl.realValue(), 'The width should show 4 in.');
+        this.assertEquals(6.0, heightControl.realValue(), 'The height should show 6 in.');
+        this.assertEquals(203, dpiControl.value(), 'The density should show 203 DPI.');
+        this.assertFalse(widthControl.enabled(), 'The size inputs should be disabled while the override is off.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>open_UnresolvedTokens_ListedInBadge</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The badge lists the tokens printing would leave unresolved after the data source of the preview.
+    /// </summary>
+    [SysTestMethod]
+    public void open_UnresolvedTokens_ListedInBadge()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(
+            '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^FO20,60^A0N,30,30^FD$WHSLicensePlateLabel.WorkId$^FS^XZ');
+
+        // When
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId));
+
+        // Then
+        str expected = strFmt('%1 | %2',
+            strFmt("@AAXWarehouseTools:LiveRecordBadge", label.LabelId),
+            strFmt("@AAXWarehouseTools:PreviewUnresolvedTokens", '$WHSLicensePlateLabel.WorkId$'));
+        this.assertEquals(expected, this.staticText('BadgeText'), 'The badge should list the unresolved token.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>showPage_PagesOutsideRange_StayWithinLabels</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Paging to the last page disables Next, and pages outside the range stay on the first or last page.
+    /// </summary>
+    [SysTestMethod]
+    public void showPage_PagesOutsideRange_StayWithinLabels()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl + TokenZpl + TokenZpl);
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId));
+        Object dialog = formRun;
+
+        // When
+        dialog.showPage(3);
+
+        // Then
+        this.assertEquals(strFmt("@AAXWarehouseTools:LabelNofM", 3, 3), this.staticText('PagerText'), 'The pager should show page 3 of 3.');
+        this.assertTrue(this.button('PrevPageButton').enabled(), 'Previous should be enabled.');
+        this.assertFalse(this.button('NextPageButton').enabled(), 'Next should be disabled on the last page.');
+
+        dialog.showPage(9);
+        this.assertEquals(strFmt("@AAXWarehouseTools:LabelNofM", 3, 3), this.staticText('PagerText'), 'A page past the end should show the last page.');
+
+        dialog.showPage(0);
+        this.assertEquals(strFmt("@AAXWarehouseTools:LabelNofM", 1, 3), this.staticText('PagerText'), 'A page before the start should show the first page.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>open_SingleLabel_HidesPaging</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// With one label the paging buttons are hidden.
+    /// </summary>
+    [SysTestMethod]
+    public void open_SingleLabel_HidesPaging()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // When
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId));
+
+        // Then
+        this.assertEquals(strFmt("@AAXWarehouseTools:LabelNofM", 1, 1), this.staticText('PagerText'), 'The pager should show page 1 of 1.');
+        this.assertFalse(this.button('PrevPageButton').visible(), 'Previous should be hidden.');
+        this.assertFalse(this.button('NextPageButton').visible(), 'Next should be hidden.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>rotateCurrentPage_QuarterTurn_RotatesOnlyThatPage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Rotating turns the shown image a quarter turn; the rotation belongs to that page, so another page
+    /// shows upright and the rotated page stays rotated when shown again, until a refresh.
+    /// </summary>
+    [SysTestMethod]
+    public void rotateCurrentPage_QuarterTurn_RotatesOnlyThatPage()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl + TokenZpl);
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId));
+        Object dialog = formRun;
+
+        // When
+        dialog.rotateCurrentPage();
+
+        // Then
+        this.assertImageSize(200, 400, 'The first page should be turned.');
+
+        dialog.showPage(2);
+        this.assertImageSize(400, 200, 'The second page should be upright.');
+
+        dialog.showPage(1);
+        this.assertImageSize(200, 400, 'The first page should still be turned.');
+
+        dialog.rotateCurrentPage();
+        dialog.rotateCurrentPage();
+        dialog.rotateCurrentPage();
+        this.assertImageSize(400, 200, 'Four turns should bring the page upright.');
+
+        dialog.rotateCurrentPage();
+        dialog.refreshPreview();
+        this.assertImageSize(400, 200, 'A refresh should start upright.');
+        this.assertEquals(strFmt("@AAXWarehouseTools:LabelNofM", 1, 2), this.staticText('PagerText'), 'A refresh should start on page 1.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>open_SizeOverride_ShowsOverrideAndRendersAtIt</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// A context rendered with a size override opens with the override on and its inches and DPI, and a
+    /// refresh renders at that size again.
+    /// </summary>
+    [SysTestMethod]
+    public void open_SizeOverride_ShowsOverrideAndRendersAtIt()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+
+        // When
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId, 50.8, 25.4, 10));
+        Object dialog = formRun;
+        dialog.refreshPreview();
+
+        // Then
+        FormCheckBoxControl overrideCheck = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, OverrideSizeCheck));
+        FormRealControl     widthControl  = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, SizeWidthIn));
+        FormIntControl      dpiControl    = formRun.design().controlName(formControlStr(AAXWHSLabelPreviewDialog, SizeDpi));
+
+        this.assertEquals(1, overrideCheck.value(), 'The size override should be on.');
+        this.assertEquals(2.0, widthControl.realValue(), 'The width should show 2 in.');
+        this.assertEquals(254, dpiControl.value(), 'The density should show 254 DPI.');
+        this.assertTrue(widthControl.enabled(), 'The size inputs should be enabled.');
+        this.assertImageSize(508, 254, 'The refresh should render 2 by 1 in at 254 DPI.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>previewEdits_EditedSource_ShowsEditsWithoutSaving</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Previewing edits shows the translated edits and leaves the layout unchanged.
+    /// </summary>
+    [SysTestMethod]
+    public void previewEdits_EditedSource_ShowsEditsWithoutSaving()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId));
+        Object dialog = formRun;
+
+        this.stringControl('SourceZplText').text('^XA^PW400^LL200^FO20,20^A0N,30,30^FDEDIT $LicensePlateId$^FS^XZ');
+
+        // When
+        dialog.previewEdits();
+
+        // Then
+        this.assertEquals(strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FDEDIT %1^FS^XZ', label.LicensePlateId), this.stringControl('ZplText').text(), 'The edits should be translated.');
+        this.assertEquals(TokenZpl, WHSDocumentRoutingLayout::find(layout.LayoutId).ZPL, 'The layout should not change.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>saveSource_EditedSource_SavesAndRefreshes</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Saving writes the edited source to the layout, tells the user, and shows the saved label.
+    /// </summary>
+    [SysTestMethod]
+    public void saveSource_EditedSource_SavesAndRefreshes()
+    {
+        // Given
+        WHSDocumentRoutingLayout layout = AAXWHSLabelTestHelper::createDocumentRoutingLayout(TokenZpl);
+        this.open(AAXWHSLabelPreviewController::buildContext(layout, 0, label.RecId));
+        Object dialog = formRun;
+        str    edited = '^XA^PW400^LL200^FO20,20^A0N,30,30^FDSAVED $LicensePlateId$^FS^XZ';
+        int    infologStart = infologLine();
+
+        this.stringControl('SourceZplText').text(edited);
+
+        // When
+        dialog.saveSource();
+
+        // Then
+        str text = AAXWHSLabelTestHelper::infologText(infologStart);
+        this.assertEquals(edited, WHSDocumentRoutingLayout::find(layout.LayoutId).ZPL, 'The layout should hold the edits.');
+        this.assertTrue(AAXWHSLabelTestHelper::contains(text, "@AAXWarehouseTools:SaveSucceeded"), 'The user should be told it was saved: ' + text);
+        this.assertEquals(strFmt('^XA^PW400^LL200^FO20,20^A0N,30,30^FDSAVED %1^FS^XZ', label.LicensePlateId), this.stringControl('ZplText').text(), 'The saved label should be shown.');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>open</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Opens the preview dialog on a context as the controller does, without waiting for it to close.
+    /// </summary>
+    /// <param name = "_context">The preview context.</param>
+    private void open(AAXWHSLabelPreviewContext _context)
+    {
+        Args args = new Args(formStr(AAXWHSLabelPreviewDialog));
+        args.parmObject(_context);
+
+        formRun = classfactory.formRunClass(args);
+        formRun.init();
+        formRun.run();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>staticText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the text of a static text control of the dialog.
+    /// </summary>
+    /// <param name = "_controlName">The control name.</param>
+    /// <returns>The text.</returns>
+    private str staticText(str _controlName)
+    {
+        FormStaticTextControl control = formRun.design().controlName(_controlName);
+
+        return control.text();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>stringControl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets a string control of the dialog.
+    /// </summary>
+    /// <param name = "_controlName">The control name.</param>
+    /// <returns>The control.</returns>
+    private FormStringControl stringControl(str _controlName)
+    {
+        return formRun.design().controlName(_controlName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>button</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets a button of the dialog.
+    /// </summary>
+    /// <param name = "_controlName">The control name.</param>
+    /// <returns>The button.</returns>
+    private FormButtonControl button(str _controlName)
+    {
+        return formRun.design().controlName(_controlName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>assertImageSize</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Asserts the size of the image the dialog shows for its current page, read from the PNG the dialog
+    /// displays, since the image control doesn't decode images without a client.
+    /// </summary>
+    /// <param name = "_width">The expected width in pixels.</param>
+    /// <param name = "_height">The expected height in pixels.</param>
+    /// <param name = "_message">The assertion message.</param>
+    private void assertImageSize(int _width, int _height, str _message)
+    {
+        Object    dialog = formRun;
+        container png    = dialog.displayContainerForPage(this.currentPage());
+
+        this.assertTrue(AAXWHSLabelTestHelper::isPng(png), _message + ' No image is shown.');
+        this.assertEquals(strFmt('%1x%2', _width, _height),
+            strFmt('%1x%2', AAXWHSLabelTestHelper::pngWidth(png), AAXWHSLabelTestHelper::pngHeight(png)), _message);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>currentPage</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the current page number from the pager text.
+    /// </summary>
+    /// <returns>The 1-based page number.</returns>
+    private int currentPage()
+    {
+        // The pager reads Label n of m
+        List words = strSplit(this.staticText('PagerText'), ' ');
+        ListEnumerator enumerator = words.getEnumerator();
+
+        while (enumerator.moveNext())
+        {
+            int number = str2Int(enumerator.current());
+            if (number > 0)
+            {
+                return number;
+            }
+        }
+
+        return 1;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

@@ -6,11 +6,18 @@
 /// <summary>
 /// Generates an on-demand ZPL label preview. Invoked from the <c>AAXWHSLabelPreview</c> action menu
 /// item on the <c>WHSLabelLayout</c> and <c>WHSDocumentRoutingLayout</c> forms, resolves the layout's
-/// ZPL, substitutes tokens through the standard <c>WhsDocumentRoutingTranslator</c>, renders the
-/// PNG images, and opens the <c>AAXWHSLabelPreviewDialog</c> form.
+/// ZPL, substitutes tokens through the standard <c>WhsDocumentRoutingTranslator</c> bound as the
+/// print path binds it, renders the PNG images, and opens the <c>AAXWHSLabelPreviewDialog</c> form.
 /// </summary>
 public final class AAXWHSLabelPreviewController
 {
+    // Record names the standard print path binds besides the label's own data
+    private const str RoutingLineName           = 'routingLine';
+    private const str CustomLabelParametersName = 'dsparams';
+    private const str TemplatePositionName      = 'position';
+
+    // The token grammar of the standard translator
+    private const str TokenRegexString = @'\$(?:(?<record>[a-zA-Z0-9_]+?)\.)?(?<field>[a-zA-Z0-9_]+?)(?<methodIndicator>\(\))?(?:\[(?<lineIndex>[0-9]{1,3})\])?(?::(?<format>.*?))?\$';
 }
 ]]></Declaration>
 		<Methods>
@@ -357,9 +364,10 @@ public final class AAXWHSLabelPreviewController
 				<Source><![CDATA[
     /// <summary>
     /// Shared pipeline for <c>buildContext</c> and <c>renderFromSource</c>. Resolves the source ZPL,
-    /// selects the plain or template translation path from the layout, binds the seed record and
-    /// sample data to the standard translator, renders the PNG images, and returns the populated
-    /// preview context.
+    /// selects the plain or template translation path from the layout, binds the seed record to the
+    /// standard translator under the names the print path binds, fills sample values only where
+    /// printing would have a record, renders the PNG images, and returns the populated preview
+    /// context with the tokens printing would leave unresolved.
     /// </summary>
     /// <param name = "_layoutRecord">A <c>WHSLabelLayout</c> or <c>WHSDocumentRoutingLayout</c> record.</param>
     /// <param name = "_sourceZplOverride">The edited source ZPL, or an empty string to read the source from the layout.</param>
@@ -472,43 +480,51 @@ public final class AAXWHSLabelPreviewController
                 order by RecId desc;
         }
 
-        // Substitute tokens through the standard translator
+        // Substitute tokens through the standard translator, bound as the print path binds it
         translator = WhsDocumentRoutingTranslator::construct();
 
-        // Track the record names that receive a live binding so sample data never shadows them
-        Set boundRecordNames = new Set(Types::String);
+        Query   dataSourceQuery = AAXWHSLabelPreviewController::layoutDataSourceQuery(labelLayout);
+        Map     printBindings   = AAXWHSLabelPreviewController::printRecordBindings(_layoutRecord, seedTableId, dataSourceQuery);
+        Set     liveNames       = new Set(Types::String);
+        Common  liveRecord;
 
-        if (seedRecord.RecId != 0)
+        if (dataSourceQuery)
         {
-            // Unqualified tokens resolve from the record bound under the default name
-            translator = translator.withRecord(seedRecord);
-            boundRecordNames.add('');
+            // The print path binds the first row of the layout's query under the data source names
+            QueryRun queryRun = AAXWHSLabelPreviewController::firstDataSourceRow(dataSourceQuery, seedRecord, _seedRecId);
 
-            // Bind the seed record under its table name and any data source alias the ZPL references
-            Set           seedNames    = AAXWHSLabelPreviewController::seedRecordNamesForTable(sourceZpl, tableId2Name(seedTableId));
-            SetEnumerator seedNameEnum = seedNames.getEnumerator();
-            str           seedName;
-
-            while (seedNameEnum.moveNext())
+            if (queryRun)
             {
-                seedName = seedNameEnum.current();
-                translator = translator.withRecord(seedRecord, seedName);
-                boundRecordNames.add(seedName);
+                translator = translator.withRecordsFromQueryRun(queryRun);
+                liveNames  = AAXWHSLabelPreviewController::enabledDataSourceNames(dataSourceQuery);
+                liveRecord = queryRun.getNo(1);
             }
+        }
+        else if (seedRecord.RecId != 0)
+        {
+            // Bind the seed record under every name the print path binds its table to
+            MapEnumerator bindingEnum = printBindings.getEnumerator();
 
+            while (bindingEnum.moveNext())
+            {
+                if (bindingEnum.currentValue() == seedTableId)
+                {
+                    translator = translator.withRecord(seedRecord, bindingEnum.currentKey());
+                    liveNames.add(bindingEnum.currentKey());
+                    liveRecord = seedRecord;
+                }
+            }
+        }
+
+        if (liveRecord && liveRecord.RecId)
+        {
             badgeText = strFmt("@AAXWarehouseTools:LiveRecordBadge",
-                AAXWHSLabelPreviewController::seedRecordIdentifier(seedRecord, seedTableId));
+                AAXWHSLabelPreviewController::seedRecordIdentifier(liveRecord, liveRecord.TableId));
         }
         else
         {
             badgeText = "@AAXWarehouseTools:SampleDataBadge";
         }
-
-        // Sample data serves the tokens that reference no record
-        translator = translator.withParameterMap(AAXWHSLabelPreviewSampleData::sampleParameterMap());
-
-        // Attach a sample map for every qualified record name that has no live binding
-        translator = AAXWHSLabelPreviewController::attachQualifiedSampleMaps(translator, sourceZpl, boundRecordNames);
 
         // Apply the layout locale to the translator
         if (labelLocale)
@@ -516,8 +532,11 @@ public final class AAXWHSLabelPreviewController
             translator = translator.withLanguage(labelLocale);
         }
 
+        // Sample data stands in only for the records printing binds but the preview has no live row for
+        str sampledZpl = AAXWHSLabelPreviewController::applySampleValues(sourceZpl, printBindings, liveNames);
+
         // Translate the source into the result shown in the dialog
-        finalZpl = translator.translate(sourceZpl);
+        finalZpl = translator.translate(sampledZpl);
 
         // Render the translated ZPL
         pngList = AAXZplRenderService::renderToPngList(finalZpl, _dpmm, _widthMm, _heightMm);
@@ -533,8 +552,9 @@ public final class AAXWHSLabelPreviewController
         context.parmLayoutTableId(_layoutRecord.TableId);
         context.parmLayoutRecId(_layoutRecord.RecId);
         context.parmSeedTableId(seedTableId);
-        context.parmSeedRecId(seedRecord.RecId);
+        context.parmSeedRecId(liveRecord && liveRecord.TableId == seedTableId ? liveRecord.RecId : 0);
         context.parmSeedTableLabel(seedTableLabel);
+        context.parmUnresolvedTokens(AAXWHSLabelPreviewController::unresolvedTokens(finalZpl));
 
         // Stamp the size override so the dialog can repopulate its controls
         AAXWHSLabelPreviewController::stampSizeOverride(context, _widthMm, _heightMm, _dpmm);
@@ -577,7 +597,8 @@ public final class AAXWHSLabelPreviewController
 				<Source><![CDATA[
     /// <summary>
     /// Builds the preview context for a label layout that uses the template translator. Runs the
-    /// layout's data source query through <c>WhsDocumentRoutingTemplateTranslator</c>, renders each
+    /// layout's data source query through <c>WhsDocumentRoutingTemplateTranslator</c> as the print
+    /// path does, with sample values only for the other records printing binds, renders each
     /// produced label to PNG images, and returns the populated context.
     /// </summary>
     /// <param name = "_labelLayout">The template <c>WHSLabelLayout</c> record.</param>
@@ -641,20 +662,23 @@ public final class AAXWHSLabelPreviewController
 
         queryRun = new QueryRun(query);
 
-        // A standard translator carrying the layout locale and the sample data for record-less tokens
+        // A standard translator carrying the layout locale, as the print path builds it
         translator = WhsDocumentRoutingTranslator::construct();
         if (_labelLocale)
         {
             translator = translator.withLanguage(_labelLocale);
         }
-        translator = translator.withParameterMap(AAXWHSLabelPreviewSampleData::sampleParameterMap());
 
-        // Attach sample maps for record names the template iterator does not bind
-        translator = AAXWHSLabelPreviewController::attachQualifiedSampleMaps(
-            translator, _templateSource, AAXWHSLabelPreviewController::enabledDataSourceNames(query));
+        // The template iterator binds the data source rows and its position parameters per row
+        Set liveNames = AAXWHSLabelPreviewController::enabledDataSourceNames(query);
+        liveNames.add(TemplatePositionName);
+
+        // Sample data stands in only for the other records printing binds, such as the routing line
+        Map  printBindings = AAXWHSLabelPreviewController::printRecordBindings(_labelLayout, _seedTableId, query);
+        str  sampledSource = AAXWHSLabelPreviewController::applySampleValues(_templateSource, printBindings, liveNames);
 
         // Expand the template into one entry per produced label
-        labelList = WhsDocumentRoutingTemplateTranslator::newFromTemplateAndQueryRun(_templateSource, queryRun)
+        labelList = WhsDocumentRoutingTemplateTranslator::newFromTemplateAndQueryRun(sampledSource, queryRun)
                         .withTranslator(translator)
                         .translateTemplate();
 
@@ -699,6 +723,7 @@ public final class AAXWHSLabelPreviewController
         context.parmSeedTableId(_seedTableId);
         context.parmSeedRecId(_seedRecId);
         context.parmSeedTableLabel(_seedTableLabel);
+        context.parmUnresolvedTokens(AAXWHSLabelPreviewController::unresolvedTokens(finalZpl));
 
         return context;
     }
@@ -815,168 +840,314 @@ public final class AAXWHSLabelPreviewController
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>scanRecordTokens</Name>
+				<Name>layoutDataSourceQuery</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Scans layout ZPL for token placeholders and groups the referenced field names by record
-    /// name using the token grammar of <c>WhsDocumentRoutingTranslator</c>. Unqualified tokens are
-    /// grouped under the empty record name, and method tokens are excluded because a parameter map
-    /// cannot satisfy them.
+    /// Gets the data source query of a label layout, which the print path runs to bind its records.
     /// </summary>
-    /// <param name = "_zpl">The source ZPL to scan.</param>
-    /// <returns>A map from record name to a set of field names.</returns>
-    public static Map scanRecordTokens(str _zpl)
+    /// <param name = "_labelLayout">The label layout; may be empty for a document routing layout.</param>
+    /// <returns>The unpacked query, or null when the layout has no usable data source.</returns>
+    private static Query layoutDataSourceQuery(WHSLabelLayout _labelLayout)
     {
-        Map recordToFields = new Map(Types::String, Types::Class);
+        WHSLabelLayoutDataSource layoutDataSource;
 
-        if (!_zpl)
+        if (!_labelLayout || !_labelLayout.LabelLayoutDataSource)
         {
-            return recordToFields;
+            return null;
         }
 
-        // The token grammar of the standard translator
-        str fieldRegexString = @'\$(?:(?<record>[a-zA-Z0-9_]+?)\.)?(?<field>[a-zA-Z0-9_]+?)(?<methodIndicator>\(\))?(?:\[(?<lineIndex>[0-9]{1,3})\])?(?::(?<format>.*?))?\$';
+        select firstonly DataSourceQuery from layoutDataSource
+            where layoutDataSource.LabelLayoutDataSourceId == _labelLayout.LabelLayoutDataSource;
 
-        System.Text.RegularExpressions.Regex regex = new System.Text.RegularExpressions.Regex(fieldRegexString);
-        System.Text.RegularExpressions.MatchCollection matches = regex.Matches(_zpl);
-        System.Collections.IEnumerator enumerator = matches.GetEnumerator();
-
-        while (enumerator.MoveNext())
+        if (layoutDataSource.DataSourceQuery == conNull())
         {
-            System.Text.RegularExpressions.Match match = enumerator.Current;
+            return null;
+        }
+
+        try
+        {
+            return new Query(layoutDataSource.DataSourceQuery);
+        }
+        catch
+        {
+            // A query that cannot be unpacked previews like a layout without a data source
+            return null;
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>printRecordBindings</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the record names the standard print path binds for a layout and the table behind each,
+    /// so the preview resolves exactly the tokens printing resolves. Document routing layouts bind
+    /// the license plate label unqualified and the routing line; label layouts with a data source bind
+    /// each enabled data source by name; label layouts without one bind the label by layout type.
+    /// </summary>
+    /// <param name = "_layoutRecord">A <c>WHSLabelLayout</c> or <c>WHSDocumentRoutingLayout</c> record.</param>
+    /// <param name = "_seedTableId">The seed table, bound unqualified for layout types without a fixed table.</param>
+    /// <param name = "_dataSourceQuery">The layout's data source query, or null when it has none.</param>
+    /// <returns>A map from record name to table id; 0 marks a parameter map without a table.</returns>
+    public static Map printRecordBindings(Common _layoutRecord, TableId _seedTableId, Query _dataSourceQuery)
+    {
+        Map bindings = new Map(Types::String, Types::Integer);
+
+        if (_layoutRecord.TableId == tableNum(WHSDocumentRoutingLayout))
+        {
+            // The document routing line path binds the label unqualified and the routing line
+            bindings.insert('', tableNum(WHSLicensePlateLabel));
+            bindings.insert(RoutingLineName, tableNum(WHSDocumentRoutingLine));
+            return bindings;
+        }
+
+        WHSLabelLayout labelLayout = _layoutRecord as WHSLabelLayout;
+
+        if (_dataSourceQuery)
+        {
+            // Data source rows are bound under their data source names
+            int dsCount = _dataSourceQuery.dataSourceCount();
+
+            for (int i = 1; i <= dsCount; ++i)
+            {
+                QueryBuildDataSource qbds = _dataSourceQuery.dataSourceNo(i);
+                if (qbds && qbds.enabled())
+                {
+                    bindings.insert(qbds.name(), qbds.table());
+                }
+            }
+        }
+        else
+        {
+            // Without a data source each layout type binds its own records
+            switch (labelLayout.LayoutType)
+            {
+                case WHSLabelLayoutType::ContainerLabel:
+                    bindings.insert(tableStr(WHSContainerTable), tableNum(WHSContainerTable));
+                    bindings.insert(tableStr(WHSShipmentTable), tableNum(WHSShipmentTable));
+                    break;
+
+                case WHSLabelLayoutType::LicensePlateLabel:
+                    bindings.insert('', tableNum(WHSLicensePlateLabel));
+                    break;
+
+                default:
+                    bindings.insert('', _seedTableId);
+                    break;
+            }
+        }
+
+        // Each print command generator adds its own context
+        switch (labelLayout.LayoutType)
+        {
+            case WHSLabelLayoutType::LicensePlateLabel:
+                bindings.insert(RoutingLineName, tableNum(WHSDocumentRoutingLabelLayoutLine));
+                break;
+
+            case WHSLabelLayoutType::CustomLabel:
+                bindings.insert(CustomLabelParametersName, 0);
+                break;
+        }
+
+        return bindings;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>firstDataSourceRow</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs a layout's data source query for the row the print path would bind: the seed record's row
+    /// when the first data source is the seed table, otherwise, when no record was chosen, the first
+    /// row of the query.
+    /// </summary>
+    /// <param name = "_query">The layout's data source query.</param>
+    /// <param name = "_seedRecord">The seed record; may be empty.</param>
+    /// <param name = "_chosenRecId">The record id chosen by the user, or 0.</param>
+    /// <returns>A query run positioned on the row, or null when the query returns no row.</returns>
+    private static QueryRun firstDataSourceRow(Query _query, Common _seedRecord, RecId _chosenRecId)
+    {
+        QueryRun queryRun;
+
+        try
+        {
+            // Scope the query to the seed record as printing scopes it to the printed label
+            if (_seedRecord.RecId && _query.dataSourceCount() > 0 && _query.dataSourceNo(1).table() == _seedRecord.TableId)
+            {
+                Query scoped = new Query(_query.pack());
+                AAXWHSLabelPreviewController::addSeedRecIdRange(scoped, _seedRecord.RecId);
+
+                queryRun = new QueryRun(scoped);
+                if (queryRun.next())
+                {
+                    return queryRun;
+                }
+            }
+
+            // Without a chosen record the first row of the query drives the preview
+            if (!_chosenRecId)
+            {
+                queryRun = new QueryRun(_query);
+                if (queryRun.next())
+                {
+                    return queryRun;
+                }
+            }
+        }
+        catch
+        {
+            // A query that cannot run previews with sample data
+        }
+
+        return null;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applySampleValues</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Replaces the tokens that printing would fill but the preview has no live record for with sample
+    /// values: tokens of a record name the print path binds that has no live binding, for a field or
+    /// display method that exists on its table. Tokens of names the print path does not bind, and of
+    /// fields the table lacks, are left as they are, because printing leaves them unresolved too.
+    /// </summary>
+    /// <param name = "_zpl">The source ZPL.</param>
+    /// <param name = "_printBindings">The record names the print path binds, mapped to their tables.</param>
+    /// <param name = "_liveNames">The record names bound to a live record in the preview.</param>
+    /// <returns>The ZPL with the sample values filled in.</returns>
+    public static str applySampleValues(str _zpl, Map _printBindings, Set _liveNames)
+    {
+        if (!_zpl || !_printBindings)
+        {
+            return _zpl;
+        }
+
+        System.Text.RegularExpressions.Regex           regex   = new System.Text.RegularExpressions.Regex(TokenRegexString);
+        System.Text.RegularExpressions.MatchCollection matches = regex.Matches(_zpl);
+        System.Collections.IEnumerator                 matchEnum = matches.GetEnumerator();
+        str                                            result;
+        int                                            nextIndex;
+
+        while (matchEnum.MoveNext())
+        {
+            System.Text.RegularExpressions.Match match = matchEnum.Current;
 
             System.Text.RegularExpressions.Group recordGroup = match.Groups.get_Item('record');
             System.Text.RegularExpressions.Group fieldGroup  = match.Groups.get_Item('field');
             System.Text.RegularExpressions.Group methodGroup = match.Groups.get_Item('methodIndicator');
 
-            if (!fieldGroup.Success)
-            {
-                // Nothing to substitute
-                continue;
-            }
-
-            // Skip method tokens
-            if (methodGroup.Success)
-            {
-                continue;
-            }
-
             str recordName = recordGroup.Success ? recordGroup.Value : '';
-            str fieldName  = fieldGroup.Value;
+            str sample     = AAXWHSLabelPreviewController::sampleValueForToken(
+                recordName, fieldGroup.Value, methodGroup.Success, _printBindings, _liveNames);
 
-            Set fieldSet;
-            if (recordToFields.exists(recordName))
-            {
-                fieldSet = recordToFields.lookup(recordName);
-            }
-            else
-            {
-                fieldSet = new Set(Types::String);
-                recordToFields.insert(recordName, fieldSet);
-            }
-
-            fieldSet.add(fieldName);
+            // Copy the text before the token, then the sample value or the token itself
+            result   += subStr(_zpl, nextIndex + 1, match.Index - nextIndex);
+            result   += sample != '' ? sample : match.Value;
+            nextIndex = match.Index + match.Length;
         }
 
-        return recordToFields;
+        return result + subStr(_zpl, nextIndex + 1, strLen(_zpl) - nextIndex);
     }
 
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>seedRecordNamesForTable</Name>
+				<Name>sampleValueForToken</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Returns the record names under which the seed record must be bound so its data flows into
-    /// record-qualified tokens: the table name plus any data source alias of the form table_n
-    /// that the ZPL references.
+    /// Gets the sample value for one token, or an empty string when the token must stay as it is.
     /// </summary>
-    /// <param name = "_zpl">The source ZPL to scan.</param>
-    /// <param name = "_seedTableName">The name of the seed table.</param>
-    /// <returns>A set of record names to bind the seed record under.</returns>
-    private static Set seedRecordNamesForTable(str _zpl, TableName _seedTableName)
+    /// <param name = "_recordName">The token record name; empty for an unqualified token.</param>
+    /// <param name = "_fieldName">The token field or display method name.</param>
+    /// <param name = "_isMethod">True for a display method token.</param>
+    /// <param name = "_printBindings">The record names the print path binds, mapped to their tables.</param>
+    /// <param name = "_liveNames">The record names bound to a live record in the preview.</param>
+    /// <returns>The sample value, or an empty string.</returns>
+    private static str sampleValueForToken(
+        str     _recordName,
+        str     _fieldName,
+        boolean _isMethod,
+        Map     _printBindings,
+        Set     _liveNames)
     {
-        Set names = new Set(Types::String);
-
-        if (!_seedTableName)
+        // A live record fills its own tokens, and printing leaves unbound names unresolved
+        if (_liveNames.in(_recordName) || !_printBindings.exists(_recordName))
         {
-            return names;
+            return '';
         }
 
-        // Qualified tokens bind under the table name
-        names.add(_seedTableName);
+        TableId tableId = _printBindings.lookup(_recordName);
 
-        str             aliasPrefixLower = strLwr(_seedTableName) + '_';
-        int             prefixLen        = strLen(aliasPrefixLower);
-        Map             recordToFields   = AAXWHSLabelPreviewController::scanRecordTokens(_zpl);
-        MapEnumerator   tokenEnum        = recordToFields.getEnumerator();
-
-        while (tokenEnum.moveNext())
+        // A parameter map has no table to check, so any token may carry a value
+        if (!tableId)
         {
-            str tokenName = tokenEnum.currentKey();
-
-            // Data source aliases take the form table_n
-            if (tokenName != '' && strLwr(subStr(tokenName, 1, prefixLen)) == aliasPrefixLower)
-            {
-                str suffix = subStr(tokenName, prefixLen + 1, strLen(tokenName) - prefixLen);
-                if (suffix != '' && strKeep(suffix, '0123456789') == suffix)
-                {
-                    names.add(tokenName);
-                }
-            }
+            return AAXWHSLabelPreviewSampleData::sampleValueForField('', _fieldName);
         }
 
-        return names;
+        if (_isMethod)
+        {
+            return new SysDictTable(tableId).isMethodActual(_fieldName)
+                ? AAXWHSLabelPreviewSampleData::sampleValueForField('', _fieldName)
+                : '';
+        }
+
+        // The translator fills only visible, non-system fields
+        FieldId fieldId = fieldName2Id(tableId, _fieldName);
+        if (!fieldId)
+        {
+            return '';
+        }
+
+        DictField dictField = new DictField(tableId, fieldId);
+        if (!dictField || dictField.isSystem() || !dictField.visible())
+        {
+            return '';
+        }
+
+        return AAXWHSLabelPreviewSampleData::sampleValueForField(tableId2Name(tableId), _fieldName);
     }
 
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>attachQualifiedSampleMaps</Name>
+				<Name>unresolvedTokens</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Attaches a named sample map to the translator for every record name in the ZPL tokens that has
-    /// no live binding, so record-qualified tokens resolve when their table has no live record.
-    /// Live-bound names and the empty record name are skipped so sample data never shadows live data.
+    /// Lists the distinct tokens left in a translated ZPL, in order of first appearance.
     /// </summary>
-    /// <param name = "_translator">The translator under construction.</param>
-    /// <param name = "_zpl">The source ZPL to scan.</param>
-    /// <param name = "_boundRecordNames">The record names that already have a live binding.</param>
-    /// <returns>The same translator instance.</returns>
-    public static WhsDocumentRoutingTranslator attachQualifiedSampleMaps(
-        WhsDocumentRoutingTranslator _translator,
-        str                          _zpl,
-        Set                          _boundRecordNames)
+    /// <param name = "_zpl">The translated ZPL.</param>
+    /// <returns>A <c>List</c> of <c>Types::String</c> token texts.</returns>
+    public static List unresolvedTokens(str _zpl)
     {
-        Map             recordToFields = AAXWHSLabelPreviewController::scanRecordTokens(_zpl);
-        MapEnumerator   me             = recordToFields.getEnumerator();
+        List tokens = new List(Types::String);
+        Set  seen   = new Set(Types::String);
 
-        while (me.moveNext())
+        if (!_zpl)
         {
-            str recordName = me.currentKey();
+            return tokens;
+        }
 
-            // Unqualified tokens are served by the sample parameter map and the seed record
-            if (!recordName)
+        System.Text.RegularExpressions.Regex           regex     = new System.Text.RegularExpressions.Regex(TokenRegexString);
+        System.Text.RegularExpressions.MatchCollection matches   = regex.Matches(_zpl);
+        System.Collections.IEnumerator                 matchEnum = matches.GetEnumerator();
+
+        while (matchEnum.MoveNext())
+        {
+            System.Text.RegularExpressions.Match match = matchEnum.Current;
+            str token = match.Value;
+
+            if (!seen.in(token))
             {
-                continue;
-            }
-
-            // Never shadow a live record bound under the same name
-            if (_boundRecordNames && _boundRecordNames.in(recordName))
-            {
-                continue;
-            }
-
-            Set fieldSet  = me.currentValue();
-            Map sampleMap = AAXWHSLabelPreviewSampleData::sampleMapForRecordTokens(recordName, fieldSet);
-
-            if (sampleMap)
-            {
-                _translator = _translator.withParameterMap(sampleMap, recordName);
+                seen.add(token);
+                tokens.addEnd(token);
             }
         }
 
-        return _translator;
+        return tokens;
     }
 
 ]]></Source>

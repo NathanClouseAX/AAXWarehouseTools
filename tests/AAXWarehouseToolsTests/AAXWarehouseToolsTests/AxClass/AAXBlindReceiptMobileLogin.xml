@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptMobileLogin</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Logs a worker in on the simulated mobile device and opens any menu item, including menu items
+/// whose flow the ATL menu driver has no method for.
+/// </summary>
+public final class AAXBlindReceiptMobileLogin extends AtlWhsWorkExecuteLogin
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>openMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Logs a worker in and opens a menu item of the worker's menu.
+    /// </summary>
+    /// <param name = "_userId">The mobile device user.</param>
+    /// <param name = "_menuItemName">The menu item to open.</param>
+    /// <returns>The first screen of the menu item.</returns>
+    public static container openMenuItem(WHSUserId _userId, WHSMenuItemName _menuItemName)
+    {
+        AAXBlindReceiptMobileLogin login = new AAXBlindReceiptMobileLogin();
+
+        login.setUserId(_userId);
+        login.setPassword('1');
+        login.clickOk();
+
+        return login.navigate(_menuItemName);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>navigate</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Presses a menu item on the menu, as the ATL menu driver does.
+    /// </summary>
+    /// <param name = "_menuItemName">The menu item to open.</param>
+    /// <returns>The first screen of the menu item.</returns>
+    private container navigate(WHSMenuItemName _menuItemName)
+    {
+        this.setNextFormState();
+
+        WHSRFPassthrough fieldValues = this.getStateValues(formStateContainer);
+
+        clickedButtonName = _menuItemName;
+        this.setNextForm(fieldValues);
+
+        return formStateContainer;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>
