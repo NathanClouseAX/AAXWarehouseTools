@@ -90,6 +90,15 @@ public final class AAXWHSItemIdentityMobilePickingTest extends AAXWHSItemIdentit
             .reserve()
             .execute();
 
+        // Newer versions can stop a new order ("Do not process", for example under a call center hold), which
+        // blocks its release to the warehouse. The tests are about the picking screens, not order holds.
+        SalesTable salesTable = SalesTable::find(salesOrder.parmSalesId(), true);
+        if (salesTable.MCROrderStopped)
+        {
+            salesTable.MCROrderStopped = NoYes::No;
+            salesTable.doUpdate();
+        }
+
         salesOrder.releaseToWarehouse();
 
         ttscommit;

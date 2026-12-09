@@ -230,6 +230,112 @@ public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdent
 ]]></Source>
 			</Method>
 			<Method>
+				<Name>lineLookup_VariantLine_IsFoundForReceiving</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// The standard line lookup that purchase order line receiving runs when a line number is entered
+    /// (<c>WHSRFControlData.getLineNumByItem</c>, with the item search result the flow uses) finds the variant
+    /// line. When it doesn't, the flow refuses the line with "Product cannot be received", so a failure here
+    /// names the line, its inventory transactions and the search result that made the lookup miss.
+    /// </summary>
+    [SysTestMethod]
+    public void lineLookup_VariantLine_IsFoundForReceiving()
+    {
+        // Given
+        InventTable            inventTable = this.variantItem();
+        AtlEntityPurchaseOrder purchOrder  = this.purchaseOrder(
+            inventTable,
+            [data.products().sizes().findOrCreate(SizeLarge), data.products().colors().findOrCreate(ColorBlack)]);
+        PurchLine purchLine = this.firstLine(purchOrder);
+
+        // When: as WHSRFControlData does for a line number entered on the device
+        InventInventItemSearchResult searchResult = InventInventItemSearch::construct().search(purchLine.ItemId);
+        InventDim                    searchDim;
+
+        if (searchResult && searchResult.parmItemId() == purchLine.ItemId)
+        {
+            searchDim = InventDim::find(searchResult.parmInventDimId());
+        }
+
+        // The control data reads the mode and the warehouse from the session's passthrough, as on the device
+        WHSRFPassthrough pass = new WHSRFPassthrough(Types::String, Types::String);
+        pass.parmInventLocationId(purchLine.inventDim().InventLocationId);
+        WHSRFControlData controlData = new WHSRFControlData();
+        controlData.parmMode(WHSWorkExecuteMode::PurchaseOrderLineReceiving);
+        controlData.parmPass(pass);
+
+        TradeLineNumber found = controlData.getLineNumByItem(purchLine.PurchId, purchLine.ItemId, searchDim);
+
+        // Then
+        this.assertEquals(purchLine.LineNumber, found, this.lineLookupReport(purchLine, searchResult, searchDim));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>lineLookupReport</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Describes what the standard line lookup worked with: the order line and its header state, the item
+    /// search result, and the line's inventory transactions.
+    /// </summary>
+    /// <param name = "_purchLine">The order line.</param>
+    /// <param name = "_searchResult">The item search result, or null.</param>
+    /// <param name = "_searchDim">The dimensions taken from the search result.</param>
+    /// <returns>The description.</returns>
+    private str lineLookupReport(PurchLine _purchLine, InventInventItemSearchResult _searchResult, InventDim _searchDim)
+    {
+        PurchTable purchTable = _purchLine.purchTable();
+        InventDim  lineDim    = _purchLine.inventDim();
+        str        report     = strFmt('Line %1 of %2 (order status %3, approval %4; line status %5, deleted %6, remaining %7), line dims [%8].',
+            _purchLine.LineNumber, _purchLine.PurchId, purchTable.PurchStatus, purchTable.DocumentState,
+            _purchLine.PurchStatus, _purchLine.IsDeleted, _purchLine.RemainInventPhysical, this.dimText(lineDim));
+
+        report += _searchResult
+            ? strFmt(' Item search found item %1 with dims [%2].', _searchResult.parmItemId(), this.dimText(_searchDim))
+            : ' Item search found nothing.';
+
+        InventTransOrigin origin = InventTransOrigin::findByInventTransId(_purchLine.InventTransId);
+        InventTrans       inventTrans;
+        int               transCount;
+
+        while select inventTrans
+            where inventTrans.InventTransOrigin == origin.RecId
+        {
+            transCount++;
+            report += strFmt(' Trans %1: receipt %2, issue %3, qty %4, dims [%5].',
+                transCount, inventTrans.StatusReceipt, inventTrans.StatusIssue, inventTrans.Qty, this.dimText(inventTrans.inventDim()));
+        }
+
+        if (!transCount)
+        {
+            report += ' The line has no inventory transactions.';
+        }
+
+        return report;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dimText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists the dimensions that matter to the line lookup.
+    /// </summary>
+    /// <param name = "_inventDim">The dimensions.</param>
+    /// <returns>The dimensions as text.</returns>
+    private str dimText(InventDim _inventDim)
+    {
+        return strFmt('id %1, size %2, color %3, style %4, config %5, site %6, warehouse %7, status %8, location %9',
+            _inventDim.inventDimId, _inventDim.InventSizeId, _inventDim.InventColorId, _inventDim.InventStyleId,
+            _inventDim.configId, _inventDim.InventSiteId, _inventDim.InventLocationId, _inventDim.InventStatusId,
+            _inventDim.wMSLocationId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
 				<Name>lineReceiving_VendorWithoutNumber_ShowsVariantName</Name>
 				<Source><![CDATA[
     /// <summary>
