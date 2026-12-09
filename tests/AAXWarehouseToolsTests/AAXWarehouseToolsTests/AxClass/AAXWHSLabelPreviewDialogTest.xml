@@ -6,8 +6,9 @@
 /// <summary>
 /// Tests of the <c>AAXWHSLabelPreviewDialog</c> form, opened on a preview context as the controller
 /// opens it: the pager and its buttons, per-page rotation, the size override controls, refresh,
-/// preview of edits, and save.
+/// preview of edits, and save. It opens the form, so the remote runner, which runs in batch, skips it.
 /// </summary>
+[AAXXppTestRunNeedsClient]
 public final class AAXWHSLabelPreviewDialogTest extends SysTestCase
 {
     private const str TokenZpl = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^XZ';

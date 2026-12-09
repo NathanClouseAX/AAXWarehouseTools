@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunNeedsClientAttribute</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Marks a test class that needs an interactive client session, for example because it opens a form. The remote
+/// runner (pipeline/scripts/Invoke-XppSysTestsRemote.ps1) runs tests in a batch job, where forms can't run, so it
+/// reports such a class as skipped instead of running it. SysTestConsole and the Test Explorer run it as usual.
+/// </summary>
+public final class AAXXppTestRunNeedsClientAttribute extends SysAttribute
+{
+}
+]]></Declaration>
+		<Methods />
+	</SourceCode>
+</AxClass>

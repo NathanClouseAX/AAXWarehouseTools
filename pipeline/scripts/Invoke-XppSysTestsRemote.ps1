@@ -96,6 +96,15 @@ if ($TestClass) {
     $selected = @($discovered | Where-Object { $name = $_; $TestClass | Where-Object { $name -like $_ } })
     if ($selected.Count -eq 0) { throw "No discovered test class matched: $($TestClass -join ', ')" }
 }
+# Classes marked [AAXXppTestRunNeedsClient] open forms, which a batch job can't: report them as skipped
+$needsClient = @($selected | Where-Object {
+    $name = $_
+    $file = $classDirs | ForEach-Object { Join-Path $_ "$name.xml" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $file -and (Get-Content -LiteralPath $file -Raw) -match '\[\s*AAXXppTestRunNeedsClient\s*[\],(]'
+})
+$selected = @($selected | Where-Object { $_ -notin $needsClient })
+if ($needsClient) { Write-Host "Skipped, they need an interactive client session (they open forms): $($needsClient -join ', ')" }
+if ($selected.Count -eq 0) { throw "Every selected class needs an interactive client session, so there is nothing to run here." }
 Write-Host "Running $($selected.Count) X++ test class(es) in $BaseUrl"
 
 # --- Token (client credentials for the F&O URL), renewed before it expires ------------------------------------------
@@ -328,6 +337,11 @@ if (-not (Get-Field $start 'Success') -or -not $runId) {
     }
 }
 $sw.Stop()
+
+foreach ($c in $needsClient) {
+    $results.Add([pscustomobject]@{ Class = $c; Method = '(class)'; Status = 'Skipped'; Seconds = 0;
+        Message = 'Needs an interactive client session (it opens forms); run it with SysTestConsole or the Test Explorer.'; Infolog = '' })
+}
 
 # --- JUnit ---------------------------------------------------------------------------------------------------------
 function Esc([string] $s) { return [System.Security.SecurityElement]::Escape(($s -replace '[\x00-\x08\x0B\x0C\x0E-\x1F]', '')) }

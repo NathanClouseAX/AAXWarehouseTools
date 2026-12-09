@@ -485,13 +485,15 @@ public final class AAXWHSLabelTestHelper
 				<Name>createWork</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Creates an open purchase Work header.
+    /// Creates an open purchase Work header with one open pick line. Newer platform versions report a header
+    /// that is open with no open lines, so the Work has a line, as real Work always does.
     /// </summary>
     /// <param name = "_workId">The Work id; a new id when empty.</param>
     /// <returns>The Work record.</returns>
     public static WHSWorkTable createWork(WHSWorkId _workId = '')
     {
         WHSWorkTable workTable;
+        WHSWorkLine  workLine;
 
         workTable.WorkId           = _workId ? _workId : AAXWHSLabelTestHelper::uniqueId('AAXW');
         workTable.WorkTransType    = WHSWorkTransType::Purch;
@@ -499,6 +501,13 @@ public final class AAXWHSLabelTestHelper
         workTable.InventLocationId = AAXWHSLabelTestHelper::TestWarehouse;
         workTable.InventSiteId     = AAXWHSLabelTestHelper::TestSite;
         workTable.insert();
+
+        // Only the line's identity and status matter here; its own insert logic needs a full work setup
+        workLine.WorkId     = workTable.WorkId;
+        workLine.LineNum    = 1;
+        workLine.WorkType   = WHSWorkType::Pick;
+        workLine.WorkStatus = WHSWorkStatus::Open;
+        workLine.doInsert();
 
         return workTable;
     }

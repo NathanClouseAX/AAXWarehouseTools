@@ -226,6 +226,11 @@
       <Name>AAXXppTestRunListener</Name>
       <Link>Classes\AAXXppTestRunListener</Link>
     </Content>
+    <Content Include="AxClass\AAXXppTestRunNeedsClientAttribute">
+      <SubType>Content</SubType>
+      <Name>AAXXppTestRunNeedsClientAttribute</Name>
+      <Link>Classes\AAXXppTestRunNeedsClientAttribute</Link>
+    </Content>
     <Content Include="AxClass\AAXXppTestRunProgress">
       <SubType>Content</SubType>
       <Name>AAXXppTestRunProgress</Name>
