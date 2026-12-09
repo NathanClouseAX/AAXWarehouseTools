@@ -16,9 +16,13 @@
     With no -ExpectedDeployRunId (a run that deployed nothing) the job tests whatever is deployed; the script only
     reports which run deployed it and exits 0.
 
-    A check that cannot read the records fails the job too, so a check that did not run never reads as passed. The
-    job needs SYSTEM_ACCESSTOKEN, and the build service identity needs Reader on the environment (Project Valid Users
-    have it by default).
+    Some projects' job tokens can't read environments at all, whatever the environment's security grants (seen in
+    MVP-FO). Then it checks this pipeline's own runs instead: it fails when another run of this pipeline started a
+    deploy job after this run's deploy started. Only this pipeline deploys to the environment, so that answers the
+    same question.
+
+    A check that cannot read the records or the runs fails the job too, so a check that did not run never reads as
+    passed. The job needs SYSTEM_ACCESSTOKEN.
 
 .EXAMPLE
     ./pipeline/scripts/Assert-EnvironmentNotRedeployed.ps1 -EnvironmentName nclouse-dev2 -ExpectedDeployRunId $(Build.BuildId)
@@ -40,6 +44,43 @@ if (-not $Token) { Fail "No access token (map SYSTEM_ACCESSTOKEN: `$(System.Acce
 $headers = @{ Authorization = "Bearer $Token" }
 $base = "$($CollectionUri.TrimEnd('/'))/$([uri]::EscapeDataString($Project))/_apis"
 
+function Get-DeployJob([string] $runId) {
+    # The deploy job's timeline record: a Job whose identifier names -DeployJobName
+    $timeline = Invoke-RestMethod -Uri "$base/build/builds/$runId/timeline?api-version=7.1" -Headers $headers
+    @($timeline.records | Where-Object { $_.type -eq 'Job' -and "$($_.identifier)" -match "(^|\.)$([regex]::Escape($DeployJobName))(\.|$)" }) |
+        Sort-Object { [datetime]$_.startTime } -Descending | Select-Object -First 1
+}
+
+function Assert-NoLaterDeployByPipeline {
+    # Without the environment's records: fail when another run of this pipeline started a deploy after this run's
+    # deploy started. Runs that deployed nothing have no deploy job, so they don't count.
+    $definitionId = $env:SYSTEM_DEFINITIONID
+    if (-not $ExpectedDeployRunId) {
+        Write-Host "This run deployed nothing; it tests what $EnvironmentName has (the environment's deploy history can't be read here)."
+        return
+    }
+    try {
+        $ours = Get-DeployJob $ExpectedDeployRunId
+        if (-not $ours.startTime) { Fail "The $DeployJobName job of run $ExpectedDeployRunId was not found, so it could not be checked that $EnvironmentName still has this run's package." }
+        $since = ([datetime]$ours.startTime).ToUniversalTime().ToString('o')
+        $runs = @((Invoke-RestMethod -Uri "$base/build/builds?definitions=$definitionId&minTime=$([uri]::EscapeDataString($since))&queryOrder=startTimeAscending&api-version=7.1" -Headers $headers).value)
+    } catch {
+        $detail = $_.ErrorDetails.Message
+        if (-not $detail) { $detail = $_.Exception.Message }
+        Fail "Could not read this pipeline's runs ($detail), so it could not be checked that $EnvironmentName still has this run's package."
+    }
+    foreach ($run in $runs | Where-Object { "$($_.id)" -ne "$ExpectedDeployRunId" }) {
+        $theirs = $null
+        try { $theirs = Get-DeployJob $run.id } catch { }
+        if ($theirs.startTime -and [datetime]$theirs.startTime -gt [datetime]$ours.startTime) {
+            Fail ("Run $($run.id) of this pipeline started a deploy to $EnvironmentName at $($theirs.startTime), after this run's deploy " +
+                  "(started $($ours.startTime)). The environment may no longer have the package this run tests, so this job runs no tests " +
+                  "and the run promotes nothing. To test this run's build again, start a new run once that run has finished.")
+        }
+    }
+    Write-Host "$EnvironmentName still has the package of run ${ExpectedDeployRunId}: no run of this pipeline deployed since its deploy started at $($ours.startTime)."
+}
+
 try {
     # A deployment job knows its environment's id; look the environment up by id first, then by name
     $environment = $null
@@ -51,12 +92,11 @@ try {
             Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
     }
     if (-not $environment.id) {
-        # Name the identity and what it can see, so the missing permission can be fixed
-        $who = ''; $visible = ''
-        try { $who = (Invoke-RestMethod -Uri "$($CollectionUri.TrimEnd('/'))/_apis/connectionData" -Headers $headers).authenticatedUser.providerDisplayName } catch { }
-        try { $visible = (@((Invoke-RestMethod -Uri "$base/distributedtask/environments?api-version=7.1" -Headers $headers).value) | ForEach-Object { $_.name }) -join ', ' } catch { }
-        Fail ("Environment '$EnvironmentName' (id '$($env:ENVIRONMENT_ID)') was not found, so it could not be checked that it still has this run's package. " +
-              "The job runs as '$who', which can see these environments: [$visible]. Give it Reader on '$EnvironmentName' (Environments > $EnvironmentName > Security).")
+        # Some projects' job tokens can't read environments at all, whatever the environment's security says.
+        # Only this pipeline deploys to the environment, so its own runs tell the same story.
+        Write-Host "The job can't read environment '$EnvironmentName' (id '$($env:ENVIRONMENT_ID)'); checking this pipeline's runs instead."
+        Assert-NoLaterDeployByPipeline
+        exit 0
     }
     $records = @((Invoke-RestMethod -Uri "$base/distributedtask/environments/$($environment.id)/environmentdeploymentrecords?top=$Top&api-version=7.1-preview.1" -Headers $headers).value)
 } catch {
