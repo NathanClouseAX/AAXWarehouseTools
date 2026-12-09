@@ -336,7 +336,8 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 
         while (recIdEnumerator.moveNext())
         {
-            RecId stagingRecId = recIdEnumerator.current();
+            RecId stagingRecId     = recIdEnumerator.current();
+            int   startInfologLine = infologLine();
 
             // Each row runs in its own try/catch so a failure only updates that row
             try
@@ -345,7 +346,7 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
             }
             catch
             {
-                this.markRowError(stagingRecId, _maxRetries, AAXWHSLabelCaptureRenderService::lastErrorText());
+                this.markRowError(stagingRecId, _maxRetries, AAXWHSLabelCaptureRenderService::firstErrorTextSince(startInfologLine));
             }
         }
     }
@@ -657,15 +658,37 @@ public class AAXWHSLabelCaptureRenderService extends SysOperationServiceBase
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>lastErrorText</Name>
+				<Name>firstErrorTextSince</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Gets the most recent Infolog error text for storing on a failed row.
+    /// Gets the first Infolog error logged since a line, the one that stopped the row, for storing on a
+    /// failed row. Later messages, such as validations standard code logs while the failure unwinds, are
+    /// left out.
     /// </summary>
+    /// <param name = "_startInfologLine">The Infolog line count before the row was processed.</param>
     /// <returns>The error text, or a generic message when none is available.</returns>
-    private static str lastErrorText()
+    private static str firstErrorTextSince(int _startInfologLine)
     {
-        str text = infolog.text();
+        str text;
+
+        if (infologLine() > _startInfologLine)
+        {
+            SysInfologEnumerator messages = SysInfologEnumerator::newData(infolog.copy(_startInfologLine + 1, infologLine()));
+
+            while (!text && messages.moveNext())
+            {
+                if (messages.currentException() == Exception::Error)
+                {
+                    text = messages.currentMessage();
+                }
+            }
+
+            // Without an error line, fall back to the last message logged
+            if (!text)
+            {
+                text = infolog.text();
+            }
+        }
 
         if (!text)
         {

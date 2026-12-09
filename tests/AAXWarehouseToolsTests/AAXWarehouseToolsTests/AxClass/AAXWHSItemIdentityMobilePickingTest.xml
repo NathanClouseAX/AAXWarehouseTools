@@ -50,6 +50,9 @@ public final class AAXWHSItemIdentityMobilePickingTest extends AAXWHSItemIdentit
 
         sales.salesOrders().ensureCanCreate();
         sales.salesOrders().ensureCanReleaseToWarehouse(warehouse);
+
+        // Sales order pricing needs a pricing tree where unified pricing management is on
+        this.ensureUnifiedPricingTree();
         whs.waveTemplates().default(warehouse);
 
         ttscommit;

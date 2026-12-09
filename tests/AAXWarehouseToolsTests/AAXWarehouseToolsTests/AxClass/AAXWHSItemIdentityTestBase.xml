@@ -354,8 +354,105 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
         this.addVariant(inventTable, SizeSmall, ColorRed);
         this.addVariant(inventTable, SizeLarge, ColorBlack);
         this.addVariant(inventTable, SizeLarge, ColorRed);
+        this.clearLifecycleStates(inventTable.ItemId);
 
         return InventTable::find(inventTable.ItemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>clearLifecycleStates</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Clears the product lifecycle state of a test item and its variants. Environments can give new products
+    /// and variants a default lifecycle state whose rules block processes such as receiving; the test's own
+    /// item must not depend on that.
+    /// </summary>
+    /// <param name = "_itemId">The test item.</param>
+    protected void clearLifecycleStates(ItemId _itemId)
+    {
+        InventTable          inventTable;
+        InventDimCombination combination;
+
+        // Only the field changes; the tables' update logic isn't what the tests are about
+        inventTable.skipDataMethods(true);
+        combination.skipDataMethods(true);
+
+        ttsbegin;
+
+        update_recordset inventTable
+            setting ProductLifecycleStateId = ''
+            where inventTable.ItemId == _itemId
+               && inventTable.ProductLifecycleStateId != '';
+
+        update_recordset combination
+            setting ProductLifecycleStateId = ''
+            where combination.ItemId == _itemId
+               && combination.ProductLifecycleStateId != '';
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>ensureUnifiedPricingTree</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Makes sure the current company has an enabled single pricing tree. Where unified pricing management is
+    /// turned on, sales order pricing stops without one ("Cannot find enabled pricing tree"), and the test
+    /// company has none. Works by table name, so the test model needs no reference to the pricing module, and
+    /// does nothing where that table doesn't exist. The test's transaction rolls it back.
+    /// </summary>
+    protected void ensureUnifiedPricingTree()
+    {
+        TableId treeTableId = tableName2Id('GUPPricingTree');
+
+        if (!treeTableId)
+        {
+            return;
+        }
+
+        DictTable dictTable   = new DictTable(treeTableId);
+        FieldId   nameField   = fieldName2Id(treeTableId, 'Name');
+        FieldId   singleField = fieldName2Id(treeTableId, 'IsSingleTree');
+        FieldId   statusField = fieldName2Id(treeTableId, 'Status');
+        EnumId    statusEnum  = enumName2Id('GUPDisabledEnabled');
+
+        if (!nameField || !singleField || !statusField || !statusEnum)
+        {
+            return;
+        }
+
+        int     enabled = new DictEnum(statusEnum).symbol2Value('Enabled');
+        Common  tree    = dictTable.makeRecord();
+
+        ttsbegin;
+
+        // Only one single tree may exist; enable it if there is one, otherwise add one
+        tree.selectForUpdate(true);
+        select firstonly forupdate tree
+            where tree.(singleField) == NoYes::Yes;
+
+        if (tree.RecId)
+        {
+            if (tree.(statusField) != enabled)
+            {
+                tree.(statusField) = enabled;
+                tree.doUpdate();
+            }
+        }
+        else
+        {
+            tree.clear();
+            tree.(nameField)   = 'AAXTEST';
+            tree.(singleField) = NoYes::Yes;
+            tree.(statusField) = enabled;
+            tree.doInsert();
+        }
+
+        ttscommit;
     }
 
 ]]></Source>
