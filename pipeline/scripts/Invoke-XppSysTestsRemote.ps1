@@ -45,7 +45,9 @@
     Class name patterns (wildcards allowed, separated by commas); blank runs the whole suite.
 
 .PARAMETER Company
-    The company a class with no data dependency runs in; blank means DAT, as SysTestConsole.
+    The company a class with no data dependency runs in; blank means DAT, as SysTestConsole. The test classes
+    declare [SysTestCaseDataDependency('USMF')], so they run in USMF, whose demo data has the setup their
+    transactions need; this only applies to a class without that attribute, such as the negative control.
 
 .EXAMPLE
     .\Invoke-XppSysTestsRemote.ps1 -BaseUrl https://contoso-dev.operations.dynamics.com -TestClass 'AAXBlindReceipt*'

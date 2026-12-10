@@ -13,6 +13,7 @@
     SysTestCaseAutomaticNumberSequences,
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSItemIdentitySetupTest extends AAXWHSItemIdentityTestBase
 {
     private const AAXWHSItemIdentityProfileId ProfileId  = 'AAXIDSETUP';

@@ -12,6 +12,7 @@
     SysTestCaseAutomaticNumberSequences,
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelCaptureMobileFlowTest extends AtlWHSTestCase
 {
     private const str  TokenZpl    = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^FO20,60^A0N,30,30^FD$WorkId$^FS^XZ';

@@ -12,6 +12,7 @@
     SysTestCaseAutomaticNumberSequences,
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXBlindReceiptBillToTest extends AAXBlindReceiptTestBase
 {
     private VendAccount vendAccount;

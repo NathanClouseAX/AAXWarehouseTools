@@ -13,6 +13,7 @@
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS)),
     SysTestCaseConfigurationKeyDependency(configurationKeyStr(WHSCatchWeight), true)
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXBlindReceiptItemRuleCheckTest extends AAXBlindReceiptTestBase
 {
     private const ItemId ItemAlpha = 'AAXRULEALPHA';

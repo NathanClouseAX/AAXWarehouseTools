@@ -8,6 +8,7 @@
 /// reach the renderer, one image per label block, the parameter fallback for labels that declare no
 /// size, rotation, and how renderer failures surface. Pixel content is covered by the renderer's own tests.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelRenderServiceTest extends SysTestCase
 {
 }

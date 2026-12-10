@@ -119,6 +119,8 @@ img { max-width: 100%; }
 <li>The script polls <code>getXppTestRun</code> every 20 seconds and writes JUnit with the classname <code>Xpp.&lt;class&gt;</code>.</li>
 <li>The control runs first and must report one pass and two failures; otherwise the run fails, because a runner that reported everything as passed would make every class green.</li>
 </ol>
+<p><strong>Company.</strong> Every test class declares <code>[SysTestCaseDataDependency('USMF')]</code>, so it runs in <strong>USMF</strong>, both here and with SysTestConsole on a development VM. USMF's demo data has the setup the tests' transactions rely on (pricing, sales and purchase order setup, released products); the near-empty DAT company doesn't, and newer versions refuse some of those transactions there. Each test still creates its own records and rolls them back.</p>
+<p><strong>Forms.</strong> A class marked <code>[AAXXppTestRunNeedsClient]</code> opens forms, which a batch job can't. The script reports it as skipped; run it with SysTestConsole or the Test Explorer.</p>
 <p>No request waits on a test: a cloud front end drops a response after about four minutes. Only concrete <code>SysTestCase</code> classes named <code>AAX*</code> run, and no privilege grants the operations, so only a system administrator can call them.</p>
 <table>
 <thead>
@@ -317,7 +319,7 @@ img { max-width: 100%; }
 <h2 id="open-risks">Open risks</h2>
 <ul>
 <li><strong>Test modules on the UDE.</strong> The test package references Microsoft's test modules (<code>TestEssentials</code>, the <code>Atl*</code> acceptance test library, <code>DemoDataWellKnownValues</code> and others). The build packages contain them, so the build compiles; whether a UDE accepts a package that depends on them is only known from the first deploy.</li>
-<li><strong>Demo data.</strong> The tests run on the UDE's Contoso data; anything they assume beyond it fails there first.</li>
+<li><strong>Demo data.</strong> The tests run in the UDE's USMF company; setup they assume beyond its Contoso demo data fails there first, and changes people make to USMF on the UDE can affect them.</li>
 <li><strong>Run time.</strong> The whole suite runs in one job with a 330-minute limit, after a deploy of up to 4 hours.</li>
 </ul>
 

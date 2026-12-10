@@ -11,6 +11,7 @@
     SysTestCaseAutomaticNumberSequences,
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTestBase
 {
     private const AAXBlindReceiptProfileId ProfileId = 'AAXPERLINE';

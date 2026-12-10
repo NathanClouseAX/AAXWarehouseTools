@@ -43,6 +43,10 @@ SysTestConsole needs an AOS on the same machine, so it can't run against a cloud
 3. The script polls `getXppTestRun` every 20 seconds and writes JUnit with the classname `Xpp.<class>`.
 4. The control runs first and must report one pass and two failures; otherwise the run fails, because a runner that reported everything as passed would make every class green.
 
+**Company.** Every test class declares `[SysTestCaseDataDependency('USMF')]`, so it runs in **USMF**, both here and with SysTestConsole on a development VM. USMF's demo data has the setup the tests' transactions rely on (pricing, sales and purchase order setup, released products); the near-empty DAT company doesn't, and newer versions refuse some of those transactions there. Each test still creates its own records and rolls them back.
+
+**Forms.** A class marked `[AAXXppTestRunNeedsClient]` opens forms, which a batch job can't. The script reports it as skipped; run it with SysTestConsole or the Test Explorer.
+
 No request waits on a test: a cloud front end drops a response after about four minutes. Only concrete `SysTestCase` classes named `AAX*` run, and no privilege grants the operations, so only a system administrator can call them.
 
 | Runner setting | Default | Meaning |
@@ -116,5 +120,5 @@ Then queue a manual run with the defaults. The first run shows whether the test 
 ## Open risks
 
 - **Test modules on the UDE.** The test package references Microsoft's test modules (`TestEssentials`, the `Atl*` acceptance test library, `DemoDataWellKnownValues` and others). The build packages contain them, so the build compiles; whether a UDE accepts a package that depends on them is only known from the first deploy.
-- **Demo data.** The tests run on the UDE's Contoso data; anything they assume beyond it fails there first.
+- **Demo data.** The tests run in the UDE's USMF company; setup they assume beyond its Contoso demo data fails there first, and changes people make to USMF on the UDE can affect them.
 - **Run time.** The whole suite runs in one job with a 330-minute limit, after a deploy of up to 4 hours.

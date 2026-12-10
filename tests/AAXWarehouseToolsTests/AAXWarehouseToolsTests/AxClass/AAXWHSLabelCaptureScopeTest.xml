@@ -8,6 +8,7 @@
 /// print: what it stages, with which Work linkage, layout and size, the per-print duplicate check,
 /// nesting, staging inside the print transaction, the session's staged rows, and the template rebuild.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelCaptureScopeTest extends SysTestCase
 {
     private WHSWorkTable         work;

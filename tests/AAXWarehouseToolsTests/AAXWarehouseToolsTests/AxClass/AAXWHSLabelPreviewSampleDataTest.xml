@@ -7,6 +7,7 @@
 /// Tests of the preview's sample data, <c>AAXWHSLabelPreviewSampleData</c>, and of the token handling the
 /// controller uses to fill sample values only where printing fills a value, and to list what stays unresolved.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelPreviewSampleDataTest extends SysTestCase
 {
 }

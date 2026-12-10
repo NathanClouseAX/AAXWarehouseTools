@@ -8,6 +8,7 @@
 /// the fallback for values that aren't positive, the validation of entered values, and the automatic
 /// turn-off of capture.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelCaptureParametersTest extends SysTestCase
 {
 }

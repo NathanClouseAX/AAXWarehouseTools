@@ -13,6 +13,7 @@
     SysTestCaseAutomaticNumberSequences,
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdentityTestBase
 {
     private const AAXWHSItemIdentityProfileId ProfileId  = 'AAXIDRCV';
@@ -241,11 +242,13 @@ public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdent
     [SysTestMethod]
     public void lineLookup_VariantLine_IsFoundForReceiving()
     {
-        // Given
-        InventTable            inventTable = this.variantItem();
-        AtlEntityPurchaseOrder purchOrder  = this.purchaseOrder(
+        // Given: the messages logged while the line is created explain a line created without inventory
+        InventTable            inventTable    = this.variantItem();
+        int                    infologBefore  = infologLine();
+        AtlEntityPurchaseOrder purchOrder     = this.purchaseOrder(
             inventTable,
             [data.products().sizes().findOrCreate(SizeLarge), data.products().colors().findOrCreate(ColorBlack)]);
+        str                    creationLog    = this.infologSince(infologBefore);
         PurchLine purchLine = this.firstLine(purchOrder);
 
         // When: as WHSRFControlData does for a line number entered on the device
@@ -267,7 +270,35 @@ public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdent
         TradeLineNumber found = controlData.getLineNumByItem(purchLine.PurchId, purchLine.ItemId, searchDim);
 
         // Then
-        this.assertEquals(purchLine.LineNumber, found, this.lineLookupReport(purchLine, searchResult, searchDim));
+        this.assertEquals(purchLine.LineNumber, found,
+            this.lineLookupReport(purchLine, searchResult, searchDim) + ' Messages while the line was created: [' + creationLog + '].');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologSince</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Collects the Infolog messages logged since a line, with their level.
+    /// </summary>
+    /// <param name = "_startLine">The Infolog line count before.</param>
+    /// <returns>The messages, separated by " | ".</returns>
+    private str infologSince(int _startLine)
+    {
+        str text;
+
+        if (infologLine() > _startLine)
+        {
+            SysInfologEnumerator messages = SysInfologEnumerator::newData(infolog.copy(_startLine + 1, infologLine()));
+
+            while (messages.moveNext())
+            {
+                text += (text ? ' | ' : '') + strFmt('%1: %2', messages.currentException(), messages.currentMessage());
+            }
+        }
+
+        return text;
     }
 
 ]]></Source>
@@ -290,6 +321,20 @@ public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdent
         str        report     = strFmt('Line %1 of %2 (order status %3, approval %4; line status %5, deleted %6, remaining %7), line dims [%8].',
             _purchLine.LineNumber, _purchLine.PurchId, purchTable.PurchStatus, purchTable.DocumentState,
             _purchLine.PurchStatus, _purchLine.IsDeleted, _purchLine.RemainInventPhysical, this.dimText(lineDim));
+
+        // A line without inventory: its quantities and unit, and whether the variant exists for the item
+        InventDim combinationDim;
+        combinationDim.InventSizeId  = lineDim.InventSizeId;
+        combinationDim.InventColorId = lineDim.InventColorId;
+        combinationDim.InventStyleId = lineDim.InventStyleId;
+        combinationDim.configId      = lineDim.configId;
+        combinationDim = InventDim::findOrCreate(combinationDim);
+        InventDimCombination combination = InventDimCombination::findByInventDim(_purchLine.ItemId, combinationDim);
+
+        report += strFmt(' Ordered %1 %2 (inventory qty %3, remaining purchase qty %4), transaction id %5, item units purch %6 / invent %7, variant %8.',
+            _purchLine.PurchQty, _purchLine.PurchUnit, _purchLine.QtyOrdered, _purchLine.RemainPurchPhysical, _purchLine.InventTransId,
+            _purchLine.inventTable().purchUnitId(), _purchLine.inventTable().inventUnitId(),
+            combination.RecId ? strFmt('%1 (%2)', combination.RetailVariantId, combination.DistinctProductVariant) : 'not found');
 
         report += _searchResult
             ? strFmt(' Item search found item %1 with dims [%2].', _searchResult.parmItemId(), this.dimText(_searchDim))
