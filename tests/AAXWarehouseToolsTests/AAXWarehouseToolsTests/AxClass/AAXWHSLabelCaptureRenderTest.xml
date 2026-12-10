@@ -9,6 +9,7 @@
 /// staged them: attachments, file names, stored sizes, the duplicate check, row statuses, retries, the
 /// processing time-out and the capture gate.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelCaptureRenderTest extends SysTestCase
 {
     private WHSWorkTable work;

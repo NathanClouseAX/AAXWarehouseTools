@@ -15,6 +15,7 @@
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS)),
     SysTestCaseConfigurationKeyDependency(configurationKeyStr(WHSCatchWeight), true)
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXBlindReceiptScenarioTest extends AAXBlindReceiptTestBase
 {
     #WHSRF

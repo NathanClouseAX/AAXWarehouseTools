@@ -7,6 +7,7 @@
 /// Tests of <c>AAXWHSLabelCapturePurge</c>, the retention clean-up: which attachments and staging rows
 /// it removes and which it keeps, measured against the retention days parameter.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelCapturePurgeTest extends SysTestCase
 {
     private const int RetentionDays = 5;

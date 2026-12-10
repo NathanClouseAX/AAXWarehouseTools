@@ -14,6 +14,7 @@
     SysTestCaseAutomaticNumberSequences,
     SysTestCaseConfigurationKeyConstraint(configurationKeyStr(WHSandTMS))
 ]
+[SysTestCaseDataDependency('USMF')]
 public final class AAXBlindReceiptDeviceMixedLPTest extends AAXBlindReceiptTestBase
 {
     #WHSRF

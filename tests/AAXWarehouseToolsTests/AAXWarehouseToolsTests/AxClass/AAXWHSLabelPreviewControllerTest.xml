@@ -8,6 +8,7 @@
 /// resolution from a live record or sample data, template expansion, size override, paging into one
 /// image per label, render errors, and saving the edited source back to the layout.
 /// </summary>
+[SysTestCaseDataDependency('USMF')]
 public final class AAXWHSLabelPreviewControllerTest extends SysTestCase
 {
     private const str TokenZpl = '^XA^PW400^LL200^FO20,20^A0N,30,30^FD$LicensePlateId$^FS^FO20,60^A0N,30,30^FD$WorkId$^FS^XZ';
