@@ -312,8 +312,83 @@ public final class AAXWHSItemIdentitySourceTest extends AAXWHSItemIdentityTestBa
         // When
         str value = this.resolveTraced(inventTable.ItemId, workLineDimId, 'fr').parmValue();
 
-        // Then
-        this.assertEquals(strFmt('Casque noir L - %1 / %2', SizeLarge, ColorBlack), value, 'Storage dimensions should neither block the variant nor show in the summary.');
+        // Then: on a miss, show the standard variant lookup's inputs and result, field by field
+        this.assertEquals(strFmt('Casque noir L - %1 / %2', SizeLarge, ColorBlack), value,
+            'Storage dimensions should neither block the variant nor show in the summary. ' + this.variantLookupReport(inventTable.ItemId, workLineDimId));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>variantLookupReport</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Describes the standard variant lookup for dimensions that carry storage dimensions: the variant's own
+    /// dimension record, the product-dimension record the lookup derives from the given dimensions, and the
+    /// fields the platform treats as product dimensions.
+    /// </summary>
+    /// <param name = "_itemId">The item.</param>
+    /// <param name = "_inventDimId">The dimensions with storage dimensions.</param>
+    /// <returns>The description.</returns>
+    private str variantLookupReport(ItemId _itemId, InventDimId _inventDimId)
+    {
+        InventDim            withStorage = InventDim::find(_inventDimId);
+        InventDimCombination combination = InventDimCombination::find(_itemId, this.productDimId(SizeLarge, ColorBlack));
+        InventDimId          derivedId   = InventDimCombination::getInventDimIdForProductDimensions(withStorage);
+        str                  productDims;
+        List                 fieldList   = InventDimMetaDataCache::dimProductDimEnabledFieldList();
+        ListEnumerator       fields      = fieldList.getEnumerator();
+
+        while (fields.moveNext())
+        {
+            productDims += (productDims ? ',' : '') + fieldId2Name(tableNum(InventDim), fields.current());
+        }
+
+        return strFmt('Variant record [%1]; derived product record (%2) [%3]; given record [%4]; product dimension fields [%5]; lookup by derived id finds variant: %6.',
+            this.dimFields(InventDim::find(combination.InventDimId)),
+            derivedId,
+            derivedId ? this.dimFields(InventDim::find(derivedId)) : 'none',
+            this.dimFields(withStorage),
+            productDims,
+            InventDimCombination::find(_itemId, derivedId).RecId ? 'yes' : 'no');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>dimFields</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Lists every non-empty field of an inventory dimension record.
+    /// </summary>
+    /// <param name = "_inventDim">The record.</param>
+    /// <returns>The fields as name=value pairs.</returns>
+    private str dimFields(InventDim _inventDim)
+    {
+        DictTable dictTable = new DictTable(tableNum(InventDim));
+        str       text;
+
+        for (int i = 1; i <= dictTable.fieldCnt(); i++)
+        {
+            FieldId fieldId = dictTable.fieldCnt2Id(i);
+            str     name    = fieldId2Name(tableNum(InventDim), fieldId);
+
+            // System fields don't decide a match
+            if (conFind(['RecId', 'RecVersion', 'Partition', 'DataAreaId', 'ModifiedDateTime', 'CreatedDateTime', 'ModifiedBy', 'CreatedBy', 'SHA1Hash', 'SHA3HashHex'], name))
+            {
+                continue;
+            }
+
+            anytype fieldValue = _inventDim.(fieldId);
+            str     valueText  = any2Str(fieldValue);
+
+            if (valueText && valueText != '0' && valueText != '1/1/1900')
+            {
+                text += (text ? ', ' : '') + strFmt('%1=%2', name, valueText);
+            }
+        }
+
+        return text;
     }
 
 ]]></Source>
