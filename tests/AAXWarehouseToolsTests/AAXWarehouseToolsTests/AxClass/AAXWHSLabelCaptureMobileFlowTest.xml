@@ -41,7 +41,7 @@ public final class AAXWHSLabelCaptureMobileFlowTest extends AtlWHSTestCase
         warehouse = invent.warehouses().whs();
         whs.helpers().ensureCanReceivePurchase(warehouse);
         purch.purchaseOrders().ensureCanCreate();
-        item = items.whs();
+        item = items.whsBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
 
         WHSRFMenuItemTable menuItem = WHSRFMenuItemTable::find(rf.menuItems().purchaseOrderItemReceiving(false, true).MenuItemName, true);
         menuItem.PrintLabel = NoYes::Yes;

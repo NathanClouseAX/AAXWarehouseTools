@@ -181,7 +181,7 @@ public final class AAXBlindReceiptItemRuleCheckTest extends AAXBlindReceiptTestB
     public void catchWeightItem_ProfileRefuses_IsRefused()
     {
         // Given
-        InventTable cwItem = items.whsCatchWeightItem();
+        InventTable cwItem = items.whsCatchWeightItemBuilder(AtlDataRootNode::construct().whs().catchWeightItemHandlingPolicies().default()).setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         this.makeClientItem(cwItem, vendAccount);
 
         AAXBlindReceiptProfile refusing  = this.profile(AAXBlindReceiptItemRule::PrimaryVendor);
@@ -316,7 +316,7 @@ public final class AAXBlindReceiptItemRuleCheckTest extends AAXBlindReceiptTestB
     public void matchingItems_CatchWeightRefused_IsNotListed()
     {
         // Given
-        InventTable cwItem = items.whsCatchWeightItem();
+        InventTable cwItem = items.whsCatchWeightItemBuilder(AtlDataRootNode::construct().whs().catchWeightItemHandlingPolicies().default()).setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         this.makeClientItem(cwItem, vendAccount);
 
         // When

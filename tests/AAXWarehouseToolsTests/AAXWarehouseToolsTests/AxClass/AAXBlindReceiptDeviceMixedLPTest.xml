@@ -554,7 +554,7 @@ public final class AAXBlindReceiptDeviceMixedLPTest extends AAXBlindReceiptTestB
     /// <returns>The item.</returns>
     private InventTable serialItem()
     {
-        InventTable serialItem = items.whsSerialAbove();
+        InventTable serialItem = items.whsSerialAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
 
         this.makeClientItem(serialItem, vendAccount);
 

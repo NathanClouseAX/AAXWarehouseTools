@@ -45,7 +45,7 @@ public abstract class AAXBlindReceiptTestBase extends AtlWHSTestCase
         blindWarehouse.AAXBlindReceiptEnabled = NoYes::Yes;
         blindWarehouse.update();
 
-        item = items.whs();
+        item = items.whsBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
 
         ttscommit;
     }
