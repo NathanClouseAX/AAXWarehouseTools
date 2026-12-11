@@ -277,33 +277,6 @@ public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdent
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>infologSince</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Collects the Infolog messages logged since a line, with their level.
-    /// </summary>
-    /// <param name = "_startLine">The Infolog line count before.</param>
-    /// <returns>The messages, separated by " | ".</returns>
-    private str infologSince(int _startLine)
-    {
-        str text;
-
-        if (infologLine() > _startLine)
-        {
-            SysInfologEnumerator messages = SysInfologEnumerator::newData(infolog.copy(_startLine + 1, infologLine()));
-
-            while (messages.moveNext())
-            {
-                text += (text ? ' | ' : '') + strFmt('%1: %2', messages.currentException(), messages.currentMessage());
-            }
-        }
-
-        return text;
-    }
-
-]]></Source>
-			</Method>
-			<Method>
 				<Name>lineLookupReport</Name>
 				<Source><![CDATA[
     /// <summary>
