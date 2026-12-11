@@ -14,10 +14,12 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
     // Scope the product stores resolved values under
     protected const str CacheScope = 'AAXWHSItemIdentity';
 
-    protected const str SizeSmall  = 'AAXS';
-    protected const str SizeLarge  = 'AAXL';
-    protected const str ColorBlack = 'AAXBlack';
-    protected const str ColorRed   = 'AAXRed';
+    // The variant tests use Contoso's W0001 Wired Headset in USMF: released size and color variants, warehouse enabled
+    protected const ItemId VariantItemId = 'W0001';
+    protected const str SizeSmall  = 'Small';
+    protected const str SizeLarge  = 'Large';
+    protected const str ColorBlack = 'Black';
+    protected const str ColorRed   = 'Red';
 }
 ]]></Declaration>
 		<Methods>
@@ -346,58 +348,23 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
 				<Name>variantItem</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Creates a warehouse product master with size and color and the four variants of two sizes and
-    /// two colors.
+    /// Gets the demo product master the variant tests use: W0001 Wired Headset in USMF, whose size and color
+    /// variants are released and warehouse enabled. Creating and releasing variants in the test was refused by
+    /// newer environments' USMF setup, so the tests use the variants the demo data already has; anything a
+    /// test adds to the item is rolled back with the test.
     /// </summary>
     /// <returns>The item.</returns>
     protected InventTable variantItem()
     {
-        InventTable inventTable = items.whsBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI'))
-            .setProductDimGroup(data.products().productDimGroups().sizeCol())
-            .create();
+        InventTable inventTable = InventTable::find(VariantItemId);
 
-        this.addVariant(inventTable, SizeSmall, ColorBlack);
-        this.addVariant(inventTable, SizeSmall, ColorRed);
-        this.addVariant(inventTable, SizeLarge, ColorBlack);
-        this.addVariant(inventTable, SizeLarge, ColorRed);
-        this.clearLifecycleStates(inventTable.ItemId);
+        if (!inventTable || !InventDimCombination::find(VariantItemId, this.productDimId(SizeLarge, ColorBlack)).RecId)
+        {
+            this.fail(strFmt('The variant tests need item %1 with released %2 / %3 variants in company %4 (Contoso demo data).',
+                VariantItemId, SizeLarge, ColorBlack, curExt()));
+        }
 
-        return InventTable::find(inventTable.ItemId);
-    }
-
-]]></Source>
-			</Method>
-			<Method>
-				<Name>clearLifecycleStates</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Clears the product lifecycle state of a test item and its variants. Environments can give new products
-    /// and variants a default lifecycle state whose rules block processes such as receiving; the test's own
-    /// item must not depend on that.
-    /// </summary>
-    /// <param name = "_itemId">The test item.</param>
-    protected void clearLifecycleStates(ItemId _itemId)
-    {
-        InventTable          inventTable;
-        InventDimCombination combination;
-
-        // Only the field changes; the tables' update logic isn't what the tests are about
-        inventTable.skipDataMethods(true);
-        combination.skipDataMethods(true);
-
-        ttsbegin;
-
-        update_recordset inventTable
-            setting ProductLifecycleStateId = ''
-            where inventTable.ItemId == _itemId
-               && inventTable.ProductLifecycleStateId != '';
-
-        update_recordset combination
-            setting ProductLifecycleStateId = ''
-            where combination.ItemId == _itemId
-               && combination.ProductLifecycleStateId != '';
-
-        ttscommit;
+        return inventTable;
     }
 
 ]]></Source>
@@ -464,22 +431,28 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
 ]]></Source>
 			</Method>
 			<Method>
-				<Name>addVariant</Name>
+				<Name>infologSince</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Creates and releases one size and color variant of a product master.
+    /// Collects the Infolog messages logged since a line, with their level.
     /// </summary>
-    /// <param name = "_item">The product master.</param>
-    /// <param name = "_sizeId">The size.</param>
-    /// <param name = "_colorId">The color.</param>
-    /// <returns>The variant.</returns>
-    protected InventDimCombination addVariant(InventTable _item, str _sizeId, str _colorId)
+    /// <param name = "_startLine">The Infolog line count before.</param>
+    /// <returns>The messages, separated by " | ".</returns>
+    protected str infologSince(int _startLine)
     {
-        return data.products().variants().builder()
-            .setItem(_item)
-            .setSize(data.products().sizes().findOrCreate(_sizeId))
-            .setColor(data.products().colors().findOrCreate(_colorId))
-            .create();
+        str text;
+
+        if (infologLine() > _startLine)
+        {
+            SysInfologEnumerator messages = SysInfologEnumerator::newData(infolog.copy(_startLine + 1, infologLine()));
+
+            while (messages.moveNext())
+            {
+                text += (text ? ' | ' : '') + strFmt('%1: %2', messages.currentException(), messages.currentMessage());
+            }
+        }
+
+        return text;
     }
 
 ]]></Source>
