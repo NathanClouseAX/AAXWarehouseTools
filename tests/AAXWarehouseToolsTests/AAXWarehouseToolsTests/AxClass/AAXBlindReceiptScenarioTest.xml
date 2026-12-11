@@ -345,7 +345,7 @@ public final class AAXBlindReceiptScenarioTest extends AAXBlindReceiptTestBase
     {
         // Given
         PurchTable  purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
-        InventTable batchItem  = items.whsBatchAbove();
+        InventTable batchItem  = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         this.makeClientItem(batchItem, purchTable.OrderAccount);
 
         ttsbegin;
@@ -399,7 +399,7 @@ public final class AAXBlindReceiptScenarioTest extends AAXBlindReceiptTestBase
     {
         // Given
         PurchTable  purchTable = this.createLeadOrder(AAXBlindReceiptTestBase::BlindPool);
-        InventTable cwItem     = items.whsCatchWeightItem();
+        InventTable cwItem     = items.whsCatchWeightItemBuilder(AtlDataRootNode::construct().whs().catchWeightItemHandlingPolicies().default()).setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         this.makeClientItem(cwItem, purchTable.OrderAccount);
 
         AtlWhsWorkExecuteMixedLPReceiving mixedLP = rf.login().mixedLPReceiving();

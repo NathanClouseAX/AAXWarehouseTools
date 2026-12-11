@@ -148,7 +148,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
     public void registerOrder_BatchItemWithoutBatch_FailsAndKeepsOtherLines()
     {
         // Given
-        InventTable batchItem = items.whsBatchAbove();
+        InventTable batchItem = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         PurchLine   batchLine = this.addLine(purchTable, batchItem.ItemId, 2);
         PurchLine   plainLine = this.addLine(purchTable, item.ItemId, 3);
 
@@ -206,7 +206,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
     public void registerOrder_NewBatchOnLine_CreatesAndRegistersBatch()
     {
         // Given
-        InventTable batchItem = items.whsBatchAbove();
+        InventTable batchItem = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         InventDim   noProductDim;
         InventDim   trackingDim;
         trackingDim.inventBatchId = 'AAXBATCHLINE';
@@ -262,7 +262,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
     public void registerLine_BatchEntered_RegistersBatch()
     {
         // Given
-        InventTable batchItem = items.whsBatchAbove();
+        InventTable batchItem = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         PurchLine   batchLine = this.addLine(purchTable, batchItem.ItemId, 2);
 
         ttsbegin;
@@ -315,7 +315,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
         parameters.update();
         ttscommit;
 
-        InventTable batchItem = items.whsBatchAbove();
+        InventTable batchItem = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         PurchLine   batchLine = this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHWORK');
         InventDim   noTrackingDim;
 
@@ -346,7 +346,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
     public void deleteDeviceBatch_BatchRegisteredOnOtherLine_KeepsBatch()
     {
         // Given
-        InventTable batchItem  = items.whsBatchAbove();
+        InventTable batchItem  = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         PurchLine   firstLine  = this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHREGD');
         InventDim   noTrackingDim;
 
@@ -381,7 +381,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
     public void deleteDeviceBatchesOfOrder_CancelledOrder_DeletesItsNewBatches()
     {
         // Given
-        InventTable batchItem = items.whsBatchAbove();
+        InventTable batchItem = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHORD1');
         this.addBatchLine(batchItem.ItemId, 1, 'AAXBATCHORD2');
 
@@ -417,7 +417,7 @@ public final class AAXBlindReceiptLineRegistrationTest extends AAXBlindReceiptTe
     public void deleteDeviceBatch_InsideTransaction_KeepsBatch()
     {
         // Given
-        InventTable batchItem = items.whsBatchAbove();
+        InventTable batchItem = items.whsBatchAboveBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI')).create();
         PurchLine   batchLine = this.addBatchLine(batchItem.ItemId, 2, 'AAXBATCHTTS');
 
         // When

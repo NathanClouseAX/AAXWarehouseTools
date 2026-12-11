@@ -49,6 +49,11 @@ public final class AAXWHSItemIdentityMobilePickingTest extends AAXWHSItemIdentit
         pickMenuItem = rf.menuItems().salesOrderPicking();
         rf.menus().default().addMenuItem(pickMenuItem);
 
+        // In a demo company the shared picking menu item may already be configured; every test starts without it
+        AAXWHSItemIdentityMenuItemSetting existingSetting;
+        delete_from existingSetting
+            where existingSetting.MenuItemName == pickMenuItem.MenuItemName;
+
         sales.salesOrders().ensureCanCreate();
         sales.salesOrders().ensureCanReleaseToWarehouse(warehouse);
 

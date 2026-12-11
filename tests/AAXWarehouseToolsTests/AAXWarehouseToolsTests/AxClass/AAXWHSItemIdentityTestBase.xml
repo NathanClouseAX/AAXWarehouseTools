@@ -288,6 +288,12 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
 
         ttsbegin;
 
+        // Shared menu items (such as Contoso's Sales Picking in USMF) may already be configured;
+        // the test replaces that setting, and its transaction puts it back
+        delete_from menuItemSetting
+            where menuItemSetting.MenuItemName == _menuItemName;
+
+        menuItemSetting.clear();
         menuItemSetting.initValue();
         menuItemSetting.MenuItemName  = _menuItemName;
         menuItemSetting.ProfileId     = _profileId;
@@ -312,7 +318,7 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
     /// <returns>The item.</returns>
     protected InventTable plainItem(ItemNameAlias _searchName = '')
     {
-        AtlEcoResReleasedProductEntity builder = items.whsBuilder();
+        AtlEcoResReleasedProductEntity builder = items.whsBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI'));
 
         if (_searchName)
         {
@@ -346,7 +352,7 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
     /// <returns>The item.</returns>
     protected InventTable variantItem()
     {
-        InventTable inventTable = items.whsBuilder()
+        InventTable inventTable = items.whsBuilder().setItemId(AAXWHSLabelTestHelper::uniqueId('AAXI'))
             .setProductDimGroup(data.products().productDimGroups().sizeCol())
             .create();
 
