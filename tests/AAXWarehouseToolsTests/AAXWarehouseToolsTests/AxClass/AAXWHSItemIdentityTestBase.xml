@@ -349,9 +349,8 @@ public abstract class AAXWHSItemIdentityTestBase extends AtlWHSTestCase
 				<Source><![CDATA[
     /// <summary>
     /// Gets the demo product master the variant tests use: W0001 Wired Headset in USMF, whose size and color
-    /// variants are released and warehouse enabled. Creating and releasing variants in the test was refused by
-    /// newer environments' USMF setup, so the tests use the variants the demo data already has; anything a
-    /// test adds to the item is rolled back with the test.
+    /// variants are already released and warehouse enabled. Anything a test adds to the item is rolled back
+    /// with the test.
     /// </summary>
     /// <returns>The item.</returns>
     protected InventTable variantItem()

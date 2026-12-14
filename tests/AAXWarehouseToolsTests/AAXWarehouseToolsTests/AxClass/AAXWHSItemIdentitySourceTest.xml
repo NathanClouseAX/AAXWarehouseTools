@@ -324,8 +324,9 @@ public final class AAXWHSItemIdentitySourceTest extends AAXWHSItemIdentityTestBa
 				<Source><![CDATA[
     /// <summary>
     /// Describes the standard variant lookup for dimensions that carry storage dimensions: the variant's own
-    /// dimension record, the product-dimension record the lookup derives from the given dimensions, and the
-    /// fields the platform treats as product dimensions.
+    /// dimension record, the product-dimension record the lookup derives from the given dimensions, the fields
+    /// the platform treats as product dimensions, and what it copies for them. An extension of
+    /// initFromInventDim that also copies the warehouse makes the lookup miss.
     /// </summary>
     /// <param name = "_itemId">The item.</param>
     /// <param name = "_inventDimId">The dimensions with storage dimensions.</param>
@@ -344,7 +345,17 @@ public final class AAXWHSItemIdentitySourceTest extends AAXWHSItemIdentityTestBa
             productDims += (productDims ? ',' : '') + fieldId2Name(tableNum(InventDim), fields.current());
         }
 
-        return strFmt('Variant record [%1]; derived product record (%2) [%3]; given record [%4]; product dimension fields [%5]; lookup by derived id finds variant: %6.',
+        // The lookup copies the product fields with initFromInventDim; anything else here comes from an extension
+        InventDim copied;
+        copied.initFromInventDim(withStorage, fieldList);
+
+        // By name: the test model has no reference to the warehouse dimension link model
+        InventParameters parameters  = InventParameters::find();
+        FieldId          linkFieldId = fieldName2Id(tableNum(InventParameters), 'AAX_InventLocationDimensionLink');
+        str              linkState   = linkFieldId ? int2Str(any2Int(parameters.(linkFieldId))) : 'not installed';
+
+        return strFmt('Copied product fields [%1]; warehouse dimension link in %2: %3 (0 is inactive). ', this.dimFields(copied), curExt(), linkState)
+            + strFmt('Variant record [%1]; derived product record (%2) [%3]; given record [%4]; product dimension fields [%5]; lookup by derived id finds variant: %6.',
             this.dimFields(InventDim::find(combination.InventDimId)),
             derivedId,
             derivedId ? this.dimFields(InventDim::find(derivedId)) : 'none',
