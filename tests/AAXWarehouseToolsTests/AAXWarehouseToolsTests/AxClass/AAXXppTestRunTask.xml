@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunTask</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// The batch task of an asynchronous X++ test run queued by <c>AAXXppTestRunService.startXppTests</c>. Runs the
+/// run's classes one after another in Sequence order, each as <c>runXppTests</c> runs one class, and stores each
+/// result in <c>AAXXppTestRunClass</c> when the class finishes. Retryable: a rerun after an AOS restart resumes the
+/// run, never repeats a class that is Done and runs an interrupted class once more. Test-only, never shipped.
+/// </summary>
+public final class AAXXppTestRunTask extends RunBaseBatch implements BatchRetryable
+{
+    str runId;
+
+    #define.CurrentVersion(1)
+    #localmacro.CurrentList
+        runId
+    #endmacro
+
+    #define.Waiting('Waiting')
+    #define.Running('Running')
+    #define.Done('Done')
+    #define.MaxAttempts(2)
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>construct</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Constructs a new instance of the <c>AAXXppTestRunTask</c> class for a run.
+    /// </summary>
+    /// <param name = "_runId">The run.</param>
+    /// <returns>A new <c>AAXXppTestRunTask</c> instance.</returns>
+    public static AAXXppTestRunTask construct(Guid _runId)
+    {
+        AAXXppTestRunTask task = new AAXXppTestRunTask();
+        task.parmRunId(guid2Str(_runId));
+        return task;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>schedule</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Queues a run in a new batch job, which the batch service starts as soon as it is free.
+    /// </summary>
+    /// <param name = "_runId">The run.</param>
+    /// <returns>The batch job.</returns>
+    public static RefRecId schedule(Guid _runId)
+    {
+        BatchHeader header = BatchHeader::construct();
+        header.parmCaption(strFmt('AAX X++ test run %1', guid2Str(_runId)));
+        header.addTask(AAXXppTestRunTask::construct(_runId));
+        header.save();
+
+        return header.parmBatchHeaderId();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmRunId</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the run.
+    /// </summary>
+    /// <param name = "_value">The value to set.</param>
+    /// <returns>The current value.</returns>
+    public str parmRunId(str _value = runId)
+    {
+        runId = _value;
+        return runId;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>run</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the run's Waiting classes in Sequence order and stores each result when the class finishes.
+    /// </summary>
+    public void run()
+    {
+        Guid id = str2Guid(runId);
+
+        this.recoverInterruptedClasses(id);
+        this.waitForOtherRuns(id);
+
+        while (true)
+        {
+            AAXXppTestRunClass row;
+
+            ttsbegin;
+            select firstonly pessimisticlock row
+                order by Sequence
+                where row.RunId == id
+                   && row.Status == #Waiting;
+
+            if (!row.RecId)
+            {
+                ttscommit;
+                break;
+            }
+
+            row.Status             = #Running;
+            row.StartedDateTimeUtc = DateTimeUtil::utcNow();
+            row.Attempts++;
+            row.update();
+            ttscommit;
+
+            AAXXppTestRunResult result = new AAXXppTestRunService().runClass(row.ClassName, '', row.Company);
+            str resultJson = FormJsonSerializer::serializeClass(result);
+
+            ttsbegin;
+            row.selectForUpdate(true);
+            row.reread();
+            row.Status              = #Done;
+            row.FinishedDateTimeUtc = DateTimeUtil::utcNow();
+            row.ResultJson          = resultJson;
+            row.update();
+            ttscommit;
+
+            // Each result carries its own infolog lines, so the batch history needs none of them
+            infolog.clear(0);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>recoverInterruptedClasses</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Settles the classes of this run that an earlier start of the task left Running, which only an AOS restart
+    /// does. Such a class runs again unless it has used its attempts; then it is stored as failed.
+    /// </summary>
+    /// <param name = "_runId">The run.</param>
+    private void recoverInterruptedClasses(Guid _runId)
+    {
+        AAXXppTestRunClass row;
+
+        ttsbegin;
+
+        while select forupdate row
+            where row.RunId == _runId
+               && row.Status == #Running
+        {
+            if (row.Attempts < #MaxAttempts)
+            {
+                row.Status = #Waiting;
+            }
+            else
+            {
+                AAXXppTestRunResult result = new AAXXppTestRunResult();
+                result.parmClassName(row.ClassName);
+                result.parmSuccess(false);
+                result.parmMessage(strFmt('The class was interrupted %1 times (the AOS restarted while it ran), so it was not run again.',
+                    row.Attempts));
+
+                row.Status              = #Done;
+                row.FinishedDateTimeUtc = DateTimeUtil::utcNow();
+                row.ResultJson          = FormJsonSerializer::serializeClass(result);
+            }
+
+            row.update();
+        }
+
+        ttscommit;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>waitForOtherRuns</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Waits, up to an hour, while a class of another run started in the last two hours is still Running in a batch
+    /// job that is still executing, so two runs never overlap.
+    /// </summary>
+    /// <param name = "_runId">The run.</param>
+    private void waitForOtherRuns(Guid _runId)
+    {
+        utcdatetime deadline = DateTimeUtil::addMinutes(DateTimeUtil::utcNow(), 60);
+
+        while (DateTimeUtil::utcNow() < deadline)
+        {
+            AAXXppTestRunClass other;
+            BatchJob           otherJob;
+            utcdatetime        recent = DateTimeUtil::addHours(DateTimeUtil::utcNow(), -2);
+
+            select firstonly RecId from other
+                where other.RunId != _runId
+                   && other.Status == #Running
+                   && other.StartedDateTimeUtc > recent
+                exists join otherJob
+                    where otherJob.RecId == other.BatchJobId
+                       && otherJob.Status == BatchStatus::Executing;
+
+            if (!other.RecId)
+            {
+                return;
+            }
+
+            sleep(10000);
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isRetryable</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the task can be retried; a rerun resumes the run.
+    /// </summary>
+    /// <returns>True.</returns>
+    public boolean isRetryable()
+    {
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>canGoBatchJournal</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the task is offered in the batch journal; only startXppTests queues it.
+    /// </summary>
+    /// <returns>False.</returns>
+    public boolean canGoBatchJournal()
+    {
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>description</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Provides a description for the batch task.
+    /// </summary>
+    /// <returns>The description.</returns>
+    public static ClassDescription description()
+    {
+        return 'AAX X++ test run';
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>pack</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Serializes the run id into a container.
+    /// </summary>
+    /// <returns>The packed task.</returns>
+    public container pack()
+    {
+        return [#CurrentVersion, #CurrentList];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>unpack</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deserializes the run id from a container.
+    /// </summary>
+    /// <param name = "_packedClass">The packed task.</param>
+    /// <returns>True if the version is known.</returns>
+    public boolean unpack(container _packedClass)
+    {
+        Version version = RunBase::getVersion(_packedClass);
+
+        switch (version)
+        {
+            case #CurrentVersion:
+                [version, #CurrentList] = _packedClass;
+                break;
+            default:
+                return false;
+        }
+
+        return true;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

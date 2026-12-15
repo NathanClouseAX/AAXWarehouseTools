@@ -83,6 +83,48 @@ public class AAXWHSItemIdentityMenuItemSetting extends common
 ]]></Source>
 			</Method>
 			<Method>
+				<Name>isWorkExecutionMenuItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a mobile app menu item executes existing work in one of the flows that show
+    /// the identity line on their pick and put screens: user directed, system directed, grouping,
+    /// cluster picking, and pick and pack. The "and locate" steps of receiving flows, movement by
+    /// template, report as finished, kanban put, cluster put-away, cycle count grouping and transport
+    /// loading reach the same screen builders but are not supported flows.
+    /// </summary>
+    /// <param name = "_name">The menu item name.</param>
+    /// <returns>True if the pick and put screens of the menu item can show the identity line.</returns>
+    public static boolean isWorkExecutionMenuItem(WHSMenuItemName _name)
+    {
+        WHSRFMenuItemTable menuItemTable = WHSRFMenuItemTable::find(_name);
+
+        // Work creating menu items run put steps through the same builders
+        if (!menuItemTable
+            || menuItemTable.MenuItemMode != WHSMenuItemMode::Work
+            || !menuItemTable.UseExistingWork)
+        {
+            return false;
+        }
+
+        switch (WHSRFMenuItemTable::getWHSWorkExecuteMode(menuItemTable))
+        {
+            case WHSWorkExecuteMode::UserDirected:
+            case WHSWorkExecuteMode::ValidatedUserDirected:
+            case WHSWorkExecuteMode::SystemDirected:
+            case WHSWorkExecuteMode::UserGrouping:
+            case WHSWorkExecuteMode::SystemGrouping:
+            case WHSWorkExecuteMode::ClusterPicking:
+            case WHSWorkExecuteMode::SystemDirectedClusterPicking:
+            case WHSWorkExecuteMode::PickPack:
+                return true;
+        }
+
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
 				<Name>menuItemAllowsSalesWork</Name>
 				<Source><![CDATA[
     /// <summary>

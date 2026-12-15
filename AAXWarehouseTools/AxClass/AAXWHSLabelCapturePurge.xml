@@ -80,21 +80,23 @@ public class AAXWHSLabelCapturePurge extends RunBaseBatch implements BatchRetrya
 				<Source><![CDATA[
     /// <summary>
     /// Deletes aged label preview attachments and their staging rows in every non-virtual company.
-    /// Removes only <c>LBLPREV</c> attachments and Done or Poison staging rows older than the
-    /// retention window, deleting each row in its own transaction.
+    /// Removes only <c>LBLPREV</c> attachments and Done or Poison staging rows older than each
+    /// company's retention window, deleting each row in its own transaction.
     /// </summary>
     private void cleanup()
     {
-        utcDateTime now = DateTimeUtil::utcNow();
-        DataArea    dataArea;
+        DataArea dataArea;
 
         while select Id from dataArea
             where !dataArea.isVirtual
         {
             changecompany(dataArea.Id)
             {
-                // Each company keeps its own retention window
-                this.purgeCompany(DateTimeUtil::addDays(now, -WHSParameters::find().aaxPreviewRetentionDays()));
+                // Read the parameters without find so no parameters record is created in the company
+                WHSParameters parameters;
+                select firstonly parameters;
+
+                this.purgeCompany(DateTimeUtil::addDays(DateTimeUtil::utcNow(), -parameters.aaxPreviewRetentionDays()));
             }
         }
     }

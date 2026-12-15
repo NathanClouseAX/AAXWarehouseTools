@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxTableExtension xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>WHSRFMenuItemTable.AAXBlindReceiving</Name>
+	<FieldGroupExtensions />
+	<FieldGroups />
+	<FieldModifications />
+	<Fields>
+		<AxTableField xmlns=""
+			i:type="AxTableFieldString">
+			<Name>AAXBlindReceiptProfileId</Name>
+			<AssetClassification>Customer Content</AssetClassification>
+			<ExtendedDataType>AAXBlindReceiptProfileId</ExtendedDataType>
+		</AxTableField>
+	</Fields>
+	<FullTextIndexes />
+	<Indexes />
+	<Mappings />
+	<PropertyModifications />
+	<RelationExtensions />
+	<RelationModifications />
+	<Relations>
+		<AxTableRelation xmlns=""
+			i:type="AxTableRelationForeignKey">
+			<Name>AAXBlindReceiptProfile</Name>
+			<Cardinality>ZeroMore</Cardinality>
+			<EDTRelation>Yes</EDTRelation>
+			<RelatedTable>AAXBlindReceiptProfile</RelatedTable>
+			<RelatedTableCardinality>ZeroOne</RelatedTableCardinality>
+			<RelationshipType>Association</RelationshipType>
+			<Constraints>
+				<AxTableRelationConstraint xmlns=""
+					i:type="AxTableRelationConstraintField">
+					<Name>AAXBlindReceiptProfileId</Name>
+					<Field>AAXBlindReceiptProfileId</Field>
+					<RelatedField>ProfileId</RelatedField>
+				</AxTableRelationConstraint>
+			</Constraints>
+			<Index>ProfileIdx</Index>
+		</AxTableRelation>
+	</Relations>
+</AxTableExtension>

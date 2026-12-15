@@ -1,0 +1,687 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXXppTestRunService</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Runs the AAX X++ SysTest classes inside the AOS that serves the call, so a hosted build agent can run the suite on
+/// a cloud environment where SysTestConsole cannot run (pipeline/ude-tests.yml). startXppTests queues classes in one
+/// batch job and returns at once, getXppTestRun reports each class and its per-method results, cancelXppTestRun stops
+/// a run after its current class, runXppTests runs one class in the request and listXppTests resolves class names and
+/// patterns. Only concrete SysTestCase classes named AAX* run, and no privilege grants the operations, so only a
+/// system administrator can call them. Deployed only in the test package, never shipped.
+/// </summary>
+public final class AAXXppTestRunService
+{
+    #define.DefaultCompany('DAT')
+    #define.ClassPrefix('AAX')
+    #define.SuiteSuffix('Test')
+    #define.Waiting('Waiting')
+    #define.Done('Done')
+    #define.Cancelled('Cancelled')
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>startXppTests</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Queues test classes to run one after another in a new batch job and returns at once.
+    /// </summary>
+    /// <param name = "_request">The request: ClassNames (names or patterns, in run order) and Company.</param>
+    /// <returns>RunId and the queued ClassNames; Success means the run was queued.</returns>
+    /// <remarks>
+    /// Classes still Waiting in an earlier run are cancelled, so one run at a time uses the environment. Rows older
+    /// than a week are deleted.
+    /// </remarks>
+    public AAXXppTestRunResult startXppTests(AAXXppTestRunRequest _request)
+    {
+        AAXXppTestRunResult result   = new AAXXppTestRunResult();
+        int                 infoFrom = infologLine();
+
+        try
+        {
+            str company = this.checkCompany(_request ? _request.parmCompany() : '');
+            List classNames = this.resolveClassNames(_request ? _request.parmClassNames() : '');
+
+            if (!classNames.elements())
+            {
+                throw error('ClassNames names no class to run.');
+            }
+
+            Guid               runId   = newGuid();
+            utcdatetime        weekAgo = DateTimeUtil::addDays(DateTimeUtil::utcNow(), -7);
+            AAXXppTestRunClass row;
+            int                sequence;
+
+            ttsbegin;
+            delete_from row
+                where row.CreatedDateTime < weekAgo;
+
+            update_recordset row
+                setting Status = #Cancelled
+                where row.Status == #Waiting;
+
+            ListEnumerator names = classNames.getEnumerator();
+
+            while (names.moveNext())
+            {
+                sequence++;
+                row.clear();
+                row.RunId     = runId;
+                row.Sequence  = sequence;
+                row.ClassName = names.current();
+                row.Company   = company;
+                row.Status    = #Waiting;
+                row.insert();
+            }
+            ttscommit;
+
+            RefRecId batchJobId = AAXXppTestRunTask::schedule(runId);
+
+            ttsbegin;
+            update_recordset row
+                setting BatchJobId = batchJobId
+                where row.RunId == runId;
+            ttscommit;
+
+            result.parmRunId(guid2Str(runId));
+            result.parmClassNames(AAXXppTestRunService::joinList(classNames));
+            result.parmTotal(sequence);
+            result.parmCompany(company);
+            result.parmSuccess(true);
+            result.parmMessage(strFmt('%1 class(es) queued in batch job %2.', sequence, batchJobId));
+        }
+        catch
+        {
+            result.parmSuccess(false);
+            result.parmMessage(AAXXppTestRunService::infologSince(infoFrom));
+        }
+
+        result.parmInfolog(AAXXppTestRunService::infologSince(infoFrom));
+
+        return result;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>getXppTestRun</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reports a run: every class with its status, the result of each Done class after AfterSequence, and the status
+    /// of the batch job. The batch job is read first, so a job that has ended while a class is still Waiting or
+    /// Running stopped without finishing it.
+    /// </summary>
+    /// <param name = "_request">The request: RunId and AfterSequence.</param>
+    /// <returns>The progress of the run; Success means the run was found.</returns>
+    public AAXXppTestRunProgress getXppTestRun(AAXXppTestRunRequest _request)
+    {
+        AAXXppTestRunProgress progress = new AAXXppTestRunProgress();
+        Guid                  runId    = str2Guid(_request ? _request.parmRunId() : '');
+        int                   after    = _request ? _request.parmAfterSequence() : 0;
+        utcdatetime           now      = DateTimeUtil::utcNow();
+        AAXXppTestRunClass    row;
+        BatchJob              batchJob;
+
+        progress.parmRunId(guid2Str(runId));
+
+        select firstonly BatchJobId from row
+            where row.RunId == runId;
+
+        if (!row.BatchJobId)
+        {
+            progress.parmMessage(strFmt('Run %1 was not found.', guid2Str(runId)));
+            return progress;
+        }
+
+        select firstonly Status from batchJob
+            where batchJob.RecId == row.BatchJobId;
+
+        progress.parmBatchJobStatus(batchJob.RecId ? enum2Symbol(enumNum(BatchStatus), batchJob.Status) : '');
+
+        while select row
+            order by Sequence
+            where row.RunId == runId
+        {
+            AAXXppTestRunClassState state = new AAXXppTestRunClassState();
+            state.parmSequence(row.Sequence);
+            state.parmClassName(row.ClassName);
+            state.parmStatus(row.Status);
+            state.parmAttempts(row.Attempts);
+
+            if (row.StartedDateTimeUtc)
+            {
+                utcdatetime until = row.FinishedDateTimeUtc ? row.FinishedDateTimeUtc : now;
+                state.parmElapsedSeconds(any2Int(DateTimeUtil::getDifference(until, row.StartedDateTimeUtc)));
+            }
+
+            if (row.Status == #Done && row.Sequence > after)
+            {
+                state.parmResultJson(row.ResultJson);
+            }
+
+            progress.parmClasses().addEnd(state);
+        }
+
+        progress.parmSuccess(true);
+
+        return progress;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>cancelXppTestRun</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Cancels the Waiting classes of a run; the class that is Running finishes first.
+    /// </summary>
+    /// <param name = "_request">The request: RunId.</param>
+    /// <returns>The progress of the run after the cancellation.</returns>
+    public AAXXppTestRunProgress cancelXppTestRun(AAXXppTestRunRequest _request)
+    {
+        Guid               runId = str2Guid(_request ? _request.parmRunId() : '');
+        AAXXppTestRunClass row;
+
+        ttsbegin;
+        update_recordset row
+            setting Status = #Cancelled
+            where row.RunId == runId
+               && row.Status == #Waiting;
+        ttscommit;
+
+        AAXXppTestRunProgress progress = this.getXppTestRun(_request);
+        progress.parmMessage(strFmt('Run %1: its Waiting classes are cancelled.', guid2Str(runId)));
+
+        return progress;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>runXppTests</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs one test class, or one of its test methods, in the request and returns every test method's outcome.
+    /// </summary>
+    /// <param name = "_request">The request: ClassName, MethodName, ListOnly and Company.</param>
+    /// <returns>The counts and the test methods; Success means the class ran, not that it passed.</returns>
+    /// <remarks>
+    /// A cloud front end drops a response after about four minutes, so the pipeline uses startXppTests; this
+    /// operation is for short classes and local checks.
+    /// </remarks>
+    public AAXXppTestRunResult runXppTests(AAXXppTestRunRequest _request)
+    {
+        return _request
+            ? this.runClass(_request.parmClassName(), _request.parmMethodName(), _request.parmCompany(), _request.parmListOnly())
+            : this.runClass('', '', '');
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>listXppTests</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves class names and patterns to the test classes startXppTests would queue, without running them.
+    /// </summary>
+    /// <param name = "_request">The request: ClassNames; blank lists every AAX*Test class.</param>
+    /// <returns>The class names and their count; Success means every entry resolved.</returns>
+    public AAXXppTestRunResult listXppTests(AAXXppTestRunRequest _request)
+    {
+        AAXXppTestRunResult result   = new AAXXppTestRunResult();
+        int                 infoFrom = infologLine();
+
+        try
+        {
+            str  names      = _request && _request.parmClassNames() ? _request.parmClassNames() : '*';
+            List classNames = this.resolveClassNames(names);
+
+            result.parmClassNames(AAXXppTestRunService::joinList(classNames));
+            result.parmTotal(classNames.elements());
+            result.parmSuccess(true);
+            result.parmMessage(strFmt('%1 class(es).', classNames.elements()));
+        }
+        catch
+        {
+            result.parmSuccess(false);
+            result.parmMessage(AAXXppTestRunService::infologSince(infoFrom));
+        }
+
+        result.parmInfolog(AAXXppTestRunService::infologSince(infoFrom));
+
+        return result;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>getHostVersions</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reports the finance and operations versions of the environment that serves the call.
+    /// </summary>
+    /// <returns>The application version and build and the platform build; Success means they were read.</returns>
+    public AAXXppTestRunHostInfo getHostVersions()
+    {
+        AAXXppTestRunHostInfo info     = new AAXXppTestRunHostInfo();
+        int                   infoFrom = infologLine();
+
+        try
+        {
+            Microsoft.Dynamics.BusinessPlatform.ProductInformation.Provider.ProductInfoProvider provider =
+                Microsoft.Dynamics.BusinessPlatform.ProductInformation.Provider.ProductInfoProvider::get_Provider();
+
+            info.parmApplicationVersion(provider.get_ApplicationVersion());
+            info.parmApplicationBuildVersion(provider.get_ApplicationBuildVersion());
+            info.parmPlatformBuildVersion(provider.get_PlatformBuildVersion());
+            info.parmSuccess(true);
+        }
+        catch (Exception::CLRError)
+        {
+            System.Exception clrError = CLRInterop::getLastException();
+
+            info.parmSuccess(false);
+            info.parmMessage(clrError ? clrError.ToString() : 'CLR error');
+        }
+        catch
+        {
+            info.parmSuccess(false);
+            info.parmMessage(AAXXppTestRunService::infologSince(infoFrom));
+        }
+
+        return info;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>runClass</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs one test class, or one of its test methods, or lists its test methods; never throws.
+    /// </summary>
+    /// <param name = "_className">The test class.</param>
+    /// <param name = "_methodName">The one test method to run; blank runs the whole class.</param>
+    /// <param name = "_company">The company a class with no data dependency runs in; blank means DAT.</param>
+    /// <param name = "_listOnly">True to return the test methods without running them.</param>
+    /// <returns>The counts and the test methods; Success means the class ran, not that it passed.</returns>
+    public AAXXppTestRunResult runClass(str _className, str _methodName, str _company, boolean _listOnly = false)
+    {
+        AAXXppTestRunResult result   = new AAXXppTestRunResult();
+        int                 infoFrom = infologLine();
+
+        result.parmClassName(_className);
+
+        try
+        {
+            this.checkTestClass(_className);
+            str company = this.checkCompany(_company);
+
+            if (_listOnly)
+            {
+                this.listMethods(result);
+            }
+            else
+            {
+                changecompany (company)
+                {
+                    result.parmCompany(curExt());
+                    this.doRun(result, _methodName);
+                }
+            }
+
+            result.parmSuccess(true);
+            result.parmMessage(strFmt('%1: %2 run, %3 passed, %4 failed, %5 skipped.', _className, result.parmTotal(),
+                result.parmPassed(), result.parmFailed(), result.parmSkipped()));
+        }
+        catch (Exception::CLRError)
+        {
+            System.Exception clrError = CLRInterop::getLastException();
+
+            result.parmSuccess(false);
+            result.parmMessage(clrError ? clrError.ToString() : 'CLR error');
+        }
+        catch
+        {
+            result.parmSuccess(false);
+            result.parmMessage(AAXXppTestRunService::infologSince(infoFrom));
+        }
+
+        result.parmInfolog(AAXXppTestRunService::infologSince(infoFrom));
+
+        return result;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>resolveClassNames</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Resolves a comma-separated list of class names and name patterns to test classes in the given order. A
+    /// pattern (an entry with * or ?) matches the AAX*Test classes in name order; a name must be a test class.
+    /// </summary>
+    /// <param name = "_classNames">The names and patterns.</param>
+    /// <returns>The class names, each once.</returns>
+    public List resolveClassNames(str _classNames)
+    {
+        List           classNames = new List(Types::String);
+        Set            seen       = new Set(Types::String);
+        Set            suite;
+        ListEnumerator entries    = strSplit(_classNames, ',').getEnumerator();
+
+        while (entries.moveNext())
+        {
+            str entry = strLRTrim(entries.current());
+
+            if (!entry)
+            {
+                continue;
+            }
+
+            if (strFind(entry, '*?', 1, strLen(entry)))
+            {
+                if (!suite)
+                {
+                    suite = this.suiteClasses();
+                }
+
+                int            matched;
+                SetEnumerator  names = suite.getEnumerator();
+
+                while (names.moveNext())
+                {
+                    str name = names.current();
+
+                    if (name like entry)
+                    {
+                        matched++;
+
+                        if (!seen.in(name))
+                        {
+                            seen.add(name);
+                            classNames.addEnd(name);
+                        }
+                    }
+                }
+
+                if (!matched)
+                {
+                    throw error(strFmt('The pattern %1 matches no test class on this environment.', entry));
+                }
+            }
+            else
+            {
+                this.checkTestClass(entry);
+
+                if (!seen.in(entry))
+                {
+                    seen.add(entry);
+                    classNames.addEnd(entry);
+                }
+            }
+        }
+
+        return classNames;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>suiteClasses</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the suite: every concrete <c>SysTestCase</c> class whose name starts with AAX and ends with Test.
+    /// </summary>
+    /// <returns>The class names, which a <c>Set</c> enumerates in name order.</returns>
+    private Set suiteClasses()
+    {
+        Set            names   = new Set(Types::String);
+        ListEnumerator classes = new SysDictClass(classNum(SysTestCase)).extendedBy(true).getEnumerator();
+
+        while (classes.moveNext())
+        {
+            SysDictClass dictClass = new SysDictClass(classes.current());
+            str          name      = dictClass.name();
+
+            if (strStartsWith(name, #ClassPrefix) && strEndsWith(name, #SuiteSuffix) && !dictClass.isAbstract())
+            {
+                names.add(name);
+            }
+        }
+
+        return names;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>checkTestClass</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Refuses anything but a concrete <c>SysTestCase</c> class whose name starts with AAX.
+    /// </summary>
+    /// <param name = "_className">The class name.</param>
+    private void checkTestClass(str _className)
+    {
+        if (!_className || !strStartsWith(_className, #ClassPrefix))
+        {
+            throw error(strFmt('Class %1 is not an AAX test class (its name must start with %2).', _className, #ClassPrefix));
+        }
+
+        SysDictClass dictClass = new SysDictClass(className2Id(_className));
+
+        if (!dictClass)
+        {
+            throw error(strFmt('Class %1 does not exist on this environment.', _className));
+        }
+
+        if (!dictClass.isExtending(classNum(SysTestCase)) || dictClass.isAbstract())
+        {
+            throw error(strFmt('Class %1 is not a concrete SysTestCase.', _className));
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>checkCompany</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Checks the company a class with no data dependency runs in.
+    /// </summary>
+    /// <param name = "_company">The company; blank means DAT, the company SysTestConsole runs in.</param>
+    /// <returns>The company.</returns>
+    private str checkCompany(str _company)
+    {
+        str company = _company ? _company : #DefaultCompany;
+
+        if (!CompanyInfo::findDataArea(company).RecId)
+        {
+            throw error(strFmt('Company %1 does not exist on this environment.', company));
+        }
+
+        return company;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>doRun</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the class, or one of its test methods, through <c>SysTestRunner</c> with an in-memory listener and fills
+    /// the result. The class's own suite applies, so its transaction mode and data dependencies are kept.
+    /// </summary>
+    /// <param name = "_result">The result.</param>
+    /// <param name = "_methodName">The one test method to run; blank runs the whole class.</param>
+    private void doRun(AAXXppTestRunResult _result, str _methodName)
+    {
+        AAXXppTestRunListener listener     = new AAXXppTestRunListener();
+        SysTestResult         testResult   = new SysTestResult();
+        str                   passedSymbol = enum2Symbol(enumNum(SysTestStatus), SysTestStatus::Passed);
+        int                   passed;
+        int                   failed;
+        int                   skipped;
+        int                   duration;
+
+        // A fresh result with only this listener keeps the file listeners of SysTestParameters off the AOS
+        testResult.addListener(listener);
+        SysTestRunner runner = _methodName
+            ? new SysTestRunner(this.suiteForMethod(_result.parmClassName(), _methodName), testResult)
+            : new SysTestRunner(_result.parmClassName(), testResult);
+
+        if (runner.getNumberOfTests() == 0)
+        {
+            throw error(strFmt('Class %1 has no test methods.', _result.parmClassName()));
+        }
+
+        runner.run();
+
+        ListEnumerator enumerator = listener.tests().getEnumerator();
+
+        while (enumerator.moveNext())
+        {
+            AAXXppTestRunTestInfo info = enumerator.current();
+            duration += info.parmDurationMs();
+
+            if (info.parmStatus() == passedSymbol)
+            {
+                passed++;
+            }
+            else if (info.parmStatus() == 'Skipped')
+            {
+                skipped++;
+            }
+            else
+            {
+                failed++;
+            }
+        }
+
+        _result.parmTests(listener.tests());
+        _result.parmTotal(listener.tests().elements());
+        _result.parmPassed(passed);
+        _result.parmFailed(failed);
+        _result.parmSkipped(skipped);
+        _result.parmDurationMs(duration);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>listMethods</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Fills the result with the test methods of the class, each with status NotRun, without running them.
+    /// </summary>
+    /// <param name = "_result">The result.</param>
+    private void listMethods(AAXXppTestRunResult _result)
+    {
+        SysTestCase    testCase = new SysDictClass(className2Id(_result.parmClassName())).makeObject();
+        ListEnumerator methods  = testCase.testMethods().getEnumerator();
+        List           tests    = new List(Types::Class);
+
+        while (methods.moveNext())
+        {
+            AAXXppTestRunTestInfo info = new AAXXppTestRunTestInfo();
+            info.parmClassName(_result.parmClassName());
+            info.parmMethodName(methods.current());
+            info.parmStatus('NotRun');
+            tests.addEnd(info);
+        }
+
+        _result.parmTests(tests);
+        _result.parmTotal(tests.elements());
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>suiteForMethod</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the class's own suite reduced to one test method, so the class's isolation and setup apply.
+    /// </summary>
+    /// <param name = "_className">The test class.</param>
+    /// <param name = "_methodName">The test method.</param>
+    /// <returns>The suite.</returns>
+    private SysTestSuite suiteForMethod(str _className, str _methodName)
+    {
+        SysTestCase    testCase = new SysDictClass(className2Id(_className)).makeObject();
+        SysTestSuite   suite    = testCase.createSuite();
+        ListEnumerator tests    = suite.parmTests().getEnumerator();
+        List           only     = new List(Types::Class);
+
+        while (tests.moveNext())
+        {
+            SysTest test = tests.current() as SysTest;
+
+            if (test && test.parmMethodName() == _methodName)
+            {
+                only.addEnd(test);
+            }
+        }
+
+        if (!only.elements())
+        {
+            throw error(strFmt('Class %1 has no test method %2.', _className, _methodName));
+        }
+
+        suite.parmTests(only);
+
+        return suite;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>joinList</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Joins a list of strings with commas.
+    /// </summary>
+    /// <param name = "_list">The list.</param>
+    /// <returns>The joined text.</returns>
+    private static str joinList(List _list)
+    {
+        str            text;
+        ListEnumerator items = _list.getEnumerator();
+
+        while (items.moveNext())
+        {
+            text += (text ? ',' : '') + items.current();
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>infologSince</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Collects the infolog lines written since a line number, one per line.
+    /// </summary>
+    /// <param name = "_from">The infolog line count before the operation.</param>
+    /// <returns>The lines.</returns>
+    private static str infologSince(int _from)
+    {
+        str text;
+
+        for (int i = _from + 1; i <= infologLine(); i++)
+        {
+            text += (text ? '\n' : '') + infolog.text(i);
+        }
+
+        return text;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

@@ -6,8 +6,8 @@
 /// <summary>
 /// Carries the preview result from <c>AAXWHSLabelPreviewController</c> to the
 /// <c>AAXWHSLabelPreviewDialog</c> form through <c>Args.parmObject()</c>. Holds the rendered
-/// PNG list, the source and final ZPL, the badge text, the layout and seed record identity, and
-/// the label size override chosen in the dialog.
+/// PNG list, the source and final ZPL, the badge text, the tokens printing would leave unresolved,
+/// the layout and seed record identity, and the label size override chosen in the dialog.
 /// </summary>
 public final class AAXWHSLabelPreviewContext
 {
@@ -30,6 +30,9 @@ public final class AAXWHSLabelPreviewContext
     private real    overrideWidthIn;
     private real    overrideHeightIn;
     private int     overrideDpi;
+
+    // Tokens left in the final ZPL because printing would not fill them either
+    private List    unresolvedTokens;
 }
 ]]></Declaration>
 		<Methods>
@@ -337,6 +340,61 @@ public final class AAXWHSLabelPreviewContext
         }
 
         return overrideDpi;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmUnresolvedTokens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets or sets the tokens left in the final ZPL because printing would not fill them either.
+    /// </summary>
+    /// <param name = "_unresolvedTokens">A <c>List</c> of <c>Types::String</c> token texts to set.</param>
+    /// <returns>The current list of unresolved tokens.</returns>
+    public List parmUnresolvedTokens(List _unresolvedTokens = null)
+    {
+        if (!prmIsDefault(_unresolvedTokens))
+        {
+            unresolvedTokens = _unresolvedTokens;
+        }
+
+        if (!unresolvedTokens)
+        {
+            unresolvedTokens = new List(Types::String);
+        }
+
+        return unresolvedTokens;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>badgeDisplayText</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the badge line shown in the dialog: the source badge followed by the tokens that printing
+    /// would leave unresolved, when there are any.
+    /// </summary>
+    /// <returns>The badge line.</returns>
+    public str badgeDisplayText()
+    {
+        List tokens = this.parmUnresolvedTokens();
+
+        if (tokens.empty())
+        {
+            return badgeText;
+        }
+
+        str             joined;
+        ListEnumerator  tokenEnum = tokens.getEnumerator();
+
+        while (tokenEnum.moveNext())
+        {
+            joined += (joined ? ', ' : '') + tokenEnum.current();
+        }
+
+        return strFmt('%1 | %2', badgeText, strFmt("@AAXWarehouseTools:PreviewUnresolvedTokens", joined));
     }
 
 ]]></Source>

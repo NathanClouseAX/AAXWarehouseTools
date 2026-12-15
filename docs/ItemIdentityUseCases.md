@@ -57,7 +57,7 @@ The GTINs use the GS1 example company prefix `0614141` with valid check digits �
 | `GTIN` | First hit | 10 GTIN · 20 Item number |
 | `BARCODE` | First hit | 10 Item barcode |
 | `SEARCH` | First hit | 10 Search name |
-| `COMBINED` | Concatenate (separator ` | `) | 10 External item number · 20 Variant product name *(Append dimension summary)* · 30 Item number |
+| `COMBINED` | Concatenate (separator `|`, joins as `A | B`) | 10 External item number · 20 Variant product name *(Append dimension summary)* · 30 Item number |
 
 Assign profiles on **Item identity menu item settings**, keyed by the menu item **name** (in USMF the names and titles are identical, e.g. `Sales Picking`).
 
@@ -94,6 +94,7 @@ Each supported scenario has its own guide — when to use it, the USMF records i
 | **Transfer receive**, **Transfer receive LP**, **GIT receive** | No line (transfer receiving is not covered). |
 | **RMA Receive**, **RMA and Putaway** | No line (return receiving is not covered). |
 | **Kanban receipt**, **RAFand putaway**, **Report serial number** | No line. |
+| Cluster put-away, transport loading, cycle count grouping work menu items | No line — they execute existing work but are not picking flows. |
 | Inquiries, license plate build/break, packing | No line. |
 | Screens before the item is known (PO scan, work id scan, location scan) | No line by design — it appears once the item is identified. |
 

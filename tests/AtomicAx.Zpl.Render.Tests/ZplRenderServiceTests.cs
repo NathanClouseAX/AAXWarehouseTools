@@ -63,6 +63,76 @@ namespace AtomicAx.Zpl.Render.Tests
         }
 
         [Fact]
+        public void TwoBlocksOfDifferentSize_EachRendersAtItsOwnSize()
+        {
+            string zpl =
+                "^XA^PW400^LL200^FO20,20^A0N,30,30^FDSmall^FS^XZ" +
+                "^XA^PW800^LL400^FO20,20^A0N,30,30^FDLarge^FS^XZ";
+
+            IList<byte[]> pngs = ZplRenderService.RenderToPngList(zpl, 8);
+
+            Assert.Equal(2, pngs.Count);
+            Assert.Equal((400, 200), DecodeDimensions(pngs[0]));
+            Assert.Equal((800, 400), DecodeDimensions(pngs[1]));
+        }
+
+        [Fact]
+        public void BlockWithoutSize_KeepsSizeOfBlockBefore()
+        {
+            string zpl =
+                "^XA^PW400^LL200^FO20,20^A0N,30,30^FDFirst^FS^XZ" +
+                "^XA^PW600^LL300^FO20,20^A0N,30,30^FDSecond^FS^XZ" +
+                "^XA^FO20,20^A0N,30,30^FDThird^FS^XZ";
+
+            IList<byte[]> pngs = ZplRenderService.RenderToPngList(zpl, 8);
+
+            Assert.Equal(3, pngs.Count);
+            Assert.Equal((600, 300), DecodeDimensions(pngs[2]));
+        }
+
+        [Fact]
+        public void FirstBlockWithoutSize_UsesFirstDeclaredSize()
+        {
+            string zpl =
+                "^XA^FO20,20^A0N,30,30^FDFirst^FS^XZ" +
+                "^XA^PW600^LL300^FO20,20^A0N,30,30^FDSecond^FS^XZ";
+
+            IList<byte[]> pngs = ZplRenderService.RenderToPngList(zpl, 8);
+
+            Assert.Equal(2, pngs.Count);
+            Assert.Equal((600, 300), DecodeDimensions(pngs[0]));
+            Assert.Equal((600, 300), DecodeDimensions(pngs[1]));
+        }
+
+        [Fact]
+        public void ExplicitDims_ApplyToEveryBlock()
+        {
+            string zpl =
+                "^XA^PW400^LL200^FO20,20^A0N,30,30^FDSmall^FS^XZ" +
+                "^XA^PW800^LL400^FO20,20^A0N,30,30^FDLarge^FS^XZ";
+
+            IList<byte[]> pngs = ZplRenderService.RenderToPngList(zpl, 10, 50, 25);
+
+            Assert.Equal(2, pngs.Count);
+            Assert.Equal((500, 250), DecodeDimensions(pngs[0]));
+            Assert.Equal((500, 250), DecodeDimensions(pngs[1]));
+        }
+
+        [Fact]
+        public void ExplicitWidthOnly_TakesHeightFromEachBlock()
+        {
+            string zpl =
+                "^XA^LL200^FO20,20^A0N,30,30^FDShort^FS^XZ" +
+                "^XA^LL400^FO20,20^A0N,30,30^FDTall^FS^XZ";
+
+            IList<byte[]> pngs = ZplRenderService.RenderToPngList(zpl, 10, 30, 0);
+
+            Assert.Equal(2, pngs.Count);
+            Assert.Equal((300, 200), DecodeDimensions(pngs[0]));
+            Assert.Equal((300, 400), DecodeDimensions(pngs[1]));
+        }
+
+        [Fact]
         public void NoPwOrLl_AndNoExplicitDims_ThrowsDimensionsMissing()
         {
             Assert.Throws<ZplDimensionsMissingException>(

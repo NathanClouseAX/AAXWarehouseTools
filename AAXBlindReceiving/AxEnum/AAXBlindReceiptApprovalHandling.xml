@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxEnum xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptApprovalHandling</Name>
+	<Label>@AAXBlindReceiving:ApprovalHandling</Label>
+	<EnumValues>
+		<AxEnumValue>
+			<Name>LeaveOpen</Name>
+			<Label>@AAXBlindReceiving:ApprovalLeaveOpen</Label>
+		</AxEnumValue>
+		<AxEnumValue>
+			<Name>SkipChangeManagement</Name>
+			<Label>@AAXBlindReceiving:ApprovalSkipChangeManagement</Label>
+			<Value>1</Value>
+		</AxEnumValue>
+	</EnumValues>
+</AxEnum>

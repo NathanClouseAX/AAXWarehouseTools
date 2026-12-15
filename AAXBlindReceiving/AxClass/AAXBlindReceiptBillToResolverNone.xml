@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptBillToResolverNone</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Implements the None bill-to method: orders created on the device have no bill-to customer.
+/// </summary>
+[AAXBlindReceiptBillToMethodAttribute(AAXBlindReceiptBillToMethod::None)]
+public final class AAXBlindReceiptBillToResolverNone extends AAXBlindReceiptBillToResolver
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>isRequired</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates that no bill-to customer is needed, so the device skips the customer step.
+    /// </summary>
+    /// <returns>Always false.</returns>
+    public boolean isRequired()
+    {
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>candidates</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds no customers; the method doesn't bill a customer.
+    /// </summary>
+    /// <param name = "_vendAccount">The vendor of the order.</param>
+    /// <returns>An empty container.</returns>
+    public container candidates(VendAccount _vendAccount)
+    {
+        return conNull();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>applyToOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Leaves the purchase order unchanged.
+    /// </summary>
+    /// <param name = "_purchTable">The purchase order.</param>
+    /// <param name = "_custAccount">Ignored.</param>
+    public void applyToOrder(PurchTable _purchTable, CustAccount _custAccount)
+    {
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

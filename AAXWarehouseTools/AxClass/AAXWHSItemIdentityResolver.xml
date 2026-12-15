@@ -39,7 +39,7 @@ public final class AAXWHSItemIdentityResolver
 
             if (_request.parmUseCache())
             {
-                container cached = AAXWHSItemIdentityCache::get(_request, inventDim, profile.ProfileVersion, parameters.CacheTtlMinutes);
+                container cached = AAXWHSItemIdentityCache::get(_request, inventDim, profile, parameters);
 
                 if (cached != conNull())
                 {
@@ -61,6 +61,7 @@ public final class AAXWHSItemIdentityResolver
 
             AAXWHSItemIdentityProfileId   profileId   = _request.parmProfileId();
             boolean                       concatenate = profile.ResolutionMode == AAXWHSItemIdentityResolutionMode::Concatenate;
+            str                           separator   = concatenate ? profile.effectiveSeparator() : '';
             AAXWHSItemIdentityProfileLine profileLine;
 
             // First hit wins unless the profile concatenates
@@ -88,7 +89,7 @@ public final class AAXWHSItemIdentityResolver
                     }
                     else
                     {
-                        result.parmValue(result.parmValue() + profile.Separator + value);
+                        result.parmValue(result.parmValue() + separator + value);
                     }
 
                     if (!concatenate)
@@ -100,7 +101,7 @@ public final class AAXWHSItemIdentityResolver
 
             if (_request.parmUseCache())
             {
-                AAXWHSItemIdentityCache::set(_request, inventDim, profile.ProfileVersion, parameters.CacheTtlMinutes, result);
+                AAXWHSItemIdentityCache::set(_request, inventDim, profile, parameters, result);
             }
         }
         catch

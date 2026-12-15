@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptPostService</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Posts the product receipt for the registered quantity of each blind receipt order in the current
+/// company, and deletes device-added lines whose registration was reversed before posting.
+/// </summary>
+public class AAXBlindReceiptPostService extends SysOperationServiceBase
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>post</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Deletes unregistered device-added lines, then posts the registered quantity of every blind
+    /// receipt order, one order at a time so a failure leaves the other orders posted.
+    /// </summary>
+    public void post()
+    {
+        int deleted = AAXBlindReceiptLineCleanup::deleteUnregisteredLines();
+        int posted;
+        int failed;
+
+        ListEnumerator orders = AAXBlindReceiptPostService::ordersToPost().getEnumerator();
+
+        while (orders.moveNext())
+        {
+            if (this.postOrder(orders.current()))
+            {
+                posted++;
+            }
+            else
+            {
+                failed++;
+            }
+        }
+
+        if (failed)
+        {
+            throw error(strFmt("@AAXBlindReceiving:PostSummary", posted, failed, deleted));
+        }
+
+        info(strFmt("@AAXBlindReceiving:PostSummary", posted, failed, deleted));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>ordersToPost</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds the blind receipt orders in the current company that have registered quantity to post. An
+    /// unconfirmed order in the pool of a profile whose workers create orders on the device is skipped:
+    /// the worker confirms it with Purchase order complete, and until then lines are still being entered.
+    /// </summary>
+    /// <returns>A list of purchase order numbers.</returns>
+    public static List ordersToPost()
+    {
+        List                   orders = new List(Types::String);
+        PurchTable             purchTable;
+        InventLocation         inventLocation;
+        AAXBlindReceiptProfile profile;
+        PurchLine              purchLine;
+        InventTransOrigin      inventTransOrigin;
+        InventTrans            inventTrans;
+
+        // Blind receipt orders are the orders in the pool of a blind receipt profile
+        while select PurchId, PurchPoolId, DocumentState from purchTable
+            where purchTable.PurchStatus != PurchStatus::Canceled
+            exists join inventLocation
+                where inventLocation.InventLocationId       == purchTable.InventLocationId
+                   && inventLocation.AAXBlindReceiptEnabled == NoYes::Yes
+            exists join profile
+                where profile.PurchPoolId == purchTable.PurchPoolId
+            exists join purchLine
+                where purchLine.PurchId   == purchTable.PurchId
+                   && purchLine.IsDeleted == NoYes::No
+            exists join inventTransOrigin
+                where inventTransOrigin.InventTransId == purchLine.InventTransId
+            exists join inventTrans
+                where inventTrans.InventTransOrigin == inventTransOrigin.RecId
+                   && inventTrans.StatusReceipt     == StatusReceipt::Registered
+        {
+            if (purchTable.DocumentState != VersioningDocumentState::Confirmed
+                && AAXBlindReceiptPostService::isDeviceCreatedPool(purchTable.PurchPoolId))
+            {
+                continue;
+            }
+
+            orders.addEnd(purchTable.PurchId);
+        }
+
+        return orders;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isDeviceCreatedPool</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a profile whose workers create orders on the device uses the purchase pool.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool of the order.</param>
+    /// <returns>True if a device-created profile uses the pool; otherwise, false.</returns>
+    private static boolean isDeviceCreatedPool(PurchPoolId _purchPoolId)
+    {
+        AAXBlindReceiptProfile profile;
+
+        select firstonly RecId from profile
+            where profile.PurchPoolId == _purchPoolId
+               && profile.OrderStart  == AAXBlindReceiptOrderStart::DeviceCreated;
+
+        return profile.RecId != 0;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>postOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Posts the product receipt for the registered quantity of one order.
+    /// </summary>
+    /// <param name = "_purchId">The blind receipt order.</param>
+    /// <returns>True if a product receipt was posted; otherwise, false.</returns>
+    protected boolean postOrder(PurchId _purchId)
+    {
+        #OCCRetryCount
+        boolean posted;
+
+        try
+        {
+            ttsbegin;
+
+            PurchTable purchTable = PurchTable::find(_purchId);
+
+            // Product receipts post only for confirmed orders
+            if (purchTable.DocumentState != VersioningDocumentState::Confirmed)
+            {
+                this.confirmOrder(purchTable);
+                purchTable = PurchTable::find(_purchId);
+            }
+
+            PackingSlipId receiptNumber = AAXBlindReceiptPostService::receiptNumber(purchTable);
+
+            PurchFormLetter formLetter = PurchFormLetter_PackingSlip::newPackingSlip();
+            formLetter.parmLoadFromSysLastValue(false);
+            formLetter.parmCallerTable(purchTable);
+            formLetter.purchTable(purchTable);
+            formLetter.parmParmTableNum(receiptNumber);
+            formLetter.sumNum(receiptNumber);
+            formLetter.transDate(DateTimeUtil::getSystemDate(DateTimeUtil::getUserPreferredTimeZone()));
+
+            // Registered quantity only
+            formLetter.specQty(PurchUpdate::Recorded);
+            formLetter.proforma(NoYes::No);
+            formLetter.printFormLetter(NoYes::No);
+            formLetter.usePrintManagement(false);
+            formLetter.printout(Printout::Current);
+            formLetter.chooseLines(true);
+            formLetter.runOperation();
+
+            VendPackingSlipJour vendPackingSlipJour;
+
+            select firstonly RecId from vendPackingSlipJour
+                where vendPackingSlipJour.PurchId       == _purchId
+                   && vendPackingSlipJour.PackingSlipId == receiptNumber;
+
+            posted = vendPackingSlipJour.RecId != 0;
+
+            ttscommit;
+        }
+        catch (Exception::Deadlock)
+        {
+            // Retry a few times, then leave the order for the next run
+            if (xSession::currentRetryCount() < #RetryNum)
+            {
+                retry;
+            }
+
+            posted = false;
+        }
+        catch (Exception::UpdateConflict)
+        {
+            if (xSession::currentRetryCount() < #RetryNum)
+            {
+                retry;
+            }
+
+            posted = false;
+        }
+        catch
+        {
+            posted = false;
+        }
+
+        if (!posted)
+        {
+            warning(strFmt("@AAXBlindReceiving:PostOrderFailed", _purchId));
+        }
+
+        return posted;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>confirmOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Confirms a blind receipt order, so its product receipt can be posted.
+    /// </summary>
+    /// <param name = "_purchTable">The blind receipt order.</param>
+    protected void confirmOrder(PurchTable _purchTable)
+    {
+        AAXBlindReceiptOrderService::runConfirmation(_purchTable);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receiptNumber</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the next unused product receipt number of an order: the order number followed by a
+    /// sequence number, such as <c>00000123-2</c> for its second nightly posting. When that doesn't
+    /// fit the field, the start of the order number is cut.
+    /// </summary>
+    /// <param name = "_purchTable">The blind receipt order.</param>
+    /// <returns>A product receipt number not yet used.</returns>
+    public static PackingSlipId receiptNumber(PurchTable _purchTable)
+    {
+        VendPackingSlipJour vendPackingSlipJour;
+        PackingSlipId       receiptNumber;
+        int                 maxLength = new DictType(extendedTypeNum(PackingSlipId)).stringLen();
+        int                 sequence;
+
+        do
+        {
+            sequence++;
+            str suffix  = strFmt('-%1', sequence);
+            str orderId = _purchTable.PurchId;
+
+            // Keep the end of the order number, which tells orders apart
+            if (strLen(orderId) + strLen(suffix) > maxLength)
+            {
+                orderId = subStr(orderId, strLen(orderId) - (maxLength - strLen(suffix)) + 1, maxLength - strLen(suffix));
+            }
+
+            receiptNumber = orderId + suffix;
+
+            select firstonly RecId from vendPackingSlipJour
+                where vendPackingSlipJour.PackingSlipId == receiptNumber;
+        }
+        while (vendPackingSlipJour.RecId);
+
+        return receiptNumber;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

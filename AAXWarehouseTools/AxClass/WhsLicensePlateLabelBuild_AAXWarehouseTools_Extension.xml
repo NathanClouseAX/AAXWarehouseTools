@@ -5,7 +5,7 @@
 		<Declaration><![CDATA[
 /// <summary>
 /// Extension of the <c>WhsLicensePlateLabelBuild</c> class for the AAXWarehouseTools model.
-/// Renders and attaches captured labels as soon as the label build transaction has committed.
+/// Renders and attaches the labels a build captured when the build ran outside a transaction.
 /// </summary>
 [ExtensionOf(classStr(WhsLicensePlateLabelBuild))]
 final class WhsLicensePlateLabelBuild_AAXWarehouseTools_Extension
@@ -17,20 +17,17 @@ final class WhsLicensePlateLabelBuild_AAXWarehouseTools_Extension
 				<Name>buildLicensePlateLabels</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Extends <c>buildLicensePlateLabels</c> to render pending captured labels once the base
-    /// implementation, called with <c>next</c>, has completed outside any transaction. Inside an
-    /// outer transaction the rendering is left to the scheduled batch.
+    /// Extends <c>buildLicensePlateLabels</c> to render the labels this session captured once the
+    /// base implementation, called with <c>next</c>, has completed outside any transaction. Inside an
+    /// outer transaction, as in mobile flows, the labels are rendered after the device step or by the
+    /// render batch.
     /// </summary>
     /// <returns>The label id returned by the base implementation.</returns>
     public WHSLabelId buildLicensePlateLabels()
     {
         WHSLabelId ret = next buildLicensePlateLabels();
 
-        if (appl.ttsLevel() == 0
-            && WHSParameters::find().aaxIsPreviewToWorkAttachmentEnabled())
-        {
-            AAXWHSLabelCaptureRenderService::renderPendingInline();
-        }
+        AAXWHSLabelCaptureRenderService::renderSessionStaged();
 
         return ret;
     }

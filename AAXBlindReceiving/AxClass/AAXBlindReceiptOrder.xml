@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptOrder</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Provides the checks that decide whether a purchase order is a blind receipt order, which is an
+/// order in the purchase pool of a blind receipt profile, and whether the Blind PO receiving mobile
+/// flow may add lines to it.
+/// </summary>
+public final class AAXBlindReceiptOrder
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>isBlindReceiptPool</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a purchase pool marks blind receipt orders, because a blind receipt profile
+    /// uses it. When a warehouse is given, it must also have blind PO receiving turned on.
+    /// </summary>
+    /// <param name = "_purchPoolId">The purchase pool to check.</param>
+    /// <param name = "_inventLocationId">The warehouse whose setting applies; optional.</param>
+    /// <returns>True if the pool marks blind receipt orders; otherwise, false.</returns>
+    public static boolean isBlindReceiptPool(PurchPoolId _purchPoolId, InventLocationId _inventLocationId = '')
+    {
+        return _purchPoolId
+            && AAXBlindReceiptProfile::isBlindReceiptPool(_purchPoolId)
+            && (!_inventLocationId || InventLocation::find(_inventLocationId).AAXBlindReceiptEnabled);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isBlindReceiptOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether a purchase order is a blind receipt order.
+    /// </summary>
+    /// <param name = "_purchTable">The purchase order to check.</param>
+    /// <returns>True if the order is in the pool of a blind receipt profile and its warehouse has blind
+    /// PO receiving turned on; otherwise, false.</returns>
+    public static boolean isBlindReceiptOrder(PurchTable _purchTable)
+    {
+        return _purchTable.InventLocationId
+            && AAXBlindReceiptOrder::isBlindReceiptPool(_purchTable.PurchPoolId, _purchTable.InventLocationId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>receivingError</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Finds why a worker cannot receive against a purchase order at a warehouse. The warehouse
+    /// must have blind PO receiving turned on, and the order must be for that warehouse, in the pool
+    /// of the blind receipt profile, and not cancelled; an order whose earlier lines are already
+    /// received is accepted. On a menu item whose profile receives the lead's orders, an order under
+    /// change management is refused.
+    /// </summary>
+    /// <param name = "_purchId">The purchase order number the worker scanned or keyed.</param>
+    /// <param name = "_inventLocationId">The worker's warehouse.</param>
+    /// <param name = "_profile">The blind receipt profile of the menu item; without one, the pool of any
+    /// profile is accepted.</param>
+    /// <returns>The message to show the worker, or an empty string when the order can be received.</returns>
+    public static str receivingError(PurchId _purchId, InventLocationId _inventLocationId, AAXBlindReceiptProfile _profile = null)
+    {
+        boolean hasProfile = _profile != null && _profile.RecId != 0;
+
+        if (!InventLocation::find(_inventLocationId).AAXBlindReceiptEnabled)
+        {
+            return strFmt("@AAXBlindReceiving:ErrNotEnabled", _inventLocationId);
+        }
+
+        if (hasProfile && !_profile.PurchPoolId)
+        {
+            return strFmt("@AAXBlindReceiving:ErrProfileNoPool", _profile.ProfileId);
+        }
+
+        PurchTable purchTable = PurchTable::find(_purchId);
+
+        if (!purchTable)
+        {
+            return strFmt("@AAXBlindReceiving:ErrOrderNotFound", _purchId);
+        }
+
+        if (!purchTable.InventLocationId)
+        {
+            return strFmt("@AAXBlindReceiving:ErrNoWarehouse", _purchId);
+        }
+
+        if (purchTable.InventLocationId != _inventLocationId)
+        {
+            return strFmt("@AAXBlindReceiving:ErrWrongWarehouse", _purchId, purchTable.InventLocationId, _inventLocationId);
+        }
+
+        boolean inPool = hasProfile
+            ? purchTable.PurchPoolId == _profile.PurchPoolId
+            : AAXBlindReceiptOrder::isBlindReceiptPool(purchTable.PurchPoolId);
+
+        if (purchTable.PurchaseType != PurchaseType::Purch || !inPool)
+        {
+            return strFmt("@AAXBlindReceiving:ErrNotBlindOrder", _purchId);
+        }
+
+        if (purchTable.PurchStatus == PurchStatus::Canceled)
+        {
+            return strFmt("@AAXBlindReceiving:ErrOrderCancelled", _purchId);
+        }
+
+        // Receiving refuses a draft and change management refuses new lines once approved. Orders
+        // created on the device and left open for approval are resumed on purpose, so only lead orders
+        if (hasProfile
+            && _profile.OrderStart == AAXBlindReceiptOrderStart::LeadCreated
+            && purchTable.ChangeRequestRequired)
+        {
+            return strFmt("@AAXBlindReceiving:ErrOrderChangeManagement", _purchId);
+        }
+
+        return '';
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

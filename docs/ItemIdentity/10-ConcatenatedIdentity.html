@@ -67,7 +67,7 @@ img { max-width: 100%; }
 </table>
 <h2 id="configure">Configure</h2>
 <ol>
-<li><strong>Item identity profiles</strong>: <code>COMBINED</code> — <em>Resolution mode</em> = <strong>Concatenate</strong>, <em>Separator</em> = <code>|</code> (the shipped default); lines 10 <em>External item number</em>, 20 <em>Variant product name</em> (Append dimension summary), 30 <em>Item number</em>.</li>
+<li><strong>Item identity profiles</strong>: <code>COMBINED</code> — <em>Resolution mode</em> = <strong>Concatenate</strong>, <em>Separator</em> = <code>|</code> (the shipped default), <em>Use separator as typed</em> cleared; lines 10 <em>External item number</em>, 20 <em>Variant product name</em> (Append dimension summary), 30 <em>Item number</em>.</li>
 <li><strong>Item identity menu item settings</strong>: <code>Sales Picking</code> → <code>COMBINED</code>.</li>
 </ol>
 <h2 id="try-it-on-usmf">Try it on USMF</h2>
@@ -102,6 +102,7 @@ img { max-width: 100%; }
 <h2 id="how-it-resolves">How it resolves</h2>
 <ul>
 <li>Every line runs in sequence order; each value that resolves is appended with the separator. Lines that miss contribute nothing (no empty separators).</li>
+<li>The separator is trimmed and padded with one space on each side, so <code>|</code>, <code> |</code> and <code>|</code> all join as <code>A | B</code>; a blank separator joins with one space. With <strong>Use separator as typed</strong>, the separator is used exactly as entered (<code>#</code> joins as <code>A#B</code>). Trailing spaces are never saved, so a separator used as typed cannot end in a space.</li>
 <li>The <strong>first</strong> contributing line is reported as the winning source (in Test resolution); the value is the full joined text.</li>
 <li>The fallback applies only when <strong>no</strong> line resolves.</li>
 </ul>
@@ -117,6 +118,10 @@ img { max-width: 100%; }
 <tr>
 <td>Values are hard to tell apart</td>
 <td>The dimension summary uses <code>/</code> and <code>-</code> internally; pick a separator that differs from both (the default <code>|</code> does).</td>
+</tr>
+<tr>
+<td>Values run together, or a space is missing after the separator</td>
+<td><strong>Use separator as typed</strong> is selected; clear it to get one space on each side.</td>
 </tr>
 <tr>
 <td>Text wraps or is cut on the device</td>

@@ -4,8 +4,8 @@
 	<SourceCode>
 		<Declaration><![CDATA[
 /// <summary>
-/// Supplies sample token values for the label preview. Provides a fixed map for record-less
-/// tokens and type-aware values for record-qualified tokens, so a layout renders fully
+/// Supplies sample token values for the label preview. Provides fixed values for well-known
+/// field names and type-aware values for other fields, so the tokens printing would fill render
 /// populated even when no live record is available.
 /// </summary>
 public final class AAXWHSLabelPreviewSampleData
@@ -17,7 +17,8 @@ public final class AAXWHSLabelPreviewSampleData
 				<Name>sampleParameterMap</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Builds the sample token map used to substitute record-less placeholders during preview.
+    /// Builds the map of fixed sample values for well-known field names, used before the type-aware
+    /// values so an identifier reads the same in every token.
     /// </summary>
     /// <returns>A <c>Map</c> of <c>Types::String</c> keys and values holding the sample token values.</returns>
     public static Map sampleParameterMap()
@@ -75,9 +76,16 @@ public final class AAXWHSLabelPreviewSampleData
     /// </summary>
     /// <param name = "_recordName">The token record name, optionally carrying a trailing _&lt;digits&gt; datasource alias suffix.</param>
     /// <param name = "_fieldName">The token field name.</param>
-    /// <returns>A type-aware sample value when the record resolves to a real table field; otherwise a value derived from the field name. Never empty.</returns>
+    /// <returns>The fixed sample for a well-known field name, a type-aware sample value when the record resolves to a real table field, or otherwise a value derived from the field name. Never empty.</returns>
     public static str sampleValueForField(str _recordName, str _fieldName)
     {
+        // Well-known identifiers use the same value wherever they appear
+        Map fixedValues = AAXWHSLabelPreviewSampleData::sampleParameterMap();
+        if (fixedValues.exists(_fieldName))
+        {
+            return fixedValues.lookup(_fieldName);
+        }
+
         TableId tableId = AAXWHSLabelPreviewSampleData::resolveTableId(_recordName);
 
         if (tableId)
@@ -302,40 +310,6 @@ public final class AAXWHSLabelPreviewSampleData
         }
 
         return result;
-    }
-
-]]></Source>
-			</Method>
-			<Method>
-				<Name>sampleMapForRecordTokens</Name>
-				<Source><![CDATA[
-    /// <summary>
-    /// Builds a named parameter map for one record name with a sample value for each field
-    /// referenced by that record's tokens.
-    /// </summary>
-    /// <param name = "_recordName">The token record name used as the map name.</param>
-    /// <param name = "_fieldNames">A <c>Set</c> of the field names referenced for the record.</param>
-    /// <returns>A <c>Map</c> of field names to sample values, or <c>null</c> when there are no field names.</returns>
-    public static Map sampleMapForRecordTokens(str _recordName, Set _fieldNames)
-    {
-        if (!_fieldNames || _fieldNames.empty())
-        {
-            return null;
-        }
-
-        Map sampleMap = new Map(Types::String, Types::String);
-        SetEnumerator se = _fieldNames.getEnumerator();
-
-        while (se.moveNext())
-        {
-            str fieldName = se.current();
-            if (fieldName && !sampleMap.exists(fieldName))
-            {
-                sampleMap.insert(fieldName, AAXWHSLabelPreviewSampleData::sampleValueForField(_recordName, fieldName));
-            }
-        }
-
-        return sampleMap;
     }
 
 ]]></Source>

@@ -82,7 +82,11 @@ img { max-width: 100%; }
 <tbody>
 <tr>
 <td><code>azure-pipelines.yml</code></td>
-<td>The pipeline: check out every package, restore the X++ build packages, stamp the model versions, build the ZPL renderer, compile the packages, create and publish the deployable packages. It lists the other repositories and each package's project.</td>
+<td>The pipeline: check out every package, restore the X++ build packages, stamp the model versions, build the ZPL renderer, compile the packages, run the renderer's unit tests, create and publish the deployable packages. It lists the other repositories and each package's project.</td>
+</tr>
+<tr>
+<td><code>tests/AtomicAx.Zpl.Render.Tests</code></td>
+<td>The renderer's unit tests (xUnit), run by the pipeline on .NET Framework 4.7.2 and .NET 8.</td>
 </tr>
 <tr>
 <td><code>pipeline/build-packages.yml</code></td>
@@ -123,12 +127,14 @@ img { max-width: 100%; }
 <li>Stamps every model descriptor with the build number (<code>yy.MM.dd.n</code>).</li>
 <li>Builds the ZPL renderer for .NET Framework 4.7.2. Its post-build step merges the dependencies into one assembly and places it in the model <code>bin</code> folder.</li>
 <li>Compiles each package. The X++ build copies the model <code>bin</code> folder and the project's referenced assemblies into the compiled model, so both custom assemblies travel with it. It then checks that every model of each package was compiled.</li>
+<li>Runs the renderer's unit tests on .NET Framework 4.7.2, the AOS runtime, and on .NET 8, and publishes the results to the run's <strong>Tests</strong> tab. A failing test fails the build before any package is created. The tests run after the compile because they build the renderer in Debug, the configuration the AAXWarehouseTools project resolves its renderer reference in; they're built with <code>AAXSkipDeploy=true</code>, so nothing they build reaches the model <code>bin</code> folder.</li>
 <li>Creates two deployable packages holding every compiled package, and publishes them, with the compile logs, as the <code>drop</code> artifact:
 <ul>
 <li><code>AXDeployableRuntime_&lt;build&gt;.zip</code> — for environments managed in Lifecycle Services.</li>
 <li><code>CloudDeployablePackage</code> — for environments managed in the Power Platform admin center.</li>
 </ul>
 </li>
+<li>Compiles the X++ test package <code>AAXWarehouseToolsTests</code> (<code>tests/AAXWarehouseToolsTests</code>) and publishes the <code>test-package</code> artifact: a <code>CloudDeployablePackage</code> holding every package of the <code>drop</code> plus the test package, for the <a href="UdeTestPipeline.html">UDE test pipeline</a>. It's built after the <code>drop</code> is published, so the <code>drop</code> never contains the tests.</li>
 </ol>
 <p>The pipeline runs on pushes and pull requests to <code>main</code>, skipping changes that only touch documentation. Manual runs can target any branch.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>
@@ -155,6 +161,10 @@ img { max-width: 100%; }
 <tr>
 <td>The compiler cannot find <code>AtomicAx.Zpl.Render</code> or <code>AAXWarehouseTools.Feature.FnO</code></td>
 <td>The renderer step must succeed before the X++ step, and the X++ step's <code>ReferencePath</code> must include the compiled model <code>bin</code> folder.</td>
+</tr>
+<tr>
+<td><em>Test ZPL renderer</em> fails</td>
+<td>A renderer unit test failed; the run's <strong>Tests</strong> tab names it. Reproduce locally with <code>dotnet test tests\AtomicAx.Zpl.Render.Tests\AtomicAx.Zpl.Render.Tests.csproj -p:AAXSkipDeploy=true</code>. Leave <code>AAXSkipDeploy=true</code> on: without it the test build's net472 renderer overwrites the merged assembly in the model <code>bin</code> folder.</td>
 </tr>
 <tr>
 <td><em>Update Model Version</em> reports no descriptor</td>

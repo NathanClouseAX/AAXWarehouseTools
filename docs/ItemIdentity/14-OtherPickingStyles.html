@@ -123,7 +123,7 @@ Item identity:   CR-4471-BL
 </tbody>
 </table>
 <h2 id="how-it-resolves">How it resolves</h2>
-<p>All of these execute work through the standard pick and put screen builders, which is where the line is added. Each work line resolves with its own item, variant and — for sales work — its own order's customer, so a cluster mixing orders for different customers shows each customer's own number.</p>
+<p>All of these execute existing work through the standard pick and put screen builders, which is where the line is added. Other flows use the same builders internally — movement by template, the put step of transfer order, license plate, mixed license plate and return order <em>and locate</em> receiving, report as finished, kanban put, cluster put-away, cycle count grouping, transport loading — and get no line even with a settings row: the line is added only for work menu items with <em>Use existing work</em> = Yes directed in one of the ways above (or pick and pack). Each work line resolves with its own item, variant and — for sales work — its own order's customer, so a cluster mixing orders for different customers shows each customer's own number.</p>
 <h2 id="troubleshooting">Troubleshooting</h2>
 <table>
 <thead>

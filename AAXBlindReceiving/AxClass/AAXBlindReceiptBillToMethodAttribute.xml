@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptBillToMethodAttribute</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Marks the <c>AAXBlindReceiptBillToResolver</c> class that implements a bill-to method of the
+/// blind receipt profile.
+/// </summary>
+public final class AAXBlindReceiptBillToMethodAttribute extends SysAttribute implements SysExtensionIAttribute
+{
+    AAXBlindReceiptBillToMethod billToMethod;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes the attribute for a bill-to method.
+    /// </summary>
+    /// <param name = "_billToMethod">The bill-to method the decorated class implements.</param>
+    public void new(AAXBlindReceiptBillToMethod _billToMethod)
+    {
+        super();
+
+        billToMethod = _billToMethod;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>parmCacheKey</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the key the extension framework caches the class lookup under.
+    /// </summary>
+    /// <returns>The cache key for the bill-to method.</returns>
+    [Hookable(false)]
+    public str parmCacheKey()
+    {
+        return classStr(AAXBlindReceiptBillToMethodAttribute) + ';' + int2Str(enum2int(billToMethod));
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>useSingleton</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates that one shared instance of each resolver is used; resolvers hold no state.
+    /// </summary>
+    /// <returns>Always true.</returns>
+    [Hookable(false)]
+    public boolean useSingleton()
+    {
+        return true;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

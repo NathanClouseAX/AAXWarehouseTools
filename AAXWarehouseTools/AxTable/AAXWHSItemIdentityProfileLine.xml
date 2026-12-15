@@ -110,13 +110,21 @@ public class AAXWHSItemIdentityProfileLine extends common
 				<Source><![CDATA[
     /// <summary>
     /// Updates the line and bumps the parent profile version so cached resolutions become
-    /// stale.
+    /// stale. A line moved to another profile bumps the profile it left as well.
     /// </summary>
     public void update()
     {
+        // Capture before super() overwrites orig
+        AAXWHSItemIdentityProfileId origProfileId = this.orig().ProfileId;
+
         super();
 
         AAXWHSItemIdentityProfile::bumpVersion(this.ProfileId);
+
+        if (origProfileId && origProfileId != this.ProfileId)
+        {
+            AAXWHSItemIdentityProfile::bumpVersion(origProfileId);
+        }
     }
 
 ]]></Source>

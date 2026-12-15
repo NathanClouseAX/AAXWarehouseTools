@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptLineRegistrationWorkCreate</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Registers a purchase order line onto a license plate and creates its put-away work as the
+/// standard Purchase order line receiving mobile flow does, including the work process that work
+/// policies are set up for.
+/// </summary>
+public final class AAXBlindReceiptLineRegistrationWorkCreate extends WhsWorkCreatePurchLine
+{
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>new</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Initializes the work creation for a purchase order line with the purchase order line
+    /// receiving work process.
+    /// </summary>
+    /// <param name = "_common">The purchase order line to receive.</param>
+    /// <param name = "_workCreateId">The work creation number; a new one is taken when empty.</param>
+    public void new(Common _common, WHSWorkCreateId _workCreateId = '')
+    {
+        super(_common, _workCreateId);
+
+        // Only subclasses can set it; the mobile flow sets the same value
+        this.parmWorkProcess(WhsWorkProcess::PurchaseLineReceiving);
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

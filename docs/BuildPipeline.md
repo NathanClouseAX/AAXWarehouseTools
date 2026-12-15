@@ -19,7 +19,8 @@ Pushes to the other repositories don't start a build. Their changes go out with 
 
 | File | Purpose |
 |---|---|
-| `azure-pipelines.yml` | The pipeline: check out every package, restore the X++ build packages, stamp the model versions, build the ZPL renderer, compile the packages, create and publish the deployable packages. It lists the other repositories and each package's project. |
+| `azure-pipelines.yml` | The pipeline: check out every package, restore the X++ build packages, stamp the model versions, build the ZPL renderer, compile the packages, run the renderer's unit tests, create and publish the deployable packages. It lists the other repositories and each package's project. |
+| `tests/AtomicAx.Zpl.Render.Tests` | The renderer's unit tests (xUnit), run by the pipeline on .NET Framework 4.7.2 and .NET 8. |
 | `pipeline/build-packages.yml` | The steps that compile each package and check that every model of each package was compiled. |
 | `pipeline/packages.config` | The X++ build packages and their versions. |
 | `pipeline/nuget.config` | The Azure Artifacts feed the build packages are restored from. |
@@ -47,9 +48,11 @@ No pipeline variables are required.
 3. Stamps every model descriptor with the build number (`yy.MM.dd.n`).
 4. Builds the ZPL renderer for .NET Framework 4.7.2. Its post-build step merges the dependencies into one assembly and places it in the model `bin` folder.
 5. Compiles each package. The X++ build copies the model `bin` folder and the project's referenced assemblies into the compiled model, so both custom assemblies travel with it. It then checks that every model of each package was compiled.
-6. Creates two deployable packages holding every compiled package, and publishes them, with the compile logs, as the `drop` artifact:
+6. Runs the renderer's unit tests on .NET Framework 4.7.2, the AOS runtime, and on .NET 8, and publishes the results to the run's **Tests** tab. A failing test fails the build before any package is created. The tests run after the compile because they build the renderer in Debug, the configuration the AAXWarehouseTools project resolves its renderer reference in; they're built with `AAXSkipDeploy=true`, so nothing they build reaches the model `bin` folder.
+7. Creates two deployable packages holding every compiled package, and publishes them, with the compile logs, as the `drop` artifact:
    - `AXDeployableRuntime_<build>.zip` — for environments managed in Lifecycle Services.
    - `CloudDeployablePackage` — for environments managed in the Power Platform admin center.
+8. Compiles the X++ test package `AAXWarehouseToolsTests` (`tests/AAXWarehouseToolsTests`) and publishes the `test-package` artifact: a `CloudDeployablePackage` holding every package of the `drop` plus the test package, for the [UDE test pipeline](UdeTestPipeline.md). It's built after the `drop` is published, so the `drop` never contains the tests.
 
 The pipeline runs on pushes and pull requests to `main`, skipping changes that only touch documentation. Manual runs can target any branch.
 
@@ -61,6 +64,7 @@ The pipeline runs on pushes and pull requests to `main`, skipping changes that o
 | *Unable to find version* during restore | A version in `pipeline/packages.config` is not in the feed. Align it with the pushed packages. |
 | 401 or 403 during restore | The build identity cannot read the feed — see step 2 above, including the job authorization scope setting. |
 | The compiler cannot find `AtomicAx.Zpl.Render` or `AAXWarehouseTools.Feature.FnO` | The renderer step must succeed before the X++ step, and the X++ step's `ReferencePath` must include the compiled model `bin` folder. |
+| *Test ZPL renderer* fails | A renderer unit test failed; the run's **Tests** tab names it. Reproduce locally with `dotnet test tests\AtomicAx.Zpl.Render.Tests\AtomicAx.Zpl.Render.Tests.csproj -p:AAXSkipDeploy=true`. Leave `AAXSkipDeploy=true` on: without it the test build's net472 renderer overwrites the merged assembly in the model `bin` folder. |
 | *Update Model Version* reports no descriptor | The checkout path changed; the descriptor is expected at `Metadata\AAXWarehouseTools\Descriptor`. |
 | A checkout of another repository fails with *Repository not found* or a permission prompt | The Azure Pipelines GitHub App can't read that repository, or the pipeline isn't permitted to use the service connection or the MVP-FO repository. See setup step 5. |
 | *Build X++ package* fails for one of the other packages | Read that package's compile log in the `drop` artifact's `Logs` folder. A package that references Microsoft packages outside the restored build packages needs those packages added to `pipeline/packages.config`. |

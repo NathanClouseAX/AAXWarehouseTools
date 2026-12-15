@@ -1,0 +1,1141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<AxClass xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+	<Name>AAXBlindReceiptPerLineExecuteDisplay</Name>
+	<SourceCode>
+		<Declaration><![CDATA[
+/// <summary>
+/// Executes the Blind PO receiving flow that puts each line on its own license plate. The worker starts
+/// or resumes an order, enters lines of item and quantity, with the batch or serial number the item
+/// needs, without a license plate, then completes and confirms the order. Lines are registered as they
+/// are entered or once the order is confirmed, as the menu item's blind receipt profile sets;
+/// registration creates the plate and its put-away work.
+/// </summary>
+[WHSWorkExecuteMode(WHSWorkExecuteMode::AAXBlindPOReceiptPerLine)]
+public class AAXBlindReceiptPerLineExecuteDisplay extends WHSWorkExecuteDisplay
+{
+    private const str ItemControl     = 'AAXBlindItem';
+    private const str QtyControl      = 'AAXBlindQty';
+    private const str UnitControl     = 'AAXBlindUnit';
+    private const str BatchControl    = 'AAXBlindBatchId';
+    private const str SerialControl   = 'AAXBlindSerialId';
+    private const str LineNumControl  = 'AAXBlindLineNum';
+    private const str NewQtyControl   = 'AAXBlindNewQty';
+    private const str ShowListButton  = 'AAXBlindShowList';
+    private const str RetryButton     = 'AAXBlindRetryRegistration';
+    private const str NewOrderButton  = 'AAXBlindNewOrder';
+
+    private const int ItemStep        = 7010;
+    private const int ProductDimStep  = 7011;
+    private const int QtyStep         = 7012;
+    private const int TrackingStep    = 7013;
+    private const int ListStep        = 7014;
+    private const int DoneStep        = 7015;
+
+    private AAXBlindReceiptProfile profile;
+}
+]]></Declaration>
+		<Methods>
+			<Method>
+				<Name>displayForm</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the submitted screen and builds the next one.
+    /// </summary>
+    /// <param name = "_con">Container holding the submitted screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>Container holding the next screen.</returns>
+    public container displayForm(container _con, str _buttonClicked = '')
+    {
+        WHSRFPassthrough conPass = WHSRFPassthrough::create(conPeek(_con, 2));
+        container        ret;
+
+        pass    = pass ? this.combineMaps(pass, conPass) : conPass;
+        userId  = pass.lookupStr(#UserId);
+        profile = AAXBlindReceiptProfile::findForMenuItem(pass.lookupStr(#MenuItem));
+
+        if (!profile.RecId)
+        {
+            ret  = this.screens().buildProfileError(this.title());
+            step = 0;
+        }
+        else
+        {
+            ret = this.buildNextScreen(_con, _buttonClicked);
+        }
+
+        ret = this.addCancelButton(ret, 1, true);
+
+        return this.updateModeStepPass(ret, mode, step, pass);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildNextScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the action of the pressed button or the submitted step, and builds the next screen.
+    /// </summary>
+    /// <param name = "_con">Container holding the submitted screen.</param>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container buildNextScreen(container _con, str _buttonClicked)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        boolean                      back    = _buttonClicked == AAXBlindReceiptScreenBuilder::BackButton;
+        container                    ret;
+
+        switch (_buttonClicked)
+        {
+            case AAXBlindReceiptScreenBuilder::ChangeVendorButton:
+                if (screens.changeVendor())
+                {
+                    return this.startScreen();
+                }
+                return this.buildItemScreen(screens.parmMessage());
+
+            case AAXBlindReceiptScreenBuilder::OrderCompleteButton:
+                return this.buildSummary();
+
+            case ShowListButton:
+                return this.buildLineList();
+        }
+
+        switch (step)
+        {
+            case AAXBlindReceiptScreenBuilder::VendorStep:
+                if (_buttonClicked == AAXBlindReceiptScreenBuilder::ResumeOrderButton)
+                {
+                    return this.fromScreens(screens, screens.buildResume(this.title()));
+                }
+                return this.fromScreens(screens, screens.processVendor(_con, this.title()));
+
+            case AAXBlindReceiptScreenBuilder::CustomerStep:
+                if (back)
+                {
+                    return this.startScreen();
+                }
+                return this.fromScreens(screens, screens.processCustomer(_con, this.title()));
+
+            case AAXBlindReceiptScreenBuilder::OrderStep:
+                if (back)
+                {
+                    return this.startScreen();
+                }
+                return this.fromScreens(screens, screens.processOrderNumber(_con, this.title(), this.isDeviceCreated()));
+
+            case ItemStep:
+                return this.processItem(_con);
+
+            case AAXBlindReceiptScreenBuilder::ItemChoiceStep:
+                if (back)
+                {
+                    return this.buildItemScreen();
+                }
+
+                ret = screens.processItemChoice(_con, this.header());
+
+                if (conLen(ret))
+                {
+                    step = screens.parmNextStep();
+                    return ret;
+                }
+                return this.acceptItem(screens.parmPickedItemId());
+
+            case ProductDimStep:
+                if (back)
+                {
+                    this.clearItem();
+                    return this.buildItemScreen();
+                }
+                return this.processProductDimensions(_con);
+
+            case QtyStep:
+                if (back)
+                {
+                    this.clearItem();
+                    return this.buildItemScreen();
+                }
+                return this.processQuantity(_con);
+
+            case TrackingStep:
+                if (back)
+                {
+                    return this.buildQuantityScreen();
+                }
+                return this.processTracking(_con);
+
+            case ListStep:
+                if (back)
+                {
+                    return this.buildItemScreen();
+                }
+                return this.processLineChange(_con);
+
+            case AAXBlindReceiptScreenBuilder::SummaryStep:
+                return this.processSummary(_buttonClicked);
+
+            case DoneStep:
+                if (_buttonClicked == RetryButton)
+                {
+                    return this.registerOrder();
+                }
+
+                screens.clearOrder();
+                return this.startScreen();
+        }
+
+        return this.startScreen();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>useSingleTransactionMode</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Runs the steps that create, cancel, confirm or register an order outside the framework's
+    /// transaction, so a failure is shown on the device and the order stays as it was. The line list
+    /// runs outside it too, so a removed line's batch can be deleted once the removal is committed.
+    /// </summary>
+    /// <returns>True if the framework runs the step in one transaction; otherwise, false.</returns>
+    protected boolean useSingleTransactionMode()
+    {
+        return !AAXBlindReceiptScreenBuilder::isOwnTransactionStep(step) && step != DoneStep && step != ListStep;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mustGoToMenuWhenCancelling</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Leaves the flow on Cancel from any screen. An order in progress stays open and can be resumed.
+    /// </summary>
+    /// <returns>Always true.</returns>
+    protected boolean mustGoToMenuWhenCancelling()
+    {
+        return true;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>screens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Creates the builder of the shared screens for the current pass.
+    /// </summary>
+    /// <returns>The screen builder.</returns>
+    private AAXBlindReceiptScreenBuilder screens()
+    {
+        return AAXBlindReceiptScreenBuilder::construct(this, pass, profile);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>fromScreens</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Continues after a shared order start step: shows its next screen, or the item step once the
+    /// order is in the pass.
+    /// </summary>
+    /// <param name = "_screens">The screen builder that ran the step.</param>
+    /// <param name = "_screen">The screen it built; empty when the order is ready.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container fromScreens(AAXBlindReceiptScreenBuilder _screens, container _screen)
+    {
+        if (conLen(_screen))
+        {
+            step = _screens.parmNextStep();
+            return _screen;
+        }
+
+        return this.buildItemScreen(_screens.parmMessage(), WHSRFColorText::Success);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>isDeviceCreated</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the profile creates orders on the device.
+    /// </summary>
+    /// <returns>True for orders created on the device; otherwise, false.</returns>
+    private boolean isDeviceCreated()
+    {
+        return profile.OrderStart == AAXBlindReceiptOrderStart::DeviceCreated;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>title</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the title of the menu item.
+    /// </summary>
+    /// <returns>Container holding the title control.</returns>
+    private container title()
+    {
+        return [this.buildControl(#RFLabel, #RFTitle, WHSRFMenuItemTable::find(pass.lookupStr(#MenuItem)).rfTitle, 1, '', #WHSRFUndefinedDataType, '', 0)];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>header</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the title and the order being entered.
+    /// </summary>
+    /// <returns>Container holding the header controls.</returns>
+    private container header()
+    {
+        return this.title() + this.screens().buildOrderHeader();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>startScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the first screen: the item step of the order in progress, else the vendor step for orders
+    /// created on the device or the order number step for orders the lead creates.
+    /// </summary>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <param name = "_color">The color of the message; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container startScreen(str _message = '', WHSRFColorText _color = WHSRFColorText::Success)
+    {
+        if (pass.hasValue(#PONum))
+        {
+            return this.buildItemScreen(_message, _color);
+        }
+
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        container                    ret;
+
+        if (this.isDeviceCreated())
+        {
+            ret = screens.buildVendor(this.title(), _message, _color);
+        }
+        else
+        {
+            ret = screens.buildMessage(_message, _color) + screens.buildOrderNumber(this.title());
+        }
+
+        step = screens.parmNextStep();
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildItemScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the item step with the order's actions: show list and complete once the order has lines,
+    /// change vendor before that.
+    /// </summary>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <param name = "_color">The color of the message; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container buildItemScreen(str _message = '', WHSRFColorText _color = WHSRFColorText::Error)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        container                    ret     = screens.buildMessage(_message, _color) + this.header();
+
+        ret += [this.buildControl(#RFText, ItemControl, "@SYS14428", 1, '', extendedTypeNum(InventInventItemSearchItem), '', 0)];
+        ret += screens.buildButton(#RFOK, "@SYS5473", true);
+
+        if (AAXBlindReceiptScreenBuilder::orderHasLines(pass.lookupStr(#PONum)))
+        {
+            ret += screens.buildButton(ShowListButton, "@AAXBlindReceiving:BtnShowList");
+            ret += screens.buildButton(AAXBlindReceiptScreenBuilder::OrderCompleteButton, "@AAXBlindReceiving:BtnOrderComplete");
+        }
+        else if (this.isDeviceCreated())
+        {
+            ret += screens.buildButton(AAXBlindReceiptScreenBuilder::ChangeVendorButton, "@AAXBlindReceiving:BtnChangeVendor");
+        }
+
+        step = ItemStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the item step. A scanned or typed item number is checked against the profile's item
+    /// rule; other text lists the allowed items that match it. A barcode can carry the variant, unit and quantity.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container processItem(container _con)
+    {
+        str text = AAXBlindReceiptScreenBuilder::controlValue(_con, ItemControl);
+
+        if (!text)
+        {
+            return this.buildItemScreen();
+        }
+
+        this.clearItem();
+
+        InventInventItemSearchResult result = InventInventItemSearch::construct().search(text);
+
+        if (!result)
+        {
+            container choice = this.screens().buildItemChoiceForText(text, this.header());
+
+            if (conLen(choice))
+            {
+                step = AAXBlindReceiptScreenBuilder::ItemChoiceStep;
+                return choice;
+            }
+
+            return this.buildItemScreen(strFmt("@AAXBlindReceiving:ErrItemNotFound", text));
+        }
+
+        ItemId    itemId     = result.parmItemId();
+        InventDim scannedDim = InventDim::find(result.parmInventDimId());
+
+        ListEnumerator le = InventDimGroupSetup::newItemIdProductDimensionsOnly(itemId).activeFields().getEnumerator();
+
+        while (le.moveNext())
+        {
+            if (scannedDim.(le.current()))
+            {
+                pass.insert(fieldId2name(tableNum(InventDim), le.current()), scannedDim.(le.current()));
+            }
+        }
+
+        if (result.parmUnitOfMeasureSymbol())
+        {
+            pass.insert(UnitControl, result.parmUnitOfMeasureSymbol());
+        }
+
+        if (result.parmQty())
+        {
+            pass.insert(QtyControl, WHSWorkExecuteDisplay::num2StrDisplay(result.parmQty()));
+        }
+
+        return this.acceptItem(itemId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>acceptItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Checks an item against the profile's item rule and continues with its product dimensions or
+    /// quantity. Catch weight items aren't received with one license plate per line.
+    /// </summary>
+    /// <param name = "_itemId">The item the worker scanned or picked.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container acceptItem(ItemId _itemId)
+    {
+        str error = AAXBlindReceiptItemRuleCheck::itemError(profile, this.screens().vendAccount(), _itemId);
+
+        if (!error && PdsGlobal::pdsIsCWItem(_itemId))
+        {
+            error = strFmt("@AAXBlindReceiving:MobileCatchWeightPerLine", _itemId);
+        }
+
+        if (!error && !WHSInventTable::find(_itemId).UOMSeqGroupId)
+        {
+            error = "@WAX3609";
+        }
+
+        if (error)
+        {
+            this.clearItem(_itemId);
+            return this.buildItemScreen(error);
+        }
+
+        pass.insert(#ItemId, _itemId);
+
+        if (!this.checkProductDimensionsInPass(_itemId))
+        {
+            return this.buildProductDimensionScreen();
+        }
+
+        return this.buildQuantityScreen();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildItemControls</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the read-only item and its description.
+    /// </summary>
+    /// <returns>Container holding the item controls.</returns>
+    private container buildItemControls()
+    {
+        ItemId    itemId = pass.lookupStr(#ItemId);
+        container ret;
+
+        ret += [this.buildControl(#RFText, 'AAXBlindItemRead', "@SYS14428", 1, itemId, extendedTypeNum(ItemId), '', 0, false)];
+        ret += this.buildItemDescription(itemId);
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildProductDimensionScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the screen that asks for the item's product dimensions.
+    /// </summary>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container buildProductDimensionScreen(str _message = '')
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        container                    ret     = screens.buildMessage(_message) + this.header() + this.buildItemControls();
+
+        ret  = this.buildProductDimensionsFromInventDim(ret, pass.lookupStr(#ItemId), this.productDimFromPass(), true);
+        ret += screens.buildButton(#RFOK, "@SYS5473", true);
+        ret += screens.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+
+        step = ProductDimStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processProductDimensions</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the product dimensions. Every active dimension must be given and name a released variant.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container processProductDimensions(container _con)
+    {
+        ItemId         itemId = pass.lookupStr(#ItemId);
+        ListEnumerator le     = InventDimGroupSetup::newItemIdProductDimensionsOnly(itemId).activeFields().getEnumerator();
+
+        while (le.moveNext())
+        {
+            FieldName dimName = fieldId2name(tableNum(InventDim), le.current());
+            pass.insert(dimName, AAXBlindReceiptScreenBuilder::controlValue(_con, dimName));
+        }
+
+        if (!this.checkProductDimensionsInPass(itemId))
+        {
+            return this.buildProductDimensionScreen();
+        }
+
+        if (!InventDimCombination::findByInventDim(itemId, this.productDimFromPass()).RecId)
+        {
+            return this.buildProductDimensionScreen(strFmt("@AAXBlindReceiving:MobileVariantNotFound", itemId));
+        }
+
+        return this.buildQuantityScreen();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildQuantityScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the quantity screen with the unit, the purchase unit by default.
+    /// </summary>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container buildQuantityScreen(str _message = '')
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        ItemId                       itemId  = pass.lookupStr(#ItemId);
+        container                    ret     = screens.buildMessage(_message) + this.header() + this.buildItemControls();
+
+        ret += this.buildItemIdentity(itemId);
+        ret  = this.buildProductDimensionsFromInventDim(ret, itemId, this.productDimFromPass(), false);
+
+        str qty = pass.lookupStr(QtyControl);
+
+        if (!qty && WHSInventTable::find(itemId).ProdQty)
+        {
+            qty = WHSWorkExecuteDisplay::num2StrDisplay(WHSInventTable::find(itemId).ProdQty);
+        }
+
+        UnitOfMeasureSymbol unit = pass.lookupStr(UnitControl) ? pass.lookupStr(UnitControl) : WHSUOMSeqGroupTable::getDefaultPurchUOM(itemId);
+
+        ret += [this.buildControl(#RFText, QtyControl, "@SYS105177", 1, qty, extendedTypeNum(Qty), '', 0)];
+        ret += [this.buildControl(#RFCombobox, UnitControl, "@AAXBlindReceiving:MobileUnit", 1, WHSInventTable::find(itemId).buildUOMSequenceGroupString(false), #WHSRFUndefinedDataType, '', 0, true, unit, WHSRFColorText::Default, extendedTypeNum(UnitOfMeasureSymbol))];
+        ret += screens.buildButton(#RFOK, "@SYS5473", true);
+        ret += screens.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+
+        step = QtyStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processQuantity</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the quantity and unit, then asks for the batch or serial number the item needs, or
+    /// adds the line.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container processQuantity(container _con)
+    {
+        ItemId              itemId  = pass.lookupStr(#ItemId);
+        str                 qtyText = AAXBlindReceiptScreenBuilder::controlValue(_con, QtyControl);
+        UnitOfMeasureSymbol unit    = AAXBlindReceiptScreenBuilder::controlValue(_con, UnitControl);
+        Qty                 qty     = WHSWorkExecuteDisplay::str2numDisplay(qtyText);
+
+        pass.insert(QtyControl, qtyText);
+        pass.insert(UnitControl, unit);
+
+        if (qty <= 0)
+        {
+            return this.buildQuantityScreen("@WAX1172");
+        }
+
+        if (!unit || !WHSUOMSeqGroupLine::existByItemId(itemId, unit))
+        {
+            return this.buildQuantityScreen(strFmt("@WAX:InvalidUnitOfMeasureForItem", unit));
+        }
+
+        if (this.mustCaptureSerial(itemId)
+            && InventTableModule::unitConvert(itemId, ModuleInventPurchSales::Invent, unit, qty, InventDim::findOrCreate(this.productDimFromPass()).inventDimId) != 1)
+        {
+            return this.buildQuantityScreen(strFmt("@AAXBlindReceiving:MobileSerialOnePerLine", itemId));
+        }
+
+        if (this.mustCaptureBatch(itemId) || this.mustCaptureSerial(itemId))
+        {
+            return this.buildTrackingScreen();
+        }
+
+        return this.addLine();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mustCaptureBatch</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the worker enters a batch number for the item: it tracks batches and its batch
+    /// number group doesn't assign them at registration. Asked for either registration timing; the
+    /// line keeps the number until it is registered.
+    /// </summary>
+    /// <param name = "_itemId">The item being received.</param>
+    /// <returns>True if the batch number is asked for; otherwise, false.</returns>
+    private boolean mustCaptureBatch(ItemId _itemId)
+    {
+        InventTable inventTable = InventTable::find(_itemId);
+
+        return inventTable.isItemBatchActivated()
+            && !AAXBlindReceiptLineRegistration::isAssignedAtRegistration(inventTable.BatchNumGroupId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>mustCaptureSerial</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the worker enters a serial number for the item: its serial numbers are captured
+    /// at receipt and its serial number group doesn't assign them at registration. Asked for either
+    /// registration timing; the line keeps the number until it is registered.
+    /// </summary>
+    /// <param name = "_itemId">The item being received.</param>
+    /// <returns>True if the serial number is asked for; otherwise, false.</returns>
+    private boolean mustCaptureSerial(ItemId _itemId)
+    {
+        InventTable inventTable = InventTable::find(_itemId);
+
+        return inventTable.isItemSerialNumberActivated()
+            && this.mustCaptureSerialOnReceipt(_itemId)
+            && !AAXBlindReceiptLineRegistration::isAssignedAtRegistration(inventTable.SerialNumGroupId);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildTrackingScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the screen that asks for the batch or serial number of the line.
+    /// </summary>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container buildTrackingScreen(str _message = '')
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        ItemId                       itemId  = pass.lookupStr(#ItemId);
+        container                    ret     = screens.buildMessage(_message) + this.header() + this.buildItemControls();
+
+        ret += [this.buildControl(#RFText, 'AAXBlindQtyRead', "@SYS105177", 1, strFmt('%1 %2', pass.lookupStr(QtyControl), pass.lookupStr(UnitControl)), extendedTypeNum(Name), '', 0, false)];
+
+        if (this.mustCaptureBatch(itemId))
+        {
+            ret += [this.buildControl(#RFText, BatchControl, "@AAXBlindReceiving:MobileBatch", 1, pass.lookupStr(BatchControl), extendedTypeNum(InventBatchId), '', 0)];
+        }
+
+        if (this.mustCaptureSerial(itemId))
+        {
+            ret += [this.buildControl(#RFText, SerialControl, "@AAXBlindReceiving:MobileSerial", 1, pass.lookupStr(SerialControl), extendedTypeNum(InventSerialId), '', 0)];
+        }
+
+        ret += screens.buildButton(#RFOK, "@SYS5473", true);
+        ret += screens.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+
+        step = TrackingStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processTracking</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the batch and serial number, then adds the line. A serial number already in inventory
+    /// or on another line of the order is refused, as its registration would fail.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container processTracking(container _con)
+    {
+        ItemId itemId = pass.lookupStr(#ItemId);
+
+        pass.insert(BatchControl, AAXBlindReceiptScreenBuilder::controlValue(_con, BatchControl));
+        pass.insert(SerialControl, AAXBlindReceiptScreenBuilder::controlValue(_con, SerialControl));
+
+        if (this.mustCaptureBatch(itemId) && !pass.lookupStr(BatchControl))
+        {
+            return this.buildTrackingScreen("@AAXBlindReceiving:MobileBatchRequired");
+        }
+
+        if (this.mustCaptureSerial(itemId))
+        {
+            InventSerialId serialId = pass.lookupStr(SerialControl);
+
+            if (!serialId)
+            {
+                return this.buildTrackingScreen("@AAXBlindReceiving:MobileSerialRequired");
+            }
+
+            str serialError = AAXBlindReceiptLineRegistration::serialInUseError(itemId, serialId, pass.lookupStr(#PONum));
+
+            if (serialError)
+            {
+                return this.buildTrackingScreen(serialError);
+            }
+        }
+
+        return this.addLine();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds the line to the order with the profile's pricing and the batch and serial number the worker
+    /// entered, which the line keeps for registration at confirmation. When the profile registers during
+    /// entry, the line is registered onto its own new license plate in the same transaction.
+    /// </summary>
+    /// <returns>The item step for the next line, with what was done.</returns>
+    private container addLine()
+    {
+        ItemId    itemId = pass.lookupStr(#ItemId);
+        PurchQty  qty    = WHSWorkExecuteDisplay::str2numDisplay(pass.lookupStr(QtyControl));
+        PurchUnit unit   = pass.lookupStr(UnitControl);
+        InventDim trackingDim;
+        str       done;
+
+        trackingDim.InventBatchId  = pass.lookupStr(BatchControl);
+        trackingDim.InventSerialId = pass.lookupStr(SerialControl);
+
+        ttsbegin;
+
+        PurchLine purchLine = AAXBlindReceiptLineCreator::createLine(
+            PurchTable::find(pass.lookupStr(#PONum)),
+            itemId,
+            this.productDimFromPass(),
+            qty,
+            unit,
+            userId,
+            profile.Pricing,
+            trackingDim);
+
+        str lineNumber = AAXBlindReceiptScreenBuilder::lineNumberText(purchLine.LineNumber);
+
+        if (profile.RegistrationTiming == AAXBlindReceiptRegistrationTiming::DuringEntry)
+        {
+            WHSLicensePlateId licensePlateId = AAXBlindReceiptLineRegistration::registerLine(purchLine, trackingDim, userId, pass.lookupStr(#MenuItem));
+
+            done = strFmt("@AAXBlindReceiving:MobileLineRegistered", lineNumber, licensePlateId);
+        }
+        else
+        {
+            done = strFmt("@AAXBlindReceiving:MobileLineAdded", lineNumber, itemId, WHSWorkExecuteDisplay::num2StrDisplay(qty), unit);
+        }
+
+        ttscommit;
+
+        this.clearItem();
+
+        return this.buildItemScreen(done, WHSRFColorText::Success);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>clearItem</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes the item of the line being entered, its dimensions, quantity and unit from the pass.
+    /// </summary>
+    /// <param name = "_itemId">The item whose product dimensions are removed; optional.</param>
+    private void clearItem(ItemId _itemId = pass.lookupStr(#ItemId))
+    {
+        if (_itemId)
+        {
+            this.clearPassProductDimensions(_itemId);
+        }
+
+        pass.remove(#ItemId);
+        pass.remove(QtyControl);
+        pass.remove(UnitControl);
+        pass.remove(BatchControl);
+        pass.remove(SerialControl);
+        pass.remove(AAXBlindReceiptScreenBuilder::ItemSearchKey);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildLineList</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the list of the order's lines, where the worker changes a quantity or removes a line.
+    /// </summary>
+    /// <param name = "_message">The message to show; optional.</param>
+    /// <param name = "_color">The color of the message; optional.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container buildLineList(str _message = '', WHSRFColorText _color = WHSRFColorText::Error)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        PurchId                      purchId = pass.lookupStr(#PONum);
+        container                    ret     = screens.buildMessage(_message, _color) + this.title();
+
+        ret += [this.buildControl(#RFLabel, 'AAXBlindLinesTitle', strFmt("@AAXBlindReceiving:MobileLinesTitle", purchId), 1, '', #WHSRFUndefinedDataType, '', 0)];
+        ret += screens.buildLineLabels(purchId);
+
+        if (AAXBlindReceiptScreenBuilder::orderHasLines(purchId))
+        {
+            ret += [this.buildControl(#RFText, LineNumControl, "@AAXBlindReceiving:MobileLineToChange", 1, '', extendedTypeNum(LineNum), '', 0)];
+            ret += [this.buildControl(#RFText, NewQtyControl, "@AAXBlindReceiving:MobileNewQty", 1, '', extendedTypeNum(Qty), '', 0)];
+        }
+
+        ret += screens.buildButton(#RFOK, "@SYS5473", true);
+        ret += screens.buildButton(AAXBlindReceiptScreenBuilder::BackButton, "@AAXBlindReceiving:BtnBack");
+
+        step = ListStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processLineChange</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Changes the quantity of a device-added line that has nothing registered, or removes it at
+    /// quantity 0. A line with a serial number stays at one unit. Without a line number, the worker
+    /// goes back to the item step.
+    /// </summary>
+    /// <param name = "_con">The submitted screen.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container processLineChange(container _con)
+    {
+        str lineText = AAXBlindReceiptScreenBuilder::controlValue(_con, LineNumControl);
+
+        if (!lineText)
+        {
+            return this.buildItemScreen();
+        }
+
+        PurchId   purchId   = pass.lookupStr(#PONum);
+        PurchLine purchLine = PurchLine::find(purchId, str2Int64(lineText));
+
+        if (!purchLine.RecId)
+        {
+            return this.buildLineList(strFmt("@AAXBlindReceiving:MobileLineNotFound", lineText, purchId));
+        }
+
+        str qtyText = AAXBlindReceiptScreenBuilder::controlValue(_con, NewQtyControl);
+        Qty qty     = WHSWorkExecuteDisplay::str2numDisplay(qtyText);
+
+        if (!qtyText || qty < 0)
+        {
+            return this.buildLineList("@WAX1172");
+        }
+
+        str lineNumber = AAXBlindReceiptScreenBuilder::lineNumberText(purchLine.LineNumber);
+
+        // Registered lines are corrected through their put-away work
+        if (!purchLine.AAXBlindReceiptWorker || !AAXBlindReceiptLineCleanup::hasOnlyOrderedTransactions(purchLine))
+        {
+            return this.buildLineList(strFmt("@AAXBlindReceiving:MobileLineLocked", lineNumber));
+        }
+
+        if (qty == 0)
+        {
+            return this.removeLine(purchLine, lineNumber);
+        }
+
+        // A serial number covers one unit, so a line that carries one stays at one unit
+        if (purchLine.inventDim().InventSerialId
+            && InventTableModule::unitConvert(purchLine.ItemId, ModuleInventPurchSales::Invent, purchLine.PurchUnit, qty, purchLine.InventDimId) != 1)
+        {
+            return this.buildLineList(strFmt("@AAXBlindReceiving:MobileSerialOnePerLine", purchLine.ItemId));
+        }
+
+        int startInfologLine = infologLine();
+
+        try
+        {
+            // The line keeps its batch and serial number
+            AAXBlindReceiptLineCreator::setQuantity(purchLine.InventTransId, qty, purchLine.PurchUnit, profile.Pricing);
+        }
+        catch (Exception::Error)
+        {
+            // Outside the framework's transaction, so the list shows why
+            return this.buildLineList(WHSWorkExecuteDisplay::parseInfoLogForErrorString(startInfologLine + 1));
+        }
+
+        return this.buildLineList(strFmt("@AAXBlindReceiving:MobileLineUpdated", lineNumber, WHSWorkExecuteDisplay::num2StrDisplay(qty), purchLine.PurchUnit), WHSRFColorText::Success);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>removeLine</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Removes a device-added line that has nothing registered, then deletes the batch the line created
+    /// when nothing else uses it. Runs outside a transaction; a batch that stays never keeps the line.
+    /// </summary>
+    /// <param name = "_purchLine">The line to remove.</param>
+    /// <param name = "_lineNumber">The line number as shown to the worker.</param>
+    /// <returns>The line list with what was done.</returns>
+    private container removeLine(PurchLine _purchLine, str _lineNumber)
+    {
+        int     startInfologLine = infologLine();
+        boolean deleted;
+
+        try
+        {
+            ttsbegin;
+            deleted = AAXBlindReceiptLineCleanup::deleteIfUnregistered(_purchLine.InventTransId);
+            ttscommit;
+        }
+        catch (Exception::Error)
+        {
+            return this.buildLineList(WHSWorkExecuteDisplay::parseInfoLogForErrorString(startInfologLine + 1));
+        }
+
+        if (!deleted)
+        {
+            return this.buildLineList(strFmt("@AAXBlindReceiving:MobileLineLocked", _lineNumber));
+        }
+
+        // After the commit, so the batch no longer shows the removed line's on-hand
+        AAXBlindReceiptLineCreator::deleteDeviceBatchOfLine(_purchLine);
+
+        return this.buildLineList(strFmt("@AAXBlindReceiving:MobileLineRemoved", _lineNumber), WHSRFColorText::Success);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildSummary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the order summary the worker checks before confirming.
+    /// </summary>
+    /// <returns>Container holding the screen.</returns>
+    private container buildSummary()
+    {
+        container ret = this.screens().buildSummary(this.title());
+
+        step = AAXBlindReceiptScreenBuilder::SummaryStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>processSummary</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Processes the summary: confirms or cancels the order, or goes back to the lines. A confirmed order
+    /// is registered when the profile registers at confirmation.
+    /// </summary>
+    /// <param name = "_buttonClicked">The button the worker pressed.</param>
+    /// <returns>Container holding the next screen.</returns>
+    private container processSummary(str _buttonClicked)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        container                    ret     = screens.processSummary(_buttonClicked, this.title());
+
+        if (conLen(ret))
+        {
+            step = screens.parmNextStep();
+            return ret;
+        }
+
+        switch (_buttonClicked)
+        {
+            case AAXBlindReceiptScreenBuilder::ConfirmButton:
+                if (profile.RegistrationTiming == AAXBlindReceiptRegistrationTiming::AtConfirmation)
+                {
+                    return this.registerOrder();
+                }
+                return this.buildDoneScreen(screens.parmMessage(), WHSRFColorText::Success, false);
+
+            case AAXBlindReceiptScreenBuilder::CancelOrderButton:
+                return this.startScreen(screens.parmMessage());
+        }
+
+        return this.buildItemScreen();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>registerOrder</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Registers the lines of the confirmed order and shows the result. Runs outside a transaction.
+    /// </summary>
+    /// <returns>Container holding the result screen.</returns>
+    private container registerOrder()
+    {
+        PurchId purchId = pass.lookupStr(#PONum);
+        str     error   = AAXBlindReceiptLineRegistration::registerOrder(purchId, userId, pass.lookupStr(#MenuItem));
+
+        if (error)
+        {
+            return this.buildDoneScreen(strFmt("@AAXBlindReceiving:MobileRegisterFailed", purchId, error), WHSRFColorText::Error, true);
+        }
+
+        return this.buildDoneScreen(strFmt("@AAXBlindReceiving:MobileOrderConfirmedRegistered", purchId), WHSRFColorText::Success, false);
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildDoneScreen</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the screen shown once the order is confirmed, with New order and, after a failed
+    /// registration, Retry registration.
+    /// </summary>
+    /// <param name = "_message">The result to show.</param>
+    /// <param name = "_color">The color of the result.</param>
+    /// <param name = "_canRetry">True to offer registering again.</param>
+    /// <returns>Container holding the screen.</returns>
+    private container buildDoneScreen(str _message, WHSRFColorText _color, boolean _canRetry)
+    {
+        AAXBlindReceiptScreenBuilder screens = this.screens();
+        container                    ret     = screens.buildMessage(_message, _color) + this.header();
+
+        ret += screens.buildButton(NewOrderButton, "@AAXBlindReceiving:BtnNewOrder", true);
+
+        if (_canRetry)
+        {
+            ret += screens.buildButton(RetryButton, "@AAXBlindReceiving:BtnRetryRegistration");
+        }
+
+        step = DoneStep;
+
+        return ret;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>buildItemIdentity</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the item identity line for the item, resolved for the order's vendor, when the menu item
+    /// has item identity display set up.
+    /// </summary>
+    /// <param name = "_itemId">The item being received.</param>
+    /// <returns>Container holding the identity line, or an empty container.</returns>
+    private container buildItemIdentity(ItemId _itemId)
+    {
+        container identityLine = AAXWHSItemIdentityInjectionService::identityLineForMenuItem(
+            pass.lookupStr(#MenuItem),
+            _itemId,
+            InventDim::findOrCreate(this.productDimFromPass()).inventDimId,
+            AAXWHSItemIdentityPartnerContext::Vendor,
+            this.screens().vendAccount());
+
+        if (identityLine == conNull())
+        {
+            return conNull();
+        }
+
+        // Read-only line typed with the identity EDT
+        return [this.buildControl(#RFText, AAXWHSItemIdentityInjectionService::ControlName, conPeek(identityLine, 1), 1, conPeek(identityLine, 2), extendedTypeNum(AAXWHSItemIdentityValue), '', 0, false)];
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>productDimFromPass</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Reads the product dimensions the worker scanned or entered from the pass.
+    /// </summary>
+    /// <returns>An <c>InventDim</c> buffer holding the product dimensions.</returns>
+    private InventDim productDimFromPass()
+    {
+        InventDim     inventDim;
+        InventDimParm inventDimParm;
+
+        inventDimParm.setAllProductDimensions();
+        pass.initInventDimFromPassParm(inventDim, inventDimParm);
+
+        return inventDim;
+    }
+
+]]></Source>
+			</Method>
+		</Methods>
+	</SourceCode>
+</AxClass>

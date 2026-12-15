@@ -1,8 +1,10 @@
 # Azure DevOps deployment of the packages built by azure-pipelines.yml to the nclouse-uat environment.
 #
 # Runs in the MVP-FO project beside the build pipeline (azure-pipelines.yml, registered there as
-# NathanClouseAX.AAXWarehouseTools). Each successful build of main triggers it. It deploys the
-# build's CloudDeployablePackage through the NClouse-UAT Power Platform service connection and then
+# NathanClouseAX.AAXWarehouseTools). A build reaches UAT only after it passed the X++ tests on the
+# UDE: the Promote stage of the UDE test pipeline (ude-tests.yml, registered as AAXWarehouseTools -
+# UDE tests) republishes the build's drop artifact unchanged and triggers this pipeline. It deploys
+# that CloudDeployablePackage through the NClouse-UAT Power Platform service connection and then
 # checks the environment's state. The Nclouse-uat environment's checks apply: the run must come
 # from main and be approved. Azure DevOps setup is described in docs/DeployPipeline.md.
 #
@@ -16,13 +18,17 @@ pr: none
 
 resources:
   pipelines:
-    # The alias names the folder the build's artifacts download to, which PackageFile below uses
+    # The alias names the folder the artifacts download to, which PackageFile below uses. The UDE
+    # test pipeline publishes the tested build's drop only in its Promote stage, so only a full run
+    # that passed triggers a deploy.
     - pipeline: build
-      source: NathanClouseAX.AAXWarehouseTools
+      source: AAXWarehouseTools - UDE tests
       trigger:
         branches:
           include:
             - main
+        stages:
+          - Promote
 
 variables:
   # The readiness and verify checks read the environment's state with this service principal

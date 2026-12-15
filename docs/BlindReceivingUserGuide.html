@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AAX Warehouse Tools — Blind PO Receiving User Guide</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0 auto; padding: 2rem 2.5rem 4rem; max-width: 920px;
+  font-family: "Segoe UI", -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  font-size: 16px; line-height: 1.55; color: #1f2328; background: #ffffff; }
+h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; margin: 1.6em 0 0.6em; }
+h1 { font-size: 1.9em; border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; margin-top: 0.4em; }
+h2 { font-size: 1.45em; border-bottom: 1px solid #d1d9e0; padding-bottom: 0.3em; }
+h3 { font-size: 1.2em; }
+p, ul, ol { margin: 0.5em 0 1em; }
+li { margin: 0.25em 0; }
+a { color: #0969da; text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: Consolas, "Cascadia Mono", "Courier New", monospace; font-size: 0.9em;
+  background: #f0f2f5; border-radius: 4px; padding: 0.15em 0.4em; }
+pre { background: #f6f8fa; border: 1px solid #d1d9e0; border-radius: 6px;
+  padding: 12px 16px; overflow-x: auto; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 0.88em; }
+table { border-collapse: collapse; margin: 1em 0 1.4em; width: 100%; display: block; overflow-x: auto; }
+th, td { border: 1px solid #d1d9e0; padding: 7px 12px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; font-weight: 600; }
+tr:nth-child(even) td { background: #fafbfc; }
+blockquote { margin: 1em 0; padding: 0.2em 1em; border-left: 4px solid #d1d9e0; color: #59636e; }
+hr { border: none; border-top: 1px solid #d1d9e0; margin: 2em 0; }
+img { max-width: 100%; }
+@media print { body { max-width: none; padding: 0; font-size: 12px; } }
+</style>
+</head>
+<body>
+<h1 id="aax-warehouse-tools-blind-po-receiving-user-guide">AAX Warehouse Tools — Blind PO Receiving User Guide</h1>
+<p>This guide is for the people who receive freight that arrives with no purchase order or advance notice: the <strong>warehouse workers</strong> who receive it on the mobile app, and the <strong>lead or supervisor</strong> who helps when the device stops. For first-time setup, start with the <a href="BlindReceivingSetup.html">setup guide</a>.</p>
+<h2 id="how-it-works">1. How it works</h2>
+<p>Your administrator sets each blind receiving menu item up one of these ways:</p>
+<ul>
+<li><strong>Who creates the order.</strong> Either you create the purchase order on the device by picking the vendor, or the lead creates an empty order and gives you its number.</li>
+<li><strong>License plates.</strong> Either you scan a license plate and build a pallet, or the device gives each line its own license plate.</li>
+<li><strong>When the receipt is registered.</strong> With one license plate per line: when you confirm the order, or as soon as you enter each line.</li>
+</ul>
+<p>In every case you identify each item as it comes off the truck, enter its quantity, review the order and confirm it. The confirmed order is then put away with the standard put-away work.</p>
+<h2 id="create-the-order-on-the-device">2. Create the order on the device</h2>
+<ol>
+<li>Open the menu item.</li>
+<li><strong>License plate</strong> (pallet menu items only). Scan or enter the pallet's license plate.</li>
+<li><strong>Vendor.</strong> Scan, type or look up the vendor. The device refuses a vendor that is on hold, unknown, or has no items it may supply.</li>
+<li><strong>Customer.</strong> If the vendor bills more than one customer, pick the customer. If the vendor has one, the device uses it without asking. If none is set up, the device tells you to contact a supervisor.</li>
+<li>The device creates the order and shows its number.</li>
+</ol>
+<p>To continue an order you started earlier, select <strong>Resume order</strong> on the vendor screen and enter the order number.</p>
+<p>If the lead created the order instead, enter the order number the lead gave you in place of steps 3 to 5.</p>
+<h2 id="add-lines">3. Add lines</h2>
+<ol>
+<li><strong>Item.</strong> Scan the item. Without a barcode, type part of the item number or name: the device lists the items you're allowed to receive for this vendor, and you pick one. An item that isn't allowed for the vendor is refused; set it aside and ask a supervisor.</li>
+<li><strong>Dimensions.</strong> If the item has product dimensions, such as size or color, enter them.</li>
+<li><strong>Quantity and unit.</strong> The unit is the purchase unit by default. Batch or serial number screens appear when the item needs them. A serial-numbered item is one unit per line.</li>
+<li><strong>OK.</strong> The device adds a line to the order. With one license plate per line, registering during entry, it also shows the line's new license plate.</li>
+</ol>
+<p>Repeat for each item. The same item can be on several lines.</p>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Show list</strong></td>
+<td>Lists the lines. To change one, enter its number in <strong>Line to change</strong> and the quantity in <strong>New quantity</strong>; quantity 0 removes the line.</td>
+</tr>
+<tr>
+<td><strong>Change vendor</strong></td>
+<td>Starts over with another vendor. Only before the first line is added; the empty order is deleted.</td>
+</tr>
+<tr>
+<td><strong>Purchase order complete</strong></td>
+<td>Opens the summary.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="review-and-confirm">4. Review and confirm</h2>
+<p><strong>Purchase order complete</strong> shows the summary: the order number, vendor, customer and every line with its item, dimensions, quantity and unit. <strong>Confirm</strong> appears only when the order has lines.</p>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Confirm</strong></td>
+<td>Confirms the order. With one license plate per line registering at confirmation, the device then registers every line, each on its own license plate, and creates their put-away work.</td>
+</tr>
+<tr>
+<td><strong>Back</strong></td>
+<td>Returns to adding lines.</td>
+</tr>
+<tr>
+<td><strong>Cancel order</strong></td>
+<td>Deletes the order. Only while it's unconfirmed and nothing on it is registered.</td>
+</tr>
+</tbody>
+</table>
+<p>If confirmation fails, the device shows the error and the order stays open. Contact a supervisor, who can correct it or finish it in the web client. If an order needs approval first, the device says so.</p>
+<p>If registration fails for some lines after confirmation, the device shows which ones. Select <strong>Retry registration</strong>, or ask a supervisor to receive them with a standard receiving menu item.</p>
+<p>After confirming, select <strong>New order</strong> to start the next order. On a pallet menu item you can keep building the same pallet with another order.</p>
+<h2 id="pallets-mixed-license-plate-menu-items">5. Pallets (mixed license plate menu items)</h2>
+<p>On a pallet menu item, lines are put on the license plate you scanned. Select <strong>LP Complete</strong> to register everything on the pallet and create its put-away work. One pallet can hold lines of several orders.</p>
+<p>After <strong>LP Complete</strong>, if the pallet held lines of only one order you created on the device and that order isn't confirmed yet, the device stays on that order: it shows <em>The license plate is complete. Continuing purchase order ...</em> and asks for the next license plate. Scan a new plate to add more lines to the order, or select <strong>Purchase order complete</strong> to review and confirm it.</p>
+<p>If the pallet held lines of several orders, or the order is already confirmed, the device returns to the vendor screen; use <strong>Resume order</strong> there to continue an earlier order. When the lead created the order, the device asks for the next order number.</p>
+<h2 id="put-away-and-labels">6. Put-away and labels</h2>
+<p>Put-away work appears in the standard work list. Complete it with your usual put-away menu item; the location comes from the location directives as always. License plate labels print as your administrator has set up the standard printing, at receipt or at put-away.</p>
+<h2 id="corrections">7. Corrections</h2>
+<table>
+<thead>
+<tr>
+<th>Situation</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Wrong quantity or item, order not confirmed yet</td>
+<td>Use <strong>Show list</strong> and change the quantity, or set it to 0.</td>
+</tr>
+<tr>
+<td>Wrong pallet line, pallet not complete yet</td>
+<td>Use <strong>Show list</strong> on the pallet and <strong>Modify</strong>.</td>
+</tr>
+<tr>
+<td>Registered, product receipt not posted yet</td>
+<td>Ask a supervisor to cancel the put-away work. If <strong>Unregister receipt when canceling work</strong> is on, this unregisters the line and deletes it.</td>
+</tr>
+<tr>
+<td>Product receipt already posted</td>
+<td>Cancel or correct the product receipt first, as standard.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Audit.</strong> Each line the device added records the mobile worker who added it, in <strong>Blind receipt worker</strong>, and when, in <strong>Blind receipt added</strong>, under <strong>Line details &gt; General &gt; Blind receipt</strong> on the purchase order line. The bill-to customer is on the order header as <strong>Bill-to customer (mobile receipt)</strong>.</p>
+<h2 id="messages">8. Messages</h2>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>Cause</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>Mobile device menu item ... has no blind receipt profile.</em></td>
+<td>The menu item isn't set up.</td>
+<td>Ask a supervisor to set the profile on the menu item.</td>
+</tr>
+<tr>
+<td><em>Blind PO receiving isn't enabled for warehouse ...</em></td>
+<td>Your warehouse doesn't use blind PO receiving.</td>
+<td>Ask your administrator.</td>
+</tr>
+<tr>
+<td><em>Vendor ... has no items it's approved to supply.</em></td>
+<td>No item the vendor delivers is set up for receiving.</td>
+<td>Contact a supervisor.</td>
+</tr>
+<tr>
+<td><em>No bill-to customer is set up for vendor ...</em></td>
+<td>The vendor has no customer mapped.</td>
+<td>Contact a supervisor.</td>
+</tr>
+<tr>
+<td><em>Blind receipt profile ... uses the approved vendor list item rule, but the approved vendor list is turned off.</em></td>
+<td>The menu item's setup doesn't match the system configuration.</td>
+<td>Contact a supervisor.</td>
+</tr>
+<tr>
+<td><em>Item ... isn't on the approved vendor list for vendor ...</em></td>
+<td>The item isn't approved for this vendor.</td>
+<td>Set it aside and ask a supervisor.</td>
+</tr>
+<tr>
+<td><em>Item ... doesn't belong to vendor ...</em></td>
+<td>The item's primary vendor is another vendor.</td>
+<td>Set it aside and ask a supervisor.</td>
+</tr>
+<tr>
+<td><em>Item ... is stopped for purchasing.</em> / <em>doesn't use warehouse management processes.</em></td>
+<td>The item can't be received this way.</td>
+<td>Set it aside and ask a supervisor.</td>
+</tr>
+<tr>
+<td><em>Item ... is a catch weight item.</em></td>
+<td>This menu item can't receive catch weight items.</td>
+<td>Ask a supervisor.</td>
+</tr>
+<tr>
+<td><em>Purchase order ... must be approved through change management before it can be confirmed.</em></td>
+<td>The order is waiting for approval.</td>
+<td>Contact a supervisor. The order stays open.</td>
+</tr>
+<tr>
+<td><em>Purchase order ... wasn't confirmed. The order stays open.</em></td>
+<td>Confirmation failed; the reason is shown with it.</td>
+<td>Contact a supervisor.</td>
+</tr>
+<tr>
+<td><em>Item ... on line ... needs a batch number.</em> / <em>serial number</em></td>
+<td>A tracked item is missing its number.</td>
+<td>Enter it, or ask a supervisor.</td>
+</tr>
+<tr>
+<td><em>Serial number ... of item ... is already in inventory or entered on another line.</em></td>
+<td>The serial number was scanned twice, is on an open license plate, or is already received.</td>
+<td>Check the label and scan the right serial number.</td>
+</tr>
+<tr>
+<td><em>Purchase order ... is under change management, so it can't be received blind.</em></td>
+<td>The lead's order is for a vendor with change management.</td>
+<td>The lead creates the order for a vendor without change management, or it's received with a standard receiving menu item.</td>
+</tr>
+<tr>
+<td><em>Purchase order ... isn't a blind receipt order.</em> / <em>is for warehouse ...</em></td>
+<td>The lead's order is in the wrong pool or warehouse.</td>
+<td>The lead corrects the order.</td>
+</tr>
+</tbody>
+</table>
+
+</body>
+</html>

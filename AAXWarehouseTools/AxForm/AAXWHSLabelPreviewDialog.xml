@@ -75,8 +75,8 @@ public class AAXWHSLabelPreviewDialog extends FormRun
         seedTableId       = context.parmSeedTableId();
         selectedSeedRecId = context.parmSeedRecId();
 
-        // Badge showing whether a live record or sample data was used
-        BadgeText.text(context.parmBadgeText());
+        // Badge showing whether a live record or sample data was used, and what printing leaves unresolved
+        BadgeText.text(context.badgeDisplayText());
 
         // The editable source ZPL with its tokens and template blocks
         SourceZplText.text(context.parmSourceZpl());

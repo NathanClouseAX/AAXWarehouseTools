@@ -34,7 +34,12 @@ img { max-width: 100%; }
 </head>
 <body>
 <h1 id="aax-warehouse-tools-deploy-pipeline">AAX Warehouse Tools — Deploy Pipeline</h1>
-<p>The deploy pipeline sends each successful build of <code>main</code> to the <strong>nclouse-uat</strong> finance and operations environment, which is managed in the Power Platform admin center. It runs in the <strong>MVP-FO</strong> Azure DevOps project, beside the build pipeline. For the build itself, see the <a href="BuildPipeline.html">build pipeline guide</a>.</p>
+<p>The deploy pipeline sends each build of <code>main</code> that passed the X++ tests on the UDE to the <strong>nclouse-uat</strong> finance and operations environment, which is managed in the Power Platform admin center. It runs in the <strong>MVP-FO</strong> Azure DevOps project, beside the build pipeline. For the build itself, see the <a href="BuildPipeline.html">build pipeline guide</a>; for the tests that gate it, see the <a href="UdeTestPipeline.html">UDE test pipeline guide</a>.</p>
+<p>The chain:</p>
+<pre><code>build (NathanClouseAX.AAXWarehouseTools, azure-pipelines.yml)
+  -&gt; AAXWarehouseTools - UDE tests (pipeline/ude-tests.yml): test-package on nclouse-dev2, X++ tests, Promote
+  -&gt; AAXWarehouseTools - Deploy UAT (pipeline/deploy-uat.yml): the tested build's drop on nclouse-uat
+</code></pre>
 <h2 id="what-is-in-the-repository">What is in the repository</h2>
 <table>
 <thead>
@@ -53,16 +58,18 @@ img { max-width: 100%; }
 <p>The deployment steps are in the file itself. They are copied from <code>Pipelines/templates/deploy-finops-package.yml</code> in the MVP-FO repository, the template that deploys MVP-FO's own builds, without its notification steps. A change to that template doesn't reach this pipeline until it is copied here.</p>
 <h2 id="how-it-runs">How it runs</h2>
 <ol>
-<li>The build pipeline, <code>NathanClouseAX.AAXWarehouseTools</code>, finishes a successful build of <code>main</code>. Pull request builds and builds of other branches don't trigger a deploy.</li>
+<li>The UDE test pipeline, <code>AAXWarehouseTools - UDE tests</code>, finishes its <strong>Promote</strong> stage for a build of <code>main</code>. That stage runs only in a full run (the test package deployed, every X++ class run) in which every test passed, and it republishes the build's <code>drop</code> artifact unchanged. A failed test run, a partial manual run, pull request builds and builds of other branches don't trigger a deploy.</li>
 <li>The run waits on the <strong>Nclouse-uat</strong> environment's checks. It must come from <code>main</code>, and an approver must approve it.</li>
 <li><strong>Submit &amp; Wait</strong> checks the <code>NClouse-UAT</code> service connection, waits until the environment is ready, and deploys the package. It waits up to 3 hours for the deployment to finish.</li>
 <li><strong>Verify</strong> reads the environment's state in the Power Platform admin center and fails the run if the deployment failed.</li>
 </ol>
-<p>To deploy an earlier build, run the pipeline manually and pick the build under <strong>Resources</strong>.</p>
+<p>To deploy an earlier build, run the pipeline manually and pick a UDE test run that has a <strong>Promote</strong> stage under <strong>Resources</strong>.</p>
+<p>Until the UDE test pipeline is registered as <code>AAXWarehouseTools - UDE tests</code>, Azure DevOps can't resolve the deploy pipeline's <code>source:</code>, so the deploy pipeline neither triggers nor runs manually.</p>
 <h2 id="one-time-setup-in-azure-devops">One-time setup in Azure DevOps</h2>
 <p>Both pipelines must be in the project that holds the environment. A pipeline can only deploy to an environment in its own project.</p>
 <ol>
-<li><strong>Build pipeline.</strong> In MVP-FO: Pipelines &gt; New pipeline &gt; <strong>GitHub</strong> &gt; select the repository &gt; <strong>Existing Azure Pipelines YAML file</strong> &gt; <code>/azure-pipelines.yml</code>. Keep the name <code>NathanClouseAX.AAXWarehouseTools</code>, because the deploy pipeline's <code>source:</code> uses it. This also creates MVP-FO's GitHub connection.</li>
+<li><strong>Build pipeline.</strong> In MVP-FO: Pipelines &gt; New pipeline &gt; <strong>GitHub</strong> &gt; select the repository &gt; <strong>Existing Azure Pipelines YAML file</strong> &gt; <code>/azure-pipelines.yml</code>. Keep the name <code>NathanClouseAX.AAXWarehouseTools</code>, because the UDE test pipeline's <code>source:</code> uses it. This also creates MVP-FO's GitHub connection.</li>
+<li><strong>UDE test pipeline.</strong> Register <code>/pipeline/ude-tests.yml</code> as <code>AAXWarehouseTools - UDE tests</code>, because the deploy pipeline's <code>source:</code> uses that name. See the <a href="UdeTestPipeline.html">UDE test pipeline guide</a>.</li>
 <li><strong>Deploy pipeline.</strong> The same steps with <code>/pipeline/deploy-uat.yml</code>. Save it without running it.</li>
 <li><strong>Resource access.</strong> The deploy pipeline needs permission to use the <code>Nclouse-uat</code> environment, the <code>NClouse-UAT</code> service connection and the <code>PowerPlatform-Auth</code> variable group. Grant it on each resource's <strong>Security &gt; Pipeline permissions</strong>, or approve the prompts on the first run.</li>
 </ol>
@@ -83,7 +90,11 @@ img { max-width: 100%; }
 <tbody>
 <tr>
 <td>A build of <code>main</code> succeeds but no deploy starts</td>
-<td>The build pipeline was renamed or is in another project, so it no longer matches <code>source:</code> in <code>pipeline/deploy-uat.yml</code>. Or <code>pipeline/deploy-uat.yml</code> isn't on <code>main</code> yet.</td>
+<td>Expected until the UDE tests pass: the deploy starts after the UDE test run's <strong>Promote</strong> stage. If that stage succeeded, the UDE test pipeline was renamed or is in another project, so it no longer matches <code>source:</code> in <code>pipeline/deploy-uat.yml</code>, or <code>pipeline/deploy-uat.yml</code> isn't on <code>main</code> yet.</td>
+</tr>
+<tr>
+<td>A manual UDE test run passed but no deploy starts</td>
+<td>Expected: a run with deploy off or a class filter has no <strong>Promote</strong> stage.</td>
 </tr>
 <tr>
 <td>One build of <code>main</code> starts two deploys</td>
@@ -103,7 +114,7 @@ img { max-width: 100%; }
 </tr>
 <tr>
 <td><em>Deploy package</em> can't find <code>TemplatePackage.dll</code></td>
-<td>The build didn't publish <code>drop/CloudDeployablePackage</code>. Check the build's <em>Create deployable packages</em> step.</td>
+<td>The UDE test run's Promote stage republishes the build's <code>drop</code>; if the build didn't publish <code>drop/CloudDeployablePackage</code>, check the build's <em>Create deployable packages</em> step.</td>
 </tr>
 <tr>
 <td><em>Environment not found in PPAC</em></td>

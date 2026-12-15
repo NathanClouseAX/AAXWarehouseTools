@@ -278,3 +278,27 @@ IdentitySeparator=Separator
  ;Text placed between concatenated values.
 IdentitySetupWarnDuplicateSource=Source %1 is already used on sequence %2 of this profile; a repeated source never adds a different value.
  ;Setup warning on profile lines.
+IdentitySeparatorAsTyped=Use separator as typed
+ ;Item identity profile field: join concatenated values with the separator exactly as typed
+IdentitySeparatorAsTypedHelp=Join the values with the separator exactly as typed, without adding a space on each side. Trailing spaces are not saved, so a separator that ends in a space cannot be expressed this way.
+ ;Help text of the Use separator as typed field
+IdentitySeparatorHelp=Text that joins the values in Concatenate mode. Unless Use separator as typed is selected, spaces around it are removed and one space is added on each side; a blank separator joins with one space.
+ ;Help text of the item identity profile Separator field
+PreviewProcessingTimeoutMinutes=Processing time-out (minutes)
+ ;Parameter: minutes after which a captured label left in Processing is reset and retried.
+PreviewProcessingTimeoutMinutesHelp=A captured label that stays in Processing longer than this, for example because the render stopped, is set back to Error and retried by the render batch. The reset counts as a failed attempt. Default when unset: 30 minutes.
+ ;Help text of the processing time-out parameter.
+PreviewRenderInBatchOnly=Render captured labels in batch only
+ ;Parameter: turns off rendering right after a mobile device step.
+PreviewRenderInBatchOnlyHelp=When set to No, labels captured during a mobile device step are rendered and attached as soon as the step has been saved, and the Render captured label previews batch job renders any that remain. When set to Yes, only the batch job renders captured labels, which keeps the device step as short as possible.
+ ;Help text of the batch-only render parameter.
+CaptureProcessingTimedOut=The render did not finish within the processing time-out, so the label is retried.
+ ;Note stored on a staging row reset from Processing to Error.
+CaptureEmptyZpl=The captured label was empty, so there was nothing to render.
+ ;Note stored on a staging row whose ZPL is empty or only white space.
+PreviewUnresolvedTokens=Not filled when printed: %1
+ ;Badge suffix listing the tokens the print would leave unresolved; %1 = the tokens.
+ParameterNotNegative=%1 cannot be negative.
+ ;Validation of a label preview parameter; %1 = the field label.
+ParameterTooLarge=%1 cannot be greater than %2.
+ ;Validation of a label preview parameter; %1 = the field label, %2 = the maximum.
