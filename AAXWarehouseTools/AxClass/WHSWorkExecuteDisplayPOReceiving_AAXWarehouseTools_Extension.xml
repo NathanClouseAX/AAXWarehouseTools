@@ -19,7 +19,7 @@ public final class WHSWorkExecuteDisplayPOReceiving_AAXWarehouseTools_Extension
 				<Name>displayForm</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Extends <c>displayForm</c> to append the item identity line for the item being received
+    /// Extends <c>displayForm</c> to add the item identity line for the item being received
     /// after the base implementation has built the page. The base implementation is called with
     /// <c>next</c>.
     /// </summary>
@@ -39,7 +39,7 @@ public final class WHSWorkExecuteDisplayPOReceiving_AAXWarehouseTools_Extension
 				<Name>aaxAppendItemIdentityForReceiving</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Appends the item identity line for the item being received when the pass carries an item
+    /// Adds the item identity line for the item being received when the pass carries an item
     /// and the line is not yet on the page. Purchase lines resolve for the order vendor.
     /// </summary>
     /// <param name = "_displayCon">Container containing the built form state.</param>
@@ -71,8 +71,9 @@ public final class WHSWorkExecuteDisplayPOReceiving_AAXWarehouseTools_Extension
 
                 if (identityLine != conNull())
                 {
-                    // Read-only line typed with the identity EDT
-                    ret += [this.buildControl(#RFText, AAXWHSItemIdentityInjectionService::ControlName, conPeek(identityLine, 1), 1, conPeek(identityLine, 2), extendedTypeNum(AAXWHSItemIdentityValue), '', 0, false)];
+                    // Read-only line typed with the identity EDT, ahead of the page's buttons
+                    ret = AAXWHSItemIdentityInjectionService::addIdentityControl(ret,
+                        this.buildControl(#RFText, AAXWHSItemIdentityInjectionService::ControlName, conPeek(identityLine, 1), 1, conPeek(identityLine, 2), extendedTypeNum(AAXWHSItemIdentityValue), '', 0, false));
                 }
             }
         }

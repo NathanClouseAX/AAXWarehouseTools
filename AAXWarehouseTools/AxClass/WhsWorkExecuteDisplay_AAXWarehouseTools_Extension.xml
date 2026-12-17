@@ -103,8 +103,9 @@ public final class WhsWorkExecuteDisplay_AAXWarehouseTools_Extension
 
                 if (identityLine != conNull())
                 {
-                    // Read-only line typed with the identity EDT
-                    ret += [this.buildControl(#RFText, AAXWHSItemIdentityInjectionService::ControlName, conPeek(identityLine, 1), 1, conPeek(identityLine, 2), extendedTypeNum(AAXWHSItemIdentityValue), '', 0, false)];
+                    // Read-only line typed with the identity EDT, ahead of the page's buttons
+                    ret = AAXWHSItemIdentityInjectionService::addIdentityControl(ret,
+                        this.buildControl(#RFText, AAXWHSItemIdentityInjectionService::ControlName, conPeek(identityLine, 1), 1, conPeek(identityLine, 2), extendedTypeNum(AAXWHSItemIdentityValue), '', 0, false));
                 }
             }
         }
