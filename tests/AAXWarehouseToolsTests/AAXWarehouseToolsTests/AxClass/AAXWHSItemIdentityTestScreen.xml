@@ -163,6 +163,36 @@ public final class AAXWHSItemIdentityTestScreen
 ]]></Source>
 			</Method>
 			<Method>
+				<Name>identityIsBeforeButtons</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Indicates whether the item identity line comes before every button of the screen. The warehouse app
+    /// shows a page with a field after its buttons as a plain form instead of its step layout.
+    /// </summary>
+    /// <returns>True if no button precedes the line.</returns>
+    public boolean identityIsBeforeButtons()
+    {
+        for (int i = FirstControl; i <= conLen(formStateContainer); i++)
+        {
+            container element = conPeek(formStateContainer, i);
+
+            if (conPeek(element, #name) == AAXWHSItemIdentityInjectionService::ControlName)
+            {
+                return true;
+            }
+
+            if (conPeek(element, #controlType) == #RFButton || conPeek(element, #controlType) == #RFDetourButton)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
 				<Name>hasControl</Name>
 				<Source><![CDATA[
     /// <summary>

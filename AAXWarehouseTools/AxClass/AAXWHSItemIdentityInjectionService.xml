@@ -10,8 +10,14 @@
 /// </summary>
 public final class AAXWHSItemIdentityInjectionService
 {
+    #WHSRF
+    #WHSWorkExecuteControlElements
+
     // Control name of the injected line
     public static const str ControlName = 'AAXItemIdentity';
+
+    // Controls start after the header and the pass
+    private static const int FirstControl = 3;
 }
 ]]></Declaration>
 		<Methods>
@@ -103,6 +109,55 @@ public final class AAXWHSItemIdentityInjectionService
         }
 
         return identityLine;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>addIdentityControl</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Adds the identity control to a built screen, ahead of its buttons. Pages that already carry their
+    /// buttons, as receiving's do, must not get a field after them: the warehouse app then drops the step
+    /// layout and shows every field of the page as a plain form.
+    /// </summary>
+    /// <param name = "_displayCon">Container containing the built form state.</param>
+    /// <param name = "_identityControl">The identity control.</param>
+    /// <returns>Container containing the form state with the identity control added.</returns>
+    public static container addIdentityControl(container _displayCon, container _identityControl)
+    {
+        int insertAt = conLen(_displayCon) + 1;
+
+        for (int i = FirstControl; i <= conLen(_displayCon); i++)
+        {
+            str controlType = conPeek(conPeek(_displayCon, i), #controlType);
+
+            if (controlType == #RFButton || controlType == #RFDetourButton)
+            {
+                insertAt = i;
+                break;
+            }
+        }
+
+        // Rebuilt element by element so the control stays one nested container
+        container ret;
+
+        for (int i = 1; i <= conLen(_displayCon); i++)
+        {
+            if (i == insertAt)
+            {
+                ret += [_identityControl];
+            }
+
+            ret += [conPeek(_displayCon, i)];
+        }
+
+        if (insertAt > conLen(_displayCon))
+        {
+            ret += [_identityControl];
+        }
+
+        return ret;
     }
 
 ]]></Source>

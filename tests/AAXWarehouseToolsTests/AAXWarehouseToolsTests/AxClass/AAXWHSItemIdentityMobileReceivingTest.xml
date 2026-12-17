@@ -133,6 +133,7 @@ public final class AAXWHSItemIdentityMobileReceivingTest extends AAXWHSItemIdent
         this.assertEquals(_label, _screen.identityLabel(), 'Unexpected caption:' + _screen.screenText());
         this.assertEquals(_value, _screen.identityValue(), 'Unexpected value:' + _screen.screenText());
         this.assertTrue(_screen.identityIsReadOnly(), 'The line should be a read-only text:' + _screen.screenText());
+        this.assertTrue(_screen.identityIsBeforeButtons(), 'The line should come before the buttons, or the app drops the step layout:' + _screen.screenText());
     }
 
 ]]></Source>
