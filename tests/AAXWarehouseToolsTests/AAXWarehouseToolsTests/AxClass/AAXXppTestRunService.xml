@@ -8,13 +8,15 @@
 /// a cloud environment where SysTestConsole cannot run (pipeline/ude-tests.yml). startXppTests queues classes in one
 /// batch job and returns at once, getXppTestRun reports each class and its per-method results, cancelXppTestRun stops
 /// a run after its current class, runXppTests runs one class in the request and listXppTests resolves class names and
-/// patterns. Only concrete SysTestCase classes named AAX* run, and no privilege grants the operations, so only a
-/// system administrator can call them. Deployed only in the test package, never shipped.
+/// patterns. Only concrete SysTestCase classes named AAX* run, or, by name, Microsoft's WHS* warehouse test classes.
+/// No privilege grants the operations, so only a system administrator can call them. Deployed only in the test
+/// package, never shipped.
 /// </summary>
 public final class AAXXppTestRunService
 {
     #define.DefaultCompany('DAT')
     #define.ClassPrefix('AAX')
+    #define.StandardClassPrefix('WHS')
     #define.SuiteSuffix('Test')
     #define.Waiting('Waiting')
     #define.Done('Done')
@@ -461,27 +463,88 @@ public final class AAXXppTestRunService
 				<Name>checkTestClass</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Refuses anything but a concrete <c>SysTestCase</c> class whose name starts with AAX.
+    /// Refuses anything but a concrete <c>SysTestCase</c> class whose name starts with AAX, or with WHS for the
+    /// Microsoft warehouse test classes (package WHSTests) the pipeline runs as a regression suite. The name may
+    /// carry a feature configuration as SysTest writes it, <c>Class[Configuration]</c>.
     /// </summary>
-    /// <param name = "_className">The class name.</param>
+    /// <param name = "_className">The class name, with or without a feature configuration.</param>
     private void checkTestClass(str _className)
     {
-        if (!_className || !strStartsWith(_className, #ClassPrefix))
+        str className = AAXXppTestRunService::testClassName(_className);
+
+        if (!className || !(strStartsWith(className, #ClassPrefix) || strStartsWith(className, #StandardClassPrefix)))
         {
-            throw error(strFmt('Class %1 is not an AAX test class (its name must start with %2).', _className, #ClassPrefix));
+            throw error(strFmt('Class %1 is not an AAX or WHS test class (its name must start with %2 or %3).',
+                _className, #ClassPrefix, #StandardClassPrefix));
         }
 
-        SysDictClass dictClass = new SysDictClass(className2Id(_className));
+        SysDictClass dictClass = new SysDictClass(className2Id(className));
 
         if (!dictClass)
         {
-            throw error(strFmt('Class %1 does not exist on this environment.', _className));
+            throw error(strFmt('Class %1 does not exist on this environment.', className));
         }
 
         if (!dictClass.isExtending(classNum(SysTestCase)) || dictClass.isAbstract())
         {
-            throw error(strFmt('Class %1 is not a concrete SysTestCase.', _className));
+            throw error(strFmt('Class %1 is not a concrete SysTestCase.', className));
         }
+
+        str configuration = AAXXppTestRunService::featureConfigurationName(_className);
+
+        if (className != _className && !configuration)
+        {
+            throw error(strFmt('%1 is not written Class[Configuration].', _className));
+        }
+
+        if (configuration)
+        {
+            SysDictClass configClass = new SysDictClass(className2Id(configuration));
+
+            if (!configClass || !configClass.isImplementing(classNum(SysTestITestFeatureConfiguration)))
+            {
+                throw error(strFmt('%1 is not a test feature configuration class.', configuration));
+            }
+        }
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testClassName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the test class of a name that may carry a feature configuration, <c>Class[Configuration]</c>.
+    /// </summary>
+    /// <param name = "_name">The name.</param>
+    /// <returns>The class name.</returns>
+    private static str testClassName(str _name)
+    {
+        int bracket = strFind(_name, '[', 1, strLen(_name));
+
+        return bracket ? subStr(_name, 1, bracket - 1) : _name;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>featureConfigurationName</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the feature configuration of a name written <c>Class[Configuration]</c>.
+    /// </summary>
+    /// <param name = "_name">The name.</param>
+    /// <returns>The configuration class name; blank when the name has none.</returns>
+    private static str featureConfigurationName(str _name)
+    {
+        int bracket = strFind(_name, '[', 1, strLen(_name));
+
+        if (!bracket || subStr(_name, strLen(_name), 1) != ']')
+        {
+            return '';
+        }
+
+        return subStr(_name, bracket + 1, strLen(_name) - bracket - 1);
     }
 
 ]]></Source>
@@ -529,9 +592,21 @@ public final class AAXXppTestRunService
 
         // A fresh result with only this listener keeps the file listeners of SysTestParameters off the AOS
         testResult.addListener(listener);
-        SysTestRunner runner = _methodName
-            ? new SysTestRunner(this.suiteForMethod(_result.parmClassName(), _methodName), testResult)
-            : new SysTestRunner(_result.parmClassName(), testResult);
+
+        SysTestSuite suite = _methodName
+            ? this.suiteForMethod(_result.parmClassName(), _methodName)
+            : AAXXppTestRunService::suiteForClass(_result.parmClassName());
+
+        if (AAXXppTestRunService::featureConfigurationName(_result.parmClassName()))
+        {
+            // The suite built from the name carries the configuration, under a parent suite as
+            // SysTestRunner::createServerTestRunner builds it for SysTestConsole
+            SysTestSuite root = new SysTestSuite(_result.parmClassName());
+            root.add(suite);
+            suite = root;
+        }
+
+        SysTestRunner runner = new SysTestRunner(suite, testResult);
 
         if (runner.getNumberOfTests() == 0)
         {
@@ -575,14 +650,19 @@ public final class AAXXppTestRunService
 				<Name>listMethods</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Fills the result with the test methods of the class, each with status NotRun, without running them.
+    /// Fills the result with the test methods of the class, and the rows of its data-driven test methods, each
+    /// with status NotRun, without running them.
     /// </summary>
     /// <param name = "_result">The result.</param>
     private void listMethods(AAXXppTestRunResult _result)
     {
-        SysTestCase    testCase = new SysDictClass(className2Id(_result.parmClassName())).makeObject();
-        ListEnumerator methods  = testCase.testMethods().getEnumerator();
-        List           tests    = new List(Types::Class);
+        SysDictClass   dictClass = new SysDictClass(className2Id(AAXXppTestRunService::testClassName(_result.parmClassName())));
+        SysTestCase    testCase  = dictClass.makeObject();
+        List           names     = testCase.testMethods();
+        List           tests     = new List(Types::Class);
+
+        names.appendList(AAXXppTestRunService::testRows(dictClass));
+        ListEnumerator methods = names.getEnumerator();
 
         while (methods.moveNext())
         {
@@ -603,15 +683,15 @@ public final class AAXXppTestRunService
 				<Name>suiteForMethod</Name>
 				<Source><![CDATA[
     /// <summary>
-    /// Builds the class's own suite reduced to one test method, so the class's isolation and setup apply.
+    /// Builds the class's own suite reduced to one test method, so the class's isolation, setup and feature
+    /// configuration apply.
     /// </summary>
-    /// <param name = "_className">The test class.</param>
-    /// <param name = "_methodName">The test method.</param>
+    /// <param name = "_className">The test class, with or without a feature configuration.</param>
+    /// <param name = "_methodName">The test method, or method#row for one row of a data-driven test method.</param>
     /// <returns>The suite.</returns>
     private SysTestSuite suiteForMethod(str _className, str _methodName)
     {
-        SysTestCase    testCase = new SysDictClass(className2Id(_className)).makeObject();
-        SysTestSuite   suite    = testCase.createSuite();
+        SysTestSuite   suite    = AAXXppTestRunService::suiteForClass(_className);
         ListEnumerator tests    = suite.parmTests().getEnumerator();
         List           only     = new List(Types::Class);
 
@@ -633,6 +713,94 @@ public final class AAXXppTestRunService
         suite.parmTests(only);
 
         return suite;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>suiteForClass</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Builds the class's own suite and adds a test for each row of its data-driven test methods, which the suite
+    /// leaves out because it only takes methods without parameters.
+    /// </summary>
+    /// <param name = "_className">The test class, with or without a feature configuration.</param>
+    /// <returns>The suite.</returns>
+    private static SysTestSuite suiteForClass(str _className)
+    {
+        SysTestSuite      suite     = SysTestRunner::createSuiteForClass(_className);
+        SysDictClass      dictClass = new SysDictClass(className2Id(AAXXppTestRunService::testClassName(_className)));
+        ListEnumerator    rows      = AAXXppTestRunService::testRows(dictClass).getEnumerator();
+        SysTestSuiteActor actor     = dictClass.makeObject() as SysTestSuiteActor;
+        SysTestable       shared    = actor as SysTestable;
+
+        // A class that keeps one instance runs its rows on the instance its other tests use, as addTestable does
+        boolean single = actor && actor.useSingleInstance();
+
+        if (single)
+        {
+            ListEnumerator tests = suite.parmTests().getEnumerator();
+
+            if (tests.moveNext() && tests.current() is SysTest)
+            {
+                SysTest first = tests.current();
+                shared        = first.parmTestable();
+            }
+        }
+
+        while (rows.moveNext())
+        {
+            suite.addTest(single ? shared : dictClass.makeObject(), rows.current());
+        }
+
+        return suite;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>testRows</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the active rows of the class's data-driven test methods, each written method#row, the name
+    /// <c>SysTest</c> runs a row by.
+    /// </summary>
+    /// <param name = "_dictClass">The test class.</param>
+    /// <returns>The rows.</returns>
+    private static List testRows(SysDictClass _dictClass)
+    {
+        List          rows    = new List(Types::String);
+        Set           methods = _dictClass.methods(true, false, true, _dictClass.name());
+        SetEnumerator enum    = methods ? methods.getEnumerator() : null;
+
+        while (enum && enum.moveNext())
+        {
+            DictMethod method = enum.current();
+
+            if (method && method.returnType() == Types::void && method.parameterCnt() > 0)
+            {
+                Array attributes = method.getAllAttributes();
+                int   rowNum;
+
+                for (int i = 1; attributes && i <= attributes.lastIndex(); i++)
+                {
+                    SysTestRowAttribute row = attributes.value(i) as SysTestRowAttribute;
+
+                    if (row)
+                    {
+                        // SysTest counts inactive rows when it looks a row up, so they keep their number
+                        rowNum++;
+
+                        if (!(row is SysTestRowInactiveAttribute))
+                        {
+                            rows.addEnd(strFmt('%1#%2', method.name(), rowNum));
+                        }
+                    }
+                }
+            }
+        }
+
+        return rows;
     }
 
 ]]></Source>

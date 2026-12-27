@@ -1,0 +1,144 @@
+# One X++ test job of pipeline/ude-tests.yml: waits for the UDE, runs a set of classes through
+# pipeline/scripts/Invoke-XppSysTestsRemote.ps1, publishes the results and fails unless every class ran and passed.
+# A deployment job only to take the environment's lock: nothing is deployed here, so the run's tests appear in the
+# environment's history.
+
+parameters:
+  - name: name
+    type: string
+  - name: displayName
+    type: string
+  - name: dependsOn
+    type: object
+    default: []
+  - name: condition
+    type: string
+    default: succeeded()
+  # Arguments for the runner after -BaseUrl and -OutputFile, such as -TestClass or -ClassListFile
+  - name: runnerArguments
+    type: string
+  - name: testRunTitle
+    type: string
+  - name: environmentName
+    type: string
+  # When set, the job first checks that the environment still has the package this run deployed
+  - name: expectedDeployRunId
+    type: string
+    default: ''
+  - name: readinessTimeoutMinutes
+    type: number
+
+jobs:
+  - deployment: ${{ parameters.name }}
+    displayName: ${{ parameters.displayName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: ${{ parameters.condition }}
+    # The hosted job limit is 360 minutes
+    timeoutInMinutes: 330
+    pool:
+      vmImage: windows-2022
+    environment: ${{ parameters.environmentName }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - download: none
+
+            # The same commit as the build when the build triggered the run, so the classes match the package
+            - checkout: self
+
+            # No tests when another run has deployed since this run's deploy, as after a rerun of failed jobs
+            - pwsh: |
+                & '$(Build.SourcesDirectory)/pipeline/scripts/Assert-EnvironmentNotRedeployed.ps1' -EnvironmentName '${{ parameters.environmentName }}' -ExpectedDeployRunId '${{ parameters.expectedDeployRunId }}'
+                exit $LASTEXITCODE
+              displayName: Check that ${{ parameters.environmentName }} still has this run's package
+              env:
+                SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+            # Waits while the UDE is down or warming up; fails at once on 401 or 403, which means the test service
+            # principal is not registered in the UDE's finance and operations app
+            - pwsh: |
+                $ErrorActionPreference = 'Stop'
+                $base = $env:UDE_URL.Trim().TrimEnd('/')
+                if (-not $base -or $base -match '^\$\(' -or $base -notmatch '^https://') {
+                  Write-Host "##vso[task.logissue type=error]The finance and operations URL is not set (got '$base'). Set D365_ENVIRONMENT_URL in the AAXWarehouseTools-Test-Auth variable group to https://<org>.operations.dynamics.com, or pass environmentUrl."
+                  exit 1
+                }
+                $start = Get-Date
+                $deadline = $start.AddMinutes(${{ parameters.readinessTimeoutMinutes }})
+                $tokenBody = @{ grant_type = 'client_credentials'; client_id = $env:D365_CLIENT_ID; client_secret = $env:D365_CLIENT_SECRET; scope = "$base/.default" }
+                do {
+                  try {
+                    $tok = (Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$env:D365_TENANT_ID/oauth2/v2.0/token" -Body $tokenBody).access_token
+                  } catch {
+                    Write-Host "##vso[task.logissue type=error]The token request for $base failed: $($_.Exception.Message)"
+                    exit 1
+                  }
+                  try {
+                    $r = Invoke-WebRequest -Uri "$base/data/Companies?`$top=1" -Headers @{ Authorization = "Bearer $tok" } -UseBasicParsing -TimeoutSec 60
+                    if ($r.StatusCode -eq 200) {
+                      Write-Host "##vso[task.setvariable variable=udeReady]true"
+                      Write-Host "The UDE is ready ($base)."
+                      # The host's versions, to compare with the build packages in pipeline/packages.config
+                      try {
+                        $hv = Invoke-RestMethod -Method Post -Uri "$base/api/services/AAXXppTestRunServiceGroup/AAXXppTestRunService/getHostVersions" -Headers @{ Authorization = "Bearer $tok" } -ContentType 'application/json' -Body '{}' -TimeoutSec 120
+                        if ($hv.Success) { Write-Host "Host: F&O $($hv.ApplicationVersion) (application $($hv.ApplicationBuildVersion), platform $($hv.PlatformBuildVersion))" }
+                        else { Write-Host "##vso[task.logissue type=warning]The UDE did not report its versions: $($hv.Message)" }
+                      } catch {
+                        Write-Host "##vso[task.logissue type=warning]The test runner service did not answer ($($_.Exception.Message)). Is the test package deployed?"
+                      }
+                      exit 0
+                    }
+                    Write-Host "Not ready yet: HTTP $($r.StatusCode)"
+                  } catch {
+                    $status = 0
+                    if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+                    if ($status -eq 401 -or $status -eq 403) {
+                      Write-Host "##vso[task.logissue type=error]GET $base/data/Companies returned HTTP $status with a valid token: the service principal is not registered in the UDE's finance and operations app. Register it under System administration > Setup > Microsoft Entra applications, mapped to a user with the System administrator role."
+                      exit 1
+                    }
+                    Write-Host "Not ready yet ($(if ($status) { "HTTP $status" } else { $_.Exception.Message }))"
+                  }
+                  Start-Sleep -Seconds 60
+                } while ((Get-Date) -lt $deadline)
+                Write-Host "##vso[task.logissue type=error]The UDE $base did not become ready within ${{ parameters.readinessTimeoutMinutes }} minutes."
+                exit 1
+              displayName: Wait for the UDE to be ready
+              env:
+                UDE_URL: $(udeUrl)
+                D365_TENANT_ID: $(D365_TENANT_ID)
+                D365_CLIENT_ID: $(D365_CLIENT_ID)
+                D365_CLIENT_SECRET: $(D365_CLIENT_SECRET)
+
+            # Never fails here: the results are published first and the last step decides
+            - pwsh: |
+                Write-Host "##vso[task.setvariable variable=xppRunStarted]true"
+                & '$(Build.SourcesDirectory)/pipeline/scripts/Invoke-XppSysTestsRemote.ps1' -BaseUrl $env:UDE_URL.Trim() -OutputFile '$(Build.ArtifactStagingDirectory)/TestResults/xpp-results.xml' -SuiteName '${{ parameters.testRunTitle }}' ${{ parameters.runnerArguments }}
+                Write-Host "##vso[task.setvariable variable=xppExitCode]$LASTEXITCODE"
+                Write-Host "X++ runner exit code: $LASTEXITCODE"
+                exit 0
+              displayName: Run ${{ parameters.displayName }}
+              condition: and(always(), eq(variables['udeReady'], 'true'))
+              env:
+                UDE_URL: $(udeUrl)
+                D365_TENANT_ID: $(D365_TENANT_ID)
+                D365_CLIENT_ID: $(D365_CLIENT_ID)
+                D365_CLIENT_SECRET: $(D365_CLIENT_SECRET)
+
+            - task: PublishTestResults@2
+              displayName: Publish X++ test results
+              condition: and(always(), eq(variables['xppRunStarted'], 'true'))
+              inputs:
+                testResultsFormat: JUnit
+                testResultsFiles: $(Build.ArtifactStagingDirectory)/TestResults/xpp-results.xml
+                testRunTitle: ${{ parameters.testRunTitle }}
+                failTaskOnMissingResultsFile: true
+
+            # An empty exit code means the runner never completed, which is a failure, never a pass
+            - pwsh: |
+                if ([string]::IsNullOrWhiteSpace($env:XPPEXITCODE)) { $p = 'The X++ classes (${{ parameters.testRunTitle }}) did not run to completion.' }
+                elseif ($env:XPPEXITCODE -ne '0') { $p = "The X++ classes (${{ parameters.testRunTitle }}) reported failures (exit $env:XPPEXITCODE)." }
+                if ($p) { Write-Host "##vso[task.logissue type=error]$p"; exit 1 }
+                Write-Host 'Every X++ class ran and passed.'
+              displayName: Fail unless every X++ class ran and passed
+              condition: always()

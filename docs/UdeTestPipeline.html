@@ -34,9 +34,9 @@ img { max-width: 100%; }
 </head>
 <body>
 <h1 id="aax-warehouse-tools-ude-test-pipeline">AAX Warehouse Tools — UDE Test Pipeline</h1>
-<p>The UDE test pipeline runs the X++ test suite (the <code>AAXWarehouseToolsTests</code> package, 27 test classes) in the cloud. After each successful build of <code>main</code> it deploys the build's test package to the unified developer environment (UDE) <strong>nclouse-dev2</strong>, runs every test class there, publishes the results to the run's <strong>Tests</strong> tab and, when everything passed, hands the build to the UAT deploy. It runs in the <strong>MVP-FO</strong> Azure DevOps project beside the build and deploy pipelines. See also the <a href="BuildPipeline.html">build pipeline guide</a> and the <a href="DeployPipeline.html">deploy pipeline guide</a>.</p>
+<p>The UDE test pipeline runs the X++ test suite (the <code>AAXWarehouseToolsTests</code> package, 27 test classes) in the cloud. After each successful build of <code>main</code> it deploys the build's test package to the unified developer environment (UDE) <strong>nclouse-dev2</strong>, runs every test class there, then runs Microsoft's own warehouse receiving and picking test classes against our extensions, publishes the results to the run's <strong>Tests</strong> tab and, when everything passed, hands the build to the UAT deploy. It runs in the <strong>MVP-FO</strong> Azure DevOps project beside the build and deploy pipelines. See also the <a href="BuildPipeline.html">build pipeline guide</a> and the <a href="DeployPipeline.html">deploy pipeline guide</a>.</p>
 <pre><code>build (NathanClouseAX.AAXWarehouseTools, azure-pipelines.yml)       drop + test-package
-  -&gt; AAXWarehouseTools - UDE tests (pipeline/ude-tests.yml)          deploy test-package, X++ tests, Promote
+  -&gt; AAXWarehouseTools - UDE tests (pipeline/ude-tests.yml)          deploy test-package, X++ tests, Microsoft WHSTests, Promote
   -&gt; AAXWarehouseTools - Deploy UAT (pipeline/deploy-uat.yml)        the tested build's drop on nclouse-uat
 </code></pre>
 <h2 id="what-is-in-the-repository">What is in the repository</h2>
@@ -51,6 +51,14 @@ img { max-width: 100%; }
 <tr>
 <td><code>pipeline/ude-tests.yml</code></td>
 <td>The pipeline: deploy the test package, wait for the UDE, run the X++ tests, publish the results, promote.</td>
+</tr>
+<tr>
+<td><code>pipeline/xpp-test-job.yml</code></td>
+<td>One test job (wait for the UDE, run a set of classes, publish, fail on any failure), used for our classes and for each set of Microsoft's.</td>
+</tr>
+<tr>
+<td><code>pipeline/whs-standard-tests/receiving.txt</code>, <code>outbound.txt</code></td>
+<td>Microsoft's warehouse scenario test classes (package <code>WHSTests</code>) the pipeline runs: 41 receiving and 94 picking and outbound classes, 135 runs once each class runs under each of its feature configurations (7 shipment order runs are commented out).</td>
 </tr>
 <tr>
 <td><code>pipeline/scripts/Invoke-XppSysTestsRemote.ps1</code></td>
@@ -77,9 +85,10 @@ img { max-width: 100%; }
 <ul>
 <li><strong>Deploy test package</strong> downloads the build's <code>test-package</code> artifact, checks the <code>nclouse-dev2</code> service connection and deploys the package with <code>PowerPlatformDeployPackage@2</code>, waiting up to 4 hours for it to apply.</li>
 <li><strong>X++ tests</strong> checks that no other run has deployed since, waits until the UDE's OData endpoint answers (and prints the UDE's F&amp;O versions), then runs <code>Invoke-XppSysTestsRemote.ps1</code>, publishes the JUnit file and fails unless every class ran and passed.</li>
+<li><strong>Microsoft receiving classes</strong>, then <strong>Microsoft picking and outbound classes</strong> (when <code>standardWhsTests</code> is on): the same job for the classes in <code>pipeline/whs-standard-tests</code>. They run after ours whether ours passed or failed, so one run reports both, and a failure fails the stage like one of ours. Two jobs keep each within the hosted job limit; together they take about 3 to 4 hours.</li>
 </ul>
 </li>
-<li><strong>Promote</strong> stage, only in a full run (deploy on, class filter <code>*</code>) and only when the Test stage passed: republishes the build's <code>drop</code> artifact unchanged as this run's <code>drop</code> and tags the build <code>ude-passed</code>. The UAT deploy triggers on this stage and deploys that <code>drop</code>.</li>
+<li><strong>Promote</strong> stage, only in a full run (deploy on, class filter <code>*</code>, <code>standardWhsTests</code> on) and only when the Test stage passed: republishes the build's <code>drop</code> artifact unchanged as this run's <code>drop</code> and tags the build <code>ude-passed</code>. The UAT deploy triggers on this stage and deploys that <code>drop</code>.</li>
 </ol>
 <h3 id="the-remote-x-runner">The remote X++ runner</h3>
 <p>SysTestConsole needs an AOS on the same machine, so it can't run against a cloud environment. The test package carries a test-only custom service instead:</p>
@@ -121,7 +130,12 @@ img { max-width: 100%; }
 </ol>
 <p><strong>Company.</strong> Every test class declares <code>[SysTestCaseDataDependency('USMF')]</code>, so it runs in <strong>USMF</strong>, both here and with SysTestConsole on a development VM. USMF's demo data has the setup the tests' transactions rely on (pricing, sales and purchase order setup, released products); the near-empty DAT company doesn't, and newer versions refuse some of those transactions there. Each test still creates its own records and rolls them back.</p>
 <p><strong>Forms.</strong> A class marked <code>[AAXXppTestRunNeedsClient]</code> opens forms, which a batch job can't. The script reports it as skipped; run it with SysTestConsole or the Test Explorer.</p>
-<p>No request waits on a test: a cloud front end drops a response after about four minutes. Only concrete <code>SysTestCase</code> classes named <code>AAX*</code> run, and no privilege grants the operations, so only a system administrator can call them.</p>
+<p><strong>Microsoft's classes.</strong> <code>-ClassListFile</code> replaces the suite with the classes a file lists, in the file's order. In <code>pipeline/whs-standard-tests</code> a class followed by <code>needs-client</code> drives forms through form adaptors and is reported as skipped (19 of the 135).</p>
+<p><strong>Feature configurations.</strong> 32 of the classes declare <code>[SysTestFeatureConfiguration]</code> attributes, such as the two warehouse inventory transaction mechanisms; Microsoft runs such a class once per configuration. The lists name each run as SysTest writes it, <code>Class[Configuration]</code>, and the service builds that suite with <code>SysTestRunner::createSuiteForClass</code>, which applies the configuration. Run without one, a class gets the environment's own mix of settings, which it was not written for: <code>WHSImmediateReplenishmentSplitPickPutScenarioTest</code> fails a method that way and passes under its configurations. <code>AAXXppTestRunClass.ClassName</code> holds 255 characters, as these names run to 120. SysTestConsole cuts test names at 81 characters, so a longer one runs no tests there.</p>
+<p>The shipment order configurations (<code>AtlWHSInboundShipmentOrderConfiguration</code>, <code>AtlWHSOutboundShipmentOrderConfiguration</code>) are commented out of the lists. They switch on <code>WhsWarehouseOrdersConfigurationFeature</code> through a delegate that only Microsoft's <code>WarehouseOrdersTests</code> package fills. That package isn't installed alongside <code>WHSTests</code>, so every test under them failed in setup with &quot;Missing parameter ... SysTestFeatureState ... _feature&quot; (137 tests on the development VM). Both classes are internal, so our package can't fill the delegate itself.</p>
+<p><strong>Data-driven tests.</strong> A method decorated with <code>[SysTestRow]</code> takes parameters, and a class's own suite only takes methods without them, so SysTestConsole and <code>SysTestRunner</code> skip its rows without a word. The service adds each active row to the class's suite as <code>method#row</code>, the name SysTest runs a row by and the way Visual Studio runs it, and lists them the same way. Six listed classes have rows; two of them, <code>WHSWaveTemplateWarehouseGroupScenarioTest</code> and <code>WHSOutboundSortingContainerWarehouseGroupScenarioTest</code>, have nothing else.</p>
+<p>The lists hold the concrete <code>WHSTests</code> classes whose names match receiving, purchase order, load, inbound, picking, sales order, outbound, cluster, wave or shipping; edit them to add or drop classes.</p>
+<p>No request waits on a test: a cloud front end drops a response after about four minutes. Only concrete <code>SysTestCase</code> classes run: <code>AAX*</code> classes by name or pattern, and Microsoft's <code>WHS*</code> classes by name. No privilege grants the operations, so only a system administrator can call them.</p>
 <table>
 <thead>
 <tr>
@@ -179,6 +193,11 @@ img { max-width: 100%; }
 <td>Class name patterns, separated by commas, such as <code>AAXWHSLabel*,AAXBlindReceiptBillToTest</code></td>
 </tr>
 <tr>
+<td><code>standardWhsTests</code></td>
+<td>true</td>
+<td>Then run Microsoft's warehouse receiving and picking classes (about 3 to 4 hours). It doesn't follow <code>classFilter</code>; turn it off for a quick run</td>
+</tr>
+<tr>
 <td><code>environmentName</code></td>
 <td><code>nclouse-dev2</code></td>
 <td>The ADO environment (lock and history)</td>
@@ -205,7 +224,7 @@ img { max-width: 100%; }
 </tr>
 </tbody>
 </table>
-<p>A run with deploy off or a class filter other than <code>*</code> has no Promote stage, so it never reaches UAT. To test and promote an earlier build, run the pipeline manually and pick the build under <strong>Resources</strong>.</p>
+<p>A run with deploy off, a class filter other than <code>*</code> or <code>standardWhsTests</code> off has no Promote stage, so it never reaches UAT. To test and promote an earlier build, run the pipeline manually and pick the build under <strong>Resources</strong>.</p>
 <h2 id="one-time-setup">One-time setup</h2>
 <p>Names in bold are the ones the YAML expects. Values (URLs, ids, secrets) live in Azure DevOps and the environments, never in the repository.</p>
 <ol>
@@ -237,10 +256,10 @@ img { max-width: 100%; }
 <tbody>
 <tr>
 <td>Run summary, <strong>Tests</strong> tab</td>
-<td>One line per test method, in the test run <em>AAXWarehouseTools X++ SysTest (UDE) *</em></td>
+<td>One line per test method, in the test runs <em>AAXWarehouseTools X++ SysTest (UDE) *</em>, <em>Microsoft WHSTests receiving (UDE)</em> and <em>Microsoft WHSTests picking and outbound (UDE)</em></td>
 </tr>
 <tr>
-<td>Run log, <em>Run the X++ test classes</em></td>
+<td>Run log, <em>Run X++ tests on ...</em> and <em>Run Microsoft ... classes on ...</em></td>
 <td>Each class as it finishes (<code>ok</code> or <code>FAIL</code>, with the first line of each failure), throttling waits, and the totals</td>
 </tr>
 <tr>
@@ -307,6 +326,14 @@ img { max-width: 100%; }
 <td>The UDE throttled the run past its budget. Look for real failures in the classes that reported, then rerun.</td>
 </tr>
 <tr>
+<td><em>The run could not be queued: Class WHS... does not exist on this environment</em></td>
+<td>The environment doesn't carry Microsoft's <code>WHSTests</code> package: a unified developer environment (UDE) does, a unified sandbox (USE) doesn't. Run with <code>standardWhsTests</code> off, which never promotes.</td>
+</tr>
+<tr>
+<td>A Microsoft class fails</td>
+<td>Run the same entry locally with SysTestConsole (<code>/test:Class[Configuration]</code>, for names up to 81 characters) to tell whether our extension or the environment causes it. Until it's fixed or dropped from the list, it blocks UAT.</td>
+</tr>
+<tr>
 <td>A class failed with demo data errors</td>
 <td>The tests assume Contoso demo data (companies, warehouses, items). Compare with a local run of the class.</td>
 </tr>
@@ -320,7 +347,8 @@ img { max-width: 100%; }
 <ul>
 <li><strong>Test modules on the UDE.</strong> The test package references Microsoft's test modules (<code>TestEssentials</code>, the <code>Atl*</code> acceptance test library, <code>DemoDataWellKnownValues</code> and others). The build packages contain them, so the build compiles; whether a UDE accepts a package that depends on them is only known from the first deploy.</li>
 <li><strong>Demo data.</strong> The tests run in the UDE's USMF company; setup they assume beyond its Contoso demo data fails there first, and changes people make to USMF on the UDE can affect them.</li>
-<li><strong>Run time.</strong> The whole suite runs in one job with a 330-minute limit, after a deploy of up to 4 hours.</li>
+<li><strong>Run time.</strong> Our suite runs in one job with a 330-minute limit, after a deploy of up to 4 hours. Microsoft's classes add two more jobs, about 3 to 4 hours together (91 seconds a class on a development VM), and the UDE stays locked throughout.</li>
+<li><strong>Microsoft's classes on the UDE.</strong> A UDE carries the <code>WHSTests</code> package; a unified sandbox doesn't, so the jobs need a UDE. They were written for Microsoft's own test environments, and the 19 form classes have never run from a batch job.</li>
 </ul>
 
 </body>

@@ -73,8 +73,9 @@ public class AAXXppTestRunClass extends common
 		<AxTableField xmlns=""
 			i:type="AxTableFieldString">
 			<Name>ClassName</Name>
-			<ExtendedDataType>ClassName</ExtendedDataType>
+			<ExtendedDataType>Description255</ExtendedDataType>
 			<IgnoreEDTRelation>Yes</IgnoreEDTRelation>
+			<Label>Test class</Label>
 		</AxTableField>
 		<AxTableField xmlns=""
 			i:type="AxTableFieldString">

@@ -1,0 +1,129 @@
+# Microsoft's warehouse scenario test classes (package WHSTests) for
+# picking and outbound work: waves, clusters, replenishment, sorting and shipping.
+# pipeline/ude-tests.yml runs them on the UDE after our own classes. One entry per line; # starts a comment.
+# A class that declares SysTestFeatureConfiguration attributes is listed once per configuration as
+# Class[Configuration], the way Microsoft runs it: a run with none applies the environment's own mix of
+# settings, which the class was not written for. A class marked needs-client drives forms through form
+# adaptors, which a batch job cannot open, so the pipeline reports it as skipped.
+# The shipment order configurations are commented out: they switch on a warehouse feature through a delegate
+# that only Microsoft's WarehouseOrdersTests package fills, and it isn't installed alongside WHSTests, so
+# every test fails in setup with "Missing parameter ... SysTestFeatureState ... _feature".
+WHSAssignPutawayClusterScenarioTest[AtlWHSInventTransConfiguration]
+WHSAssignPutawayClusterScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSAutoReleaseToWarehouseShipConsolidateScenarioTest
+WHSCatchWeightSalesOrderFlexibleLicensePlateReservationScenarioTest[AtlWHSInventTransConfiguration]
+WHSCatchWeightSalesOrderFlexibleLicensePlateReservationScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSClusterFullPickingScenarioTest
+WHSClusterPickingDifferentPutLocationsScenarioTest
+WHSClusterPickingDifferentWorkTemplatesScenarioTest
+WHSClusterPickingQuantityConfirmationScenarioTest
+WHSClusterPickingUOMConversionForVariantScenarioTest
+WHSFlexibleReservationSalesLinePickScenarioTest[AtlWHSInventTransConfiguration]                                         needs-client
+WHSFlexibleReservationSalesLinePickScenarioTest[AtlWHSInventoryTransactionConfiguration]                                needs-client
+WHSFlexibleReservationTransferOrderPickScenarioTest[AtlWHSInventTransConfiguration]                                     needs-client
+WHSFlexibleReservationTransferOrderPickScenarioTest[AtlWHSInventoryTransactionConfiguration]                            needs-client
+WHSGS1ScanningPickOldestBatchScenarioTest
+WHSImmediateReplenishmentSplitPickPutScenarioTest[AtlWHSInventTransConfiguration]
+WHSImmediateReplenishmentSplitPickPutScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSLocationDirectiveInventoryPickingAgingStrategiesScenarioTest
+WHSMobileDeviceTransportLoadShipConfirmationScenarioTest
+WHSOrgWideWaveStepCodeScenarioTest
+WHSOutboundLoadSplitScenarioTest[SysTestDefaultFeatureConfiguration]
+# WHSOutboundLoadSplitScenarioTest[AtlWHSOutboundShipmentOrderConfiguration]
+WHSOutboundMultipleItemSortingScenarioTest
+WHSOutboundOrderFlexibleBatchReservationScenarioTest[AtlWHSInventTransConfiguration]
+# WHSOutboundOrderFlexibleBatchReservationScenarioTest[AtlWhsOutboundShipmentOrderConfiguration]
+WHSOutboundOrderFlexibleBatchReservationScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSOutboundShipmentOrderReleaseScenarioTest
+WHSOutboundSortingContainerWarehouseGroupScenarioTest[SysTestDefaultFeatureConfiguration]
+# WHSOutboundSortingContainerWarehouseGroupScenarioTest[AtlWhsOutboundShipmentOrderConfiguration]
+WHSOutboundSortingDeferredPutScenarioTest                                                                                needs-client
+WHSOutboundSortingLegacyRollbackScenarioTest
+WHSOutboundSortingSalesScenarioTest                                                                                      needs-client
+WHSOutboundSortingScenarioTest[SysTestDefaultFeatureConfiguration]
+# WHSOutboundSortingScenarioTest[AtlWHSOutboundShipmentOrderConfiguration]
+WHSOutboundSortingWaveDemandScenarioTest[SysTestDefaultFeatureConfiguration]
+# WHSOutboundSortingWaveDemandScenarioTest[AtlWhsOutboundShipmentOrderConfiguration]
+WHSProductionRawMaterialPickingFullButtonScenarioTest
+WHSProductionRawMaterialPickingImmediateReplenishmentScenarioTest
+WHSProductionRawMaterialPickingPostPickingListScenarioTest
+WHSProductionRawMaterialPickingSplitWorkScenarioTest
+WHSProductionReleaseWithWaveProcessingStatusScenarioTest
+WHSPutawayClusterScenarioTest[AtlWHSInventTransConfiguration]                                                           needs-client
+WHSPutawayClusterScenarioTest[AtlWHSInventoryTransactionConfiguration]                                                  needs-client
+WHSReleaseToWarehouseWithWaveProcessingStatusScenarioTest
+WHSReplenishmentShortPickingReallocationScenarioTest
+WHSReverseShipConfirmScenarioTest
+WHSSalesOrderDeliveryModeScenarioTest
+WHSSalesOrderFEFOReservationScenarioTest
+WHSSalesOrderFlexibleBatchReservationCancelScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationCancelScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationFullButtonScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationFullButtonScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationInventStatusScenarioTest[AtlWHSInventTransConfiguration]                           needs-client
+WHSSalesOrderFlexibleBatchReservationInventStatusScenarioTest[AtlWHSInventoryTransactionConfiguration]                  needs-client
+WHSSalesOrderFlexibleBatchReservationInventStatusUIScenarioTest[AtlWHSInventTransConfiguration]                         needs-client
+WHSSalesOrderFlexibleBatchReservationInventStatusUIScenarioTest[AtlWHSInventoryTransactionConfiguration]                needs-client
+WHSSalesOrderFlexibleBatchReservationLimitScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationLimitScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationMovementScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationMovementScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationOverrideLocationScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationOverrideLocationScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationShortPickManualReallocationScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationShortPickManualReallocationScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationShortPickScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleBatchReservationShortPickScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFlexibleBatchReservationWorkExecutionScenarioTest[AtlWHSInventTransConfiguration]
+# WHSSalesOrderFlexibleBatchReservationWorkExecutionScenarioTest[AtlWHSOutboundShipmentOrderConfiguration]
+WHSSalesOrderFlexibleLicensePlateReservationScenarioTest[AtlWHSInventTransConfiguration]
+WHSSalesOrderFlexibleLicensePlateReservationScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSSalesOrderFulfillmentRateCalculatorScenarioTest
+WHSSalesOrderOwnerBatchAboveItemPlannedCrossDockingScenarioTest
+WHSSalesOrderOwnerPlannedCrossDockingScenarioTest
+WHSSalesOrderPackingSlipCancellationScenarioTest
+WHSSalesOrderReleaseToWarehouseFormScenarioTest                                                                          needs-client
+WHSSalesOrderReportAsFinishedScenarioTest
+WHSSalesOrderReservationScenarioTest
+WHSSalesOrderSerialItemPlannedCrossDockingScenarioTest
+WHSSalesOrderShipConfirmUIScenarioTest                                                                                   needs-client
+WHSSalesOrderShortPickAutoAndManualReallocationScenarioTest
+WHSSalesOrderShortPickingReallocationScenarioTest
+WHSSalesOrderShortPickManualReallocationScenarioTest
+WHSSalesOrderWaveProcessingWithWorkBreakScenarioTest
+WHSSalesOrderWorkCreationScenarioTest
+WHSSalesOrderWorkExecutionScenarioTest
+WHSSalesOutboundSortingWaveDemandScenarioTest
+WHSShipConfirmScenarioTest
+WHSShipConfirmTransferOrderTransportLoadScenarioTest
+WHSShipConfirmTransportLoadScenarioTest
+WHSShipConsolidationPolicyTransferScenarioTest
+WHSShipmentDetailsUIScenarioTest                                                                                         needs-client
+WHSSplitShipConfirmScenarioTest                                                                                          needs-client
+WHSSystemDirectedClusterPickingBreakClusterScenarioTest
+WHSSystemDirectedClusterPickingCancellationScenarioTest
+WHSSystemDirectedClusterPickingPositionsInActiveScenarioTest
+WHSSystemDirectedClusterPickingTrackingDimensionsScenarioTest
+WHSSystemDirectedCLusterPickingUOMConversionForVariantScenarioTest
+WHSSystemDirectedClusterPickingVariantScenarioTest
+WHSTransferOrderFlexibleBatchReservationShortPickScenarioTest[AtlWHSInventTransConfiguration]
+WHSTransferOrderFlexibleBatchReservationShortPickScenarioTest[AtlWHSInventoryTransactionConfiguration]
+WHSTransferOrderShipmentScenarioTest                                                                                     needs-client
+WHSTransferOrderShortPickingReallocationScenarioTest
+WHSTransportLoadPackedContainerPickingWorkScenarioTest
+WHSTransportLoadPickTransferOrderWorkLinesCollectionScenarioTest
+WHSTransportLoadPickWorkLinesCollectionScenarioTest
+WHSWaveDemandReplenishmentFailScenarioTest
+WHSWaveDemandReplenishmentSimpleItemScenarioTest
+WHSWaveDemandReplenWorkUpdateScenarioTest
+WHSWaveLabelLayoutQueryScenarioTest                                                                                      needs-client
+WHSWaveLabelPrintScenarioTest
+WHSWaveLabelUpdateScenarioTest                                                                                           needs-client
+WHSWaveOutboundSortingBatchAboveSerialBelowScenarioTest
+WHSWaveOutboundSortingCatchWeightBatchAboveSerialBelowScenarioTest
+WHSWaveProcessProgressScenarioTest
+WHSWaveStepCodeScenarioTest
+WHSWaveTemplateGroupingScenarioTest                                                                                      needs-client
+WHSWaveTemplateWarehouseGroupScenarioTest

@@ -3,7 +3,8 @@
 # the UAT deploy.
 #
 #   build (azure-pipelines.yml, NathanClouseAX.AAXWarehouseTools)
-#     -> this pipeline: deploy test-package to nclouse-dev2, run every X++ test class, Promote
+#     -> this pipeline: deploy test-package to nclouse-dev2, run every X++ test class, then Microsoft's warehouse
+#        receiving and picking classes (pipeline/whs-standard-tests), Promote
 #     -> AAXWarehouseTools - Deploy UAT (deploy-uat.yml), triggered by this pipeline's Promote stage
 #
 # SysTestConsole needs an AOS on the same machine, so the test package carries a test-only custom service
@@ -13,9 +14,9 @@
 #
 # Runs in the MVP-FO project beside the build. The deploy and the tests are jobs of one stage that targets the ADO
 # environment, whose Exclusive lock check holds the UDE from the deploy to the last test, so runs never overlap. The
-# Promote stage runs only in a full run (deploy on, every class) that passed: it republishes the build's drop
-# artifact unchanged and tags the build ude-passed. A partial run (deploy off or a class filter) has no Promote stage,
-# so it never reaches UAT. Azure DevOps setup is described in docs/UdeTestPipeline.md.
+# Promote stage runs only in a full run (deploy on, every class, Microsoft's classes on) that passed: it republishes
+# the build's drop artifact unchanged and tags the build ude-passed. A partial run (deploy off, a class filter or
+# Microsoft's classes off) has no Promote stage, so it never reaches UAT. The test jobs share pipeline/xpp-test-job.yml. Azure DevOps setup is described in docs/UdeTestPipeline.md.
 
 name: ude-tests-$(Date:yy.MM.dd)$(Rev:.r)
 
@@ -44,6 +45,10 @@ parameters:
     displayName: X++ test classes, as name patterns separated by commas (anything but * never promotes)
     type: string
     default: '*'
+  - name: standardWhsTests
+    displayName: Then run Microsoft's warehouse receiving and picking classes, about 3 to 4 hours (off never promotes)
+    type: boolean
+    default: true
   - name: environmentName
     displayName: Azure DevOps environment (its Exclusive lock serializes runs)
     type: string
@@ -128,127 +133,54 @@ stages:
                       PackageFile: $(PackageFile)
                       MaxAsyncWaitTime: ${{ parameters.maxDeployWaitMinutes }}
 
-      # Runs the X++ classes through the remote runner. A deployment job only to take the environment's lock:
-      # nothing is deployed here, so the run's tests appear in the environment's history.
-      - deployment: XppTests
-        displayName: X++ tests on ${{ parameters.environmentName }}
-        ${{ if eq(parameters.deploy, true) }}:
-          dependsOn: Deploy_UDE
-        # The hosted job limit is 360 minutes
-        timeoutInMinutes: 330
-        pool:
-          vmImage: windows-2022
-        environment: ${{ parameters.environmentName }}
-        strategy:
-          runOnce:
-            deploy:
-              steps:
-                - download: none
+      # Our X++ classes (pipeline/xpp-test-job.yml)
+      - template: xpp-test-job.yml
+        parameters:
+          name: XppTests
+          displayName: X++ tests on ${{ parameters.environmentName }}
+          ${{ if eq(parameters.deploy, true) }}:
+            dependsOn: Deploy_UDE
+            expectedDeployRunId: $(Build.BuildId)
+          runnerArguments: -TestClass '${{ parameters.classFilter }}'
+          testRunTitle: AAXWarehouseTools X++ SysTest (UDE) ${{ parameters.classFilter }}
+          environmentName: ${{ parameters.environmentName }}
+          readinessTimeoutMinutes: ${{ parameters.readinessTimeoutMinutes }}
 
-                # The same commit as the build when the build triggered the run, so the classes match the package
-                - checkout: self
+      # Microsoft's warehouse scenario classes (package WHSTests), as a regression suite for our extensions to the
+      # standard flows. Two jobs, each within the hosted job limit, run in turn after ours, whether ours passed or
+      # failed, so one run reports both. A failure blocks the promotion like one of ours.
+      # The condition skips them after a cancel, and when the job before was skipped because the deploy failed.
+      - ${{ if eq(parameters.standardWhsTests, true) }}:
+        - template: xpp-test-job.yml
+          parameters:
+            name: WhsReceivingTests
+            displayName: Microsoft receiving classes on ${{ parameters.environmentName }}
+            dependsOn: XppTests
+            condition: and(not(canceled()), in(dependencies.XppTests.result, 'Succeeded', 'SucceededWithIssues', 'Failed'))
+            ${{ if eq(parameters.deploy, true) }}:
+              expectedDeployRunId: $(Build.BuildId)
+            runnerArguments: -ClassListFile '$(Build.SourcesDirectory)/pipeline/whs-standard-tests/receiving.txt'
+            testRunTitle: Microsoft WHSTests receiving (UDE)
+            environmentName: ${{ parameters.environmentName }}
+            readinessTimeoutMinutes: ${{ parameters.readinessTimeoutMinutes }}
 
-                # No tests when another run has deployed since this run's deploy, as after a rerun of failed jobs
-                - pwsh: |
-                    $expected = '${{ parameters.deploy }}' -eq 'True' ? '$(Build.BuildId)' : ''
-                    & '$(Build.SourcesDirectory)/pipeline/scripts/Assert-EnvironmentNotRedeployed.ps1' -EnvironmentName '${{ parameters.environmentName }}' -ExpectedDeployRunId $expected
-                    exit $LASTEXITCODE
-                  displayName: Check that ${{ parameters.environmentName }} still has this run's package
-                  env:
-                    SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-
-                # Waits while the UDE is down or warming up; fails at once on 401 or 403, which means the test service
-                # principal is not registered in the UDE's finance and operations app
-                - pwsh: |
-                    $ErrorActionPreference = 'Stop'
-                    $base = $env:UDE_URL.Trim().TrimEnd('/')
-                    if (-not $base -or $base -match '^\$\(' -or $base -notmatch '^https://') {
-                      Write-Host "##vso[task.logissue type=error]The finance and operations URL is not set (got '$base'). Set D365_ENVIRONMENT_URL in the AAXWarehouseTools-Test-Auth variable group to https://<org>.operations.dynamics.com, or pass environmentUrl."
-                      exit 1
-                    }
-                    $start = Get-Date
-                    $deadline = $start.AddMinutes(${{ parameters.readinessTimeoutMinutes }})
-                    $tokenBody = @{ grant_type = 'client_credentials'; client_id = $env:D365_CLIENT_ID; client_secret = $env:D365_CLIENT_SECRET; scope = "$base/.default" }
-                    do {
-                      try {
-                        $tok = (Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$env:D365_TENANT_ID/oauth2/v2.0/token" -Body $tokenBody).access_token
-                      } catch {
-                        Write-Host "##vso[task.logissue type=error]The token request for $base failed: $($_.Exception.Message)"
-                        exit 1
-                      }
-                      try {
-                        $r = Invoke-WebRequest -Uri "$base/data/Companies?`$top=1" -Headers @{ Authorization = "Bearer $tok" } -UseBasicParsing -TimeoutSec 60
-                        if ($r.StatusCode -eq 200) {
-                          Write-Host "##vso[task.setvariable variable=udeReady]true"
-                          Write-Host "The UDE is ready ($base)."
-                          # The host's versions, to compare with the build packages in pipeline/packages.config
-                          try {
-                            $hv = Invoke-RestMethod -Method Post -Uri "$base/api/services/AAXXppTestRunServiceGroup/AAXXppTestRunService/getHostVersions" -Headers @{ Authorization = "Bearer $tok" } -ContentType 'application/json' -Body '{}' -TimeoutSec 120
-                            if ($hv.Success) { Write-Host "Host: F&O $($hv.ApplicationVersion) (application $($hv.ApplicationBuildVersion), platform $($hv.PlatformBuildVersion))" }
-                            else { Write-Host "##vso[task.logissue type=warning]The UDE did not report its versions: $($hv.Message)" }
-                          } catch {
-                            Write-Host "##vso[task.logissue type=warning]The test runner service did not answer ($($_.Exception.Message)). Is the test package deployed?"
-                          }
-                          exit 0
-                        }
-                        Write-Host "Not ready yet: HTTP $($r.StatusCode)"
-                      } catch {
-                        $status = 0
-                        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
-                        if ($status -eq 401 -or $status -eq 403) {
-                          Write-Host "##vso[task.logissue type=error]GET $base/data/Companies returned HTTP $status with a valid token: the service principal is not registered in the UDE's finance and operations app. Register it under System administration > Setup > Microsoft Entra applications, mapped to a user with the System administrator role."
-                          exit 1
-                        }
-                        Write-Host "Not ready yet ($(if ($status) { "HTTP $status" } else { $_.Exception.Message }))"
-                      }
-                      Start-Sleep -Seconds 60
-                    } while ((Get-Date) -lt $deadline)
-                    Write-Host "##vso[task.logissue type=error]The UDE $base did not become ready within ${{ parameters.readinessTimeoutMinutes }} minutes."
-                    exit 1
-                  displayName: Wait for the UDE to be ready
-                  env:
-                    UDE_URL: $(udeUrl)
-                    D365_TENANT_ID: $(D365_TENANT_ID)
-                    D365_CLIENT_ID: $(D365_CLIENT_ID)
-                    D365_CLIENT_SECRET: $(D365_CLIENT_SECRET)
-
-                # Never fails here: the results are published first and the last step decides
-                - pwsh: |
-                    Write-Host "##vso[task.setvariable variable=xppRunStarted]true"
-                    & '$(Build.SourcesDirectory)/pipeline/scripts/Invoke-XppSysTestsRemote.ps1' -BaseUrl $env:UDE_URL.Trim() -TestClass '${{ parameters.classFilter }}' -OutputFile '$(Build.ArtifactStagingDirectory)/TestResults/xpp-results.xml'
-                    Write-Host "##vso[task.setvariable variable=xppExitCode]$LASTEXITCODE"
-                    Write-Host "X++ runner exit code: $LASTEXITCODE"
-                    exit 0
-                  displayName: Run the X++ test classes ${{ parameters.classFilter }}
-                  condition: and(always(), eq(variables['udeReady'], 'true'))
-                  env:
-                    UDE_URL: $(udeUrl)
-                    D365_TENANT_ID: $(D365_TENANT_ID)
-                    D365_CLIENT_ID: $(D365_CLIENT_ID)
-                    D365_CLIENT_SECRET: $(D365_CLIENT_SECRET)
-
-                - task: PublishTestResults@2
-                  displayName: Publish X++ test results
-                  condition: and(always(), eq(variables['xppRunStarted'], 'true'))
-                  inputs:
-                    testResultsFormat: JUnit
-                    testResultsFiles: $(Build.ArtifactStagingDirectory)/TestResults/xpp-results.xml
-                    testRunTitle: AAXWarehouseTools X++ SysTest (UDE) ${{ parameters.classFilter }}
-                    failTaskOnMissingResultsFile: true
-
-                # An empty exit code means the runner never completed, which is a failure, never a pass
-                - pwsh: |
-                    if ([string]::IsNullOrWhiteSpace($env:XPPEXITCODE)) { $p = 'The X++ classes ${{ parameters.classFilter }} did not run to completion.' }
-                    elseif ($env:XPPEXITCODE -ne '0') { $p = "The X++ classes ${{ parameters.classFilter }} reported failures (exit $env:XPPEXITCODE)." }
-                    if ($p) { Write-Host "##vso[task.logissue type=error]$p"; exit 1 }
-                    Write-Host 'Every X++ class ran and passed.'
-                  displayName: Fail unless every X++ class ran and passed
-                  condition: always()
+        - template: xpp-test-job.yml
+          parameters:
+            name: WhsOutboundTests
+            displayName: Microsoft picking and outbound classes on ${{ parameters.environmentName }}
+            dependsOn: WhsReceivingTests
+            condition: and(not(canceled()), in(dependencies.WhsReceivingTests.result, 'Succeeded', 'SucceededWithIssues', 'Failed'))
+            ${{ if eq(parameters.deploy, true) }}:
+              expectedDeployRunId: $(Build.BuildId)
+            runnerArguments: -ClassListFile '$(Build.SourcesDirectory)/pipeline/whs-standard-tests/outbound.txt'
+            testRunTitle: Microsoft WHSTests picking and outbound (UDE)
+            environmentName: ${{ parameters.environmentName }}
+            readinessTimeoutMinutes: ${{ parameters.readinessTimeoutMinutes }}
 
   # Hands the tested build to the UAT deploy, which triggers on this stage. Only a full run has it, and it runs only
-  # when the deploy and every test passed. The drop is republished unchanged, so the UAT deploy finds the package at
-  # the same path as in the build's own artifact.
-  - ${{ if and(eq(parameters.deploy, true), eq(trim(parameters.classFilter), '*')) }}:
+  # when the deploy and every test, ours and Microsoft's, passed. The drop is republished unchanged, so the UAT deploy
+  # finds the package at the same path as in the build's own artifact.
+  - ${{ if and(eq(parameters.deploy, true), eq(trim(parameters.classFilter), '*'), eq(parameters.standardWhsTests, true)) }}:
     - stage: Promote
       displayName: Promote the tested build to UAT
       dependsOn: Test
