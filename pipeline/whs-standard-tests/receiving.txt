@@ -1,0 +1,59 @@
+# Microsoft's warehouse scenario test classes (package WHSTests) for
+# receiving: purchase order, load, transfer order and return receiving.
+# pipeline/ude-tests.yml runs them on the UDE after our own classes. One entry per line; # starts a comment.
+# A class that declares SysTestFeatureConfiguration attributes is listed once per configuration as
+# Class[Configuration], the way Microsoft runs it: a run with none applies the environment's own mix of
+# settings, which the class was not written for. A class marked needs-client drives forms through form
+# adaptors, which a batch job cannot open, so the pipeline reports it as skipped.
+# The shipment order configurations are commented out: they switch on a warehouse feature through a delegate
+# that only Microsoft's WarehouseOrdersTests package fills, and it isn't installed alongside WHSTests, so
+# every test fails in setup with "Missing parameter ... SysTestFeatureState ... _feature".
+WHSCatchWeightPurchaseOrderRegistrationScenarioTest                                                                      needs-client
+WHSCrossDockInboundScenarioTest
+WHSGTINReceivingScenarioTest
+WHSInboundLoadPlanningWorkbenchFormScenarioTest                                                                          needs-client
+WHSInboundShipmentOrderLoadItemReceivingScenarioTest
+WHSLicensePlateReceivePutawayScenarioTest
+WHSMoveReceivedGoodsToFinalStorageLocationScenarioTest
+WHSPurchaseOrderDecouplePutawayWorkFromASNScenarioTest
+WHSPurchaseOrderLPReceivingSummaryPageDisplayRuleScenarioTest
+WHSPurchaseOrderMixedLicensePlateLoadItemReceivingScenarioTest
+WHSPurchaseOrderReceivingBatchSerialScenarioTest[SysTestDefaultFeatureConfiguration]
+WHSPurchaseOrderReceivingBatchSerialScenarioTest[AtlWHSDeferredReceivingConfiguration]
+WHSPurchaseOrderReceivingCaptureSerialScenarioTest
+WHSPurchaseOrderSeveralPutawayWorkPickingFromOneLPBAItemScenarioTest
+WHSPurchaseOrderSeveralPutawayWorkPickingFromOneLPScenarioTest
+WHSQualityManagementForInboundOrdersAndWarehouseProcessesScenarioTest[AtlWHSInventTransConfiguration]                   needs-client
+# WHSQualityManagementForInboundOrdersAndWarehouseProcessesScenarioTest[AtlWHSInboundShipmentOrderConfiguration]          needs-client
+WHSQualityManagementForInboundOrdersScenarioTest[SysTestDefaultFeatureConfiguration]
+# WHSQualityManagementForInboundOrdersScenarioTest[AtlWHSInboundShipmentOrderConfiguration]
+WHSReceivingWithPalletTypesScenarioTest[SysTestDefaultFeatureConfiguration]
+WHSReceivingWithPalletTypesScenarioTest[AtlWHSDeferredReceivingConfiguration]
+WHSRFReturnOrderReceiveReserveOnLicensePlateLevelScenarioTest
+WHSRFReturnOrderReceiveScenarioTest
+WHSTransferLPReceivingSummaryPageDisplayRuleScenarioTest
+WHSTransferOrderBatchBelowLicensePlateReceivingScenarioTest
+WHSTransferOrderMixedLPReceivingCWScenarioTest
+WHSTransferOrderMixedLPReceivingScenarioTest
+WHSTransferOrderReceiveScenarioTest
+WHSTransferOrderReceivingBatchScenarioTest[SysTestDefaultFeatureConfiguration]                                          needs-client
+WHSTransferOrderReceivingBatchScenarioTest[AtlWHSDeferredReceivingConfiguration]                                        needs-client
+WHSTransferOrderReceivingBatchSerialScenarioTest[SysTestDefaultFeatureConfiguration]
+WHSTransferOrderReceivingBatchSerialScenarioTest[AtlWHSDeferredReceivingConfiguration]
+WHSTransferOrderReceivingCWBatchSerialScenarioTest[SysTestDefaultFeatureConfiguration]
+WHSTransferOrderReceivingCWBatchSerialScenarioTest[AtlWHSDeferredReceivingConfiguration]
+WHSTransferPickAndReceiveLPScenarioTest
+WHSWorkCreationRuleDefaultLPReceivingScenarioTest
+WHSWorkCreationRuleLicensePlateReceivingScenarioTest
+WHSWorkCreationRuleLoadItemReceivingDefaultLocationScenarioTest
+WHSWorkCreationRuleLoadItemReceivingScenarioTest
+WHSWorkCreationRulePurchaseOrderItemReceivingDefaultLocationScenarioTest
+WHSWorkCreationRulePurchaseOrderItemReceivingScenarioTest
+WHSWorkCreationRulePurchaseOrderLineReceivingDefaultLocationScenarioTest
+WHSWorkCreationRulePurchaseOrderLineReceivingScenarioTest
+WHSWorkCreationRulePurchaseOrderReceivingCWScenarioTest
+WHSWorkExecuteDisplayLoadItemReceivingDimensionsScenarioTest
+WHSWorkExecuteDisplayLoadItemReceivingScenarioTest[SysTestDefaultFeatureConfiguration]
+WHSWorkExecuteDisplayLoadItemReceivingScenarioTest[AtlWHSDeferredReceivingConfiguration]
+WHSWorkExecuteDisplayLPReceivingCWScenarioTest
+WHSWorkExecuteDisplayLPReceivingDefaultLocationScenarioTest

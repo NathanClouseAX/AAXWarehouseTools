@@ -21,7 +21,8 @@
 
     The suite is every class under the test model's AxClass folder whose name ends in Test and that is not abstract
     (the same classes the service's listXppTests returns for a blank request). -TestClass narrows it with name
-    patterns. The negative control AAXXppTestRunControl runs first and must report exactly one pass and two failures;
+    patterns. -ClassListFile replaces the suite with the classes a file lists, such as Microsoft's warehouse test
+    classes in pipeline/whs-standard-tests. The negative control AAXXppTestRunControl runs first and must report exactly one pass and two failures;
     otherwise the run fails, because a runner that reported everything as passed would make every class green.
 
     The result is a JUnit file (one testsuite per class, one testcase per test method, classname Xpp.<class>). A class
@@ -44,6 +45,15 @@
 .PARAMETER TestClass
     Class name patterns (wildcards allowed, separated by commas); blank runs the whole suite.
 
+.PARAMETER ClassListFile
+    A file naming the classes to run instead of the test package's suite: one class per line, # starts a comment, and
+    a class followed by needs-client is reported as skipped (it opens forms, which a batch job cannot). A class may
+    carry a feature configuration, Class[Configuration], to run under it. The classes must exist on the environment;
+    the service accepts AAX* and WHS* test classes.
+
+.PARAMETER SuiteName
+    The name of the JUnit testsuites element.
+
 .PARAMETER Company
     The company a class with no data dependency runs in; blank means DAT, as SysTestConsole. The test classes
     declare [SysTestCaseDataDependency('USMF')], so they run in USMF, whose demo data has the setup their
@@ -58,6 +68,8 @@ param(
     [string]   $ClientId     = $env:D365_CLIENT_ID,
     [string]   $ClientSecret = $env:D365_CLIENT_SECRET,
     [string[]] $TestClass,
+    [string]   $ClassListFile,
+    [string]   $SuiteName = 'AAXWarehouseTools X++ SysTest (remote)',
     [string]   $Company = '',
     [string]   $TestPackageRoot,
     [string]   $OutputFile,
@@ -81,26 +93,38 @@ $BaseUrl = $BaseUrl.TrimEnd('/')
 $serviceUrl = "$BaseUrl/api/services/AAXXppTestRunServiceGroup/AAXXppTestRunService"
 $ControlClass = 'AAXXppTestRunControl'
 
-# --- Discover the suite: concrete classes named *Test in the test package's models -------------------------------
-$classDirs = @(Get-ChildItem -LiteralPath (Join-Path $TestPackageRoot 'Descriptor') -Filter '*.xml' -File |
-    ForEach-Object { Join-Path $TestPackageRoot "$($_.BaseName)\AxClass" } | Where-Object { Test-Path -LiteralPath $_ })
-if ($classDirs.Count -eq 0) { throw "No model AxClass folder found under $TestPackageRoot." }
-$discovered = @(
-    $classDirs | ForEach-Object {
-        Get-ChildItem -LiteralPath $_ -Filter '*Test.xml' -File |
-            Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -notmatch '\babstract\s+class\s+\w+' } |
-            ForEach-Object { $_.BaseName }
-    } | Sort-Object -Unique
-)
-if ($discovered.Count -eq 0) { throw "No X++ test classes found under $($classDirs -join ', '), so there is nothing to report green for." }
+$listedNeedsClient = @()
+if ($ClassListFile) {
+    # --- The suite a file lists, in the file's order ---------------------------------------------------------------
+    if (-not (Test-Path -LiteralPath $ClassListFile)) { throw "No class list at $ClassListFile." }
+    $entries = @(Get-Content -LiteralPath $ClassListFile | ForEach-Object { ($_ -replace '#.*$', '').Trim() } | Where-Object { $_ })
+    $discovered = @($entries | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -Unique)
+    $listedNeedsClient = @($entries | Where-Object { ($_ -split '\s+') -contains 'needs-client' } | ForEach-Object { ($_ -split '\s+')[0] })
+    if ($discovered.Count -eq 0) { throw "$ClassListFile lists no class, so there is nothing to report green for." }
+} else {
+    # --- Discover the suite: concrete classes named *Test in the test package's models ---------------------------
+    $classDirs = @(Get-ChildItem -LiteralPath (Join-Path $TestPackageRoot 'Descriptor') -Filter '*.xml' -File |
+        ForEach-Object { Join-Path $TestPackageRoot "$($_.BaseName)\AxClass" } | Where-Object { Test-Path -LiteralPath $_ })
+    if ($classDirs.Count -eq 0) { throw "No model AxClass folder found under $TestPackageRoot." }
+    $discovered = @(
+        $classDirs | ForEach-Object {
+            Get-ChildItem -LiteralPath $_ -Filter '*Test.xml' -File |
+                Where-Object { (Get-Content -LiteralPath $_.FullName -Raw) -notmatch '\babstract\s+class\s+\w+' } |
+                ForEach-Object { $_.BaseName }
+        } | Sort-Object -Unique
+    )
+    if ($discovered.Count -eq 0) { throw "No X++ test classes found under $($classDirs -join ', '), so there is nothing to report green for." }
+}
 $selected = $discovered
 if ($TestClass) {
     $selected = @($discovered | Where-Object { $name = $_; $TestClass | Where-Object { $name -like $_ } })
     if ($selected.Count -eq 0) { throw "No discovered test class matched: $($TestClass -join ', ')" }
 }
-# Classes marked [AAXXppTestRunNeedsClient] open forms, which a batch job can't: report them as skipped
+# Classes marked [AAXXppTestRunNeedsClient], or needs-client in the list, open forms, which a batch job can't: report
+# them as skipped
 $needsClient = @($selected | Where-Object {
     $name = $_
+    if ($ClassListFile) { return $name -in $listedNeedsClient }
     $file = $classDirs | ForEach-Object { Join-Path $_ "$name.xml" } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     $file -and (Get-Content -LiteralPath $file -Raw) -match '\[\s*AAXXppTestRunNeedsClient\s*[\],(]'
 })
@@ -351,7 +375,7 @@ $sb = New-Object System.Text.StringBuilder
 [void]$sb.AppendLine('<?xml version="1.0" encoding="utf-8"?>')
 $failedTotal = @($results | Where-Object { $_.Status -notin @('Passed', 'Skipped') }).Count
 $skippedTotal = @($results | Where-Object { $_.Status -eq 'Skipped' }).Count
-[void]$sb.AppendLine(('<testsuites name="AAXWarehouseTools X++ SysTest (remote)" tests="{0}" failures="{1}" skipped="{2}" time="{3:0.###}">' -f $results.Count, $failedTotal, $skippedTotal, $sw.Elapsed.TotalSeconds))
+[void]$sb.AppendLine(('<testsuites name="{4}" tests="{0}" failures="{1}" skipped="{2}" time="{3:0.###}">' -f $results.Count, $failedTotal, $skippedTotal, $sw.Elapsed.TotalSeconds, (Esc $SuiteName)))
 foreach ($group in ($results | Group-Object Class)) {
     $gFailed = @($group.Group | Where-Object { $_.Status -notin @('Passed', 'Skipped') }).Count
     $gSkipped = @($group.Group | Where-Object { $_.Status -eq 'Skipped' }).Count
