@@ -47,9 +47,10 @@
 
 .PARAMETER ClassListFile
     A file naming the classes to run instead of the test package's suite: one class per line, # starts a comment, and
-    a class followed by needs-client is reported as skipped (it opens forms, which a batch job cannot). A class may
-    carry a feature configuration, Class[Configuration], to run under it. The classes must exist on the environment;
-    the service accepts AAX* and WHS* test classes.
+    a class followed by needs-client is reported as skipped (it opens forms, which a batch job cannot), and so is a
+    listed test that fails only because it opened a form, or that fails and is listed as Class.method needs-client.
+    A class may carry a feature configuration, Class[Configuration], to run under it. The classes must exist on the
+    environment; the service accepts AAX* and WHS* test classes.
 
 .PARAMETER SuiteName
     The name of the JUnit testsuites element.
@@ -94,12 +95,19 @@ $serviceUrl = "$BaseUrl/api/services/AAXXppTestRunServiceGroup/AAXXppTestRunServ
 $ControlClass = 'AAXXppTestRunControl'
 
 $listedNeedsClient = @()
+$listedNeedsClientTests = @()
+$formFailurePattern = 'Cannot run form on non interactive session'
 if ($ClassListFile) {
     # --- The suite a file lists, in the file's order ---------------------------------------------------------------
     if (-not (Test-Path -LiteralPath $ClassListFile)) { throw "No class list at $ClassListFile." }
     $entries = @(Get-Content -LiteralPath $ClassListFile | ForEach-Object { ($_ -replace '#.*$', '').Trim() } | Where-Object { $_ })
-    $discovered = @($entries | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -Unique)
-    $listedNeedsClient = @($entries | Where-Object { ($_ -split '\s+') -contains 'needs-client' } | ForEach-Object { ($_ -split '\s+')[0] })
+    # Class.method needs-client marks one test of a listed class, Class or Class[Configuration] a class
+    $testEntryPattern = '^[^.\[\s]+(\[[^\]]+\])?\.[^.\s]+$'
+    $classEntries = @($entries | Where-Object { ($_ -split '\s+')[0] -notmatch $testEntryPattern })
+    $discovered = @($classEntries | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -Unique)
+    $listedNeedsClient = @($classEntries | Where-Object { ($_ -split '\s+') -contains 'needs-client' } | ForEach-Object { ($_ -split '\s+')[0] })
+    $listedNeedsClientTests = @($entries | Where-Object { ($_ -split '\s+')[0] -match $testEntryPattern -and ($_ -split '\s+') -contains 'needs-client' } |
+        ForEach-Object { ($_ -split '\s+')[0] })
     if ($discovered.Count -eq 0) { throw "$ClassListFile lists no class, so there is nothing to report green for." }
 } else {
     # --- Discover the suite: concrete classes named *Test in the test package's models ---------------------------
@@ -238,16 +246,35 @@ function Add-ClassResult([string] $className, $r, [double] $seconds) {
         Write-Host "  FAIL $className did not run: $(Get-Field $r 'Message')"
         return
     }
+    $failedTests = [System.Collections.Generic.List[object]]::new()
+    $formTests = [System.Collections.Generic.List[string]]::new()
     foreach ($t in $tests) {
-        $results.Add([pscustomobject]@{ Class = $className; Method = "$(Get-Field $t 'MethodName')"; Status = "$(Get-Field $t 'Status')";
-            Seconds = [double](Get-Field $t 'DurationMs') / 1000; Message = "$(Get-Field $t 'Message')"; Infolog = "$(Get-Field $t 'Infolog')" })
+        $status = "$(Get-Field $t 'Status')"
+        $message = "$(Get-Field $t 'Message')"
+        # Microsoft's test helpers open some forms themselves, which a batch job cannot: a listed test that fails
+        # only on that is reported as skipped, not failed. Our own classes are marked [AAXXppTestRunNeedsClient].
+        if ($ClassListFile -and $status -notin @('Passed', 'Skipped') -and $message -match $formFailurePattern) {
+            $status = 'Skipped'
+            $message = "Opened a form, which a batch job cannot; run it with SysTestConsole or the Test Explorer.`n$message"
+            $formTests.Add("$(Get-Field $t 'MethodName')")
+        } elseif ($status -notin @('Passed', 'Skipped') -and "$className.$(Get-Field $t 'MethodName')" -in $listedNeedsClientTests) {
+            # Listed as needs-client: it needs a client session in a way that does not fail on the form itself, such as
+            # a dialog that a batch session skips
+            $status = 'Skipped'
+            $message = "Needs an interactive client session (marked needs-client in the class list).`n$message"
+            $formTests.Add("$(Get-Field $t 'MethodName')")
+        }
+        $result = [pscustomobject]@{ Class = $className; Method = "$(Get-Field $t 'MethodName')"; Status = $status;
+            Seconds = [double](Get-Field $t 'DurationMs') / 1000; Message = $message; Infolog = "$(Get-Field $t 'Infolog')" }
+        $results.Add($result)
+        if ($status -notin @('Passed', 'Skipped')) { $failedTests.Add($result) }
     }
-    $failedTests = @($tests | Where-Object { (Get-Field $_ 'Status') -notin @('Passed', 'Skipped') })
     Write-Host ("  {0} {1}: {2} run, {3} failed ({4:n0} s)" -f $(if ($failedTests.Count) { 'FAIL' } else { 'ok  ' }), $className, $tests.Count, $failedTests.Count, $seconds)
     foreach ($t in $failedTests) {
-        $first = "$(Get-Field $t 'Message')" -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1
-        Write-Host "         $(Get-Field $t 'MethodName'): $first"
+        $first = $t.Message -split "`n" | Where-Object { $_.Trim() } | Select-Object -First 1
+        Write-Host "         $($t.Method): $first"
     }
+    if ($formTests.Count) { Write-Host "         Skipped, they need a client session: $($formTests -join ', ')" }
 }
 
 function Add-NotRun([string] $className, [string] $why) {
@@ -385,7 +412,10 @@ foreach ($group in ($results | Group-Object Class)) {
         [void]$sb.Append(('    <testcase classname="Xpp.{0}" name="{1}" time="{2:0.###}"' -f (Esc $t.Class), (Esc $t.Method), $t.Seconds))
         if ($t.Status -eq 'Passed') { [void]$sb.AppendLine(' />'); continue }
         [void]$sb.AppendLine('>')
-        if ($t.Status -eq 'Skipped') { [void]$sb.AppendLine('      <skipped />') }
+        if ($t.Status -eq 'Skipped') {
+            $first = ($t.Message -split "`n" | Where-Object { $_ } | Select-Object -First 1)
+            [void]$sb.AppendLine(('      <skipped message="{0}" />' -f (Esc $first)))
+        }
         else {
             $first = ($t.Message -split "`n" | Where-Object { $_ } | Select-Object -First 1)
             [void]$sb.AppendLine(('      <failure message="{0}">{1}</failure>' -f (Esc $first), (Esc ($t.Message + "`n" + $t.Infolog))))

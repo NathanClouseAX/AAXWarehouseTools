@@ -10,10 +10,14 @@
 # every test fails in setup with "Missing parameter ... SysTestFeatureState ... _feature".
 WHSCatchWeightPurchaseOrderRegistrationScenarioTest                                                                      needs-client
 WHSCrossDockInboundScenarioTest
+# The two Class.method needs-client tests in this file build their packing structure through a SysOperation
+# dialog, which a batch session skips without an error, so each fails on a missing unit structure.
+WHSCrossDockInboundScenarioTest.testInboundScenarioIncludingPackToNestLP                                                needs-client
 WHSGTINReceivingScenarioTest
 WHSInboundLoadPlanningWorkbenchFormScenarioTest                                                                          needs-client
 WHSInboundShipmentOrderLoadItemReceivingScenarioTest
 WHSLicensePlateReceivePutawayScenarioTest
+WHSLicensePlateReceivePutawayScenarioTest.crossDockingReceiveLocatedLP_transferOrderHandleByLP_workComplited             needs-client
 WHSMoveReceivedGoodsToFinalStorageLocationScenarioTest
 WHSPurchaseOrderDecouplePutawayWorkFromASNScenarioTest
 WHSPurchaseOrderLPReceivingSummaryPageDisplayRuleScenarioTest
@@ -29,8 +33,10 @@ WHSQualityManagementForInboundOrdersScenarioTest[SysTestDefaultFeatureConfigurat
 # WHSQualityManagementForInboundOrdersScenarioTest[AtlWHSInboundShipmentOrderConfiguration]
 WHSReceivingWithPalletTypesScenarioTest[SysTestDefaultFeatureConfiguration]
 WHSReceivingWithPalletTypesScenarioTest[AtlWHSDeferredReceivingConfiguration]
+# WHSRFReturnOrderReceiveScenarioTest is dropped: its setup changes unit pl without selecting it for update, which
+# only works where the class itself creates pl, not where it already exists, as on a UDE.
 WHSRFReturnOrderReceiveReserveOnLicensePlateLevelScenarioTest
-WHSRFReturnOrderReceiveScenarioTest
+# WHSRFReturnOrderReceiveScenarioTest
 WHSTransferLPReceivingSummaryPageDisplayRuleScenarioTest
 WHSTransferOrderBatchBelowLicensePlateReceivingScenarioTest
 WHSTransferOrderMixedLPReceivingCWScenarioTest
