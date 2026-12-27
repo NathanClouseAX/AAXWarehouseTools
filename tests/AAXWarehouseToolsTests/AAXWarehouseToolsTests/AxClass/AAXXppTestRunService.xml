@@ -21,6 +21,8 @@ public final class AAXXppTestRunService
     #define.Waiting('Waiting')
     #define.Done('Done')
     #define.Cancelled('Cancelled')
+    #define.FeatureTestUtility('Microsoft.Dynamics.ApplicationPlatform.FeatureExposure.TestUtil.FeatureExposureTestUtility, Microsoft.Dynamics.ApplicationPlatform.FeatureExposureTestUtil, Version=7.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+    #define.PlatformFeatureStateProvider('Microsoft.Dynamics.ApplicationPlatform.FeatureExposure.FeatureStateProvider, Microsoft.Dynamics.ApplicationPlatform.FeatureExposure, Version=7.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
 }
 ]]></Declaration>
 		<Methods>
@@ -593,6 +595,10 @@ public final class AAXXppTestRunService
         // A fresh result with only this listener keeps the file listeners of SysTestParameters off the AOS
         testResult.addListener(listener);
 
+        // The framework keeps the last class's test state, configuration included, for the next suite of the same
+        // class, and one batch session runs Class[A] then Class[B], so each class starts fresh as in SysTestConsole
+        SysTestCaseDependencyAttributeManager::setAttributeManager(null);
+
         SysTestSuite suite = _methodName
             ? this.suiteForMethod(_result.parmClassName(), _methodName)
             : AAXXppTestRunService::suiteForClass(_result.parmClassName());
@@ -613,7 +619,24 @@ public final class AAXXppTestRunService
             throw error(strFmt('Class %1 has no test methods.', _result.parmClassName()));
         }
 
-        runner.run();
+        // Microsoft's warehouse classes were written for environments without unified pricing management, which a
+        // UDE has on: their sales orders then want a pricing tree they never set up, so it is off for their run
+        List featuresOff = new List(Types::Class);
+        List featuresInjected = new List(Types::Integer);
+
+        if (strStartsWith(_result.parmClassName(), #StandardClassPrefix))
+        {
+            AAXXppTestRunService::switchOffFeatures(['GUPUnifiedPricingFeature', 'GUPGlobalEnableFeature'], featuresOff, featuresInjected);
+        }
+
+        try
+        {
+            runner.run();
+        }
+        finally
+        {
+            AAXXppTestRunService::restoreFeatures(featuresOff, featuresInjected);
+        }
 
         ListEnumerator enumerator = listener.tests().getEnumerator();
 
@@ -801,6 +824,110 @@ public final class AAXXppTestRunService
         }
 
         return rows;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>switchOffFeatures</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Switches the enabled features of the list off for this session, the way <c>SysTestFeatureState</c> does for a
+    /// test, without changing the environment's feature management.
+    /// </summary>
+    /// <param name = "_featureClassNames">The feature classes, by name; one that does not exist is passed over.</param>
+    /// <param name = "_featuresOff">Receives each feature switched off.</param>
+    /// <param name = "_featuresInjected">Receives, for each, whether the override is removed to restore it.</param>
+    private static void switchOffFeatures(container _featureClassNames, List _featuresOff, List _featuresInjected)
+    {
+        for (int i = 1; i <= conLen(_featureClassNames); i++)
+        {
+            ClassId featureClass = className2Id(conPeek(_featureClassNames, i));
+
+            if (featureClass)
+            {
+                // The feature classes are internal to their package, so they are reached by name
+                Object feature = new DictClass(featureClass).callStatic('instance');
+
+                if (feature && new DictClass(classNum(FeatureStateProvider)).callStatic(staticMethodStr(FeatureStateProvider, isFeatureEnabled), feature))
+                {
+                    boolean removeOverride = AAXXppTestRunService::callFeatureClr(#FeatureTestUtility, 'InjectFeatureState', feature, false, true);
+                    AAXXppTestRunService::callFeatureClr(#PlatformFeatureStateProvider, 'ClearFeatureStateCacheForSession', feature);
+                    _featuresOff.addEnd(feature);
+                    _featuresInjected.addEnd(removeOverride ? 1 : 0);
+                }
+            }
+        }
+
+        appl.flushFlightingCache();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>restoreFeatures</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Restores the features <c>switchOffFeatures</c> switched off.
+    /// </summary>
+    /// <param name = "_featuresOff">The features switched off.</param>
+    /// <param name = "_featuresInjected">For each, whether the override is removed to restore it.</param>
+    private static void restoreFeatures(List _featuresOff, List _featuresInjected)
+    {
+        ListEnumerator features = _featuresOff.getEnumerator();
+        ListEnumerator injected = _featuresInjected.getEnumerator();
+
+        while (features.moveNext() && injected.moveNext())
+        {
+            Object feature = features.current();
+
+            if (injected.current())
+            {
+                AAXXppTestRunService::callFeatureClr(#FeatureTestUtility, 'RemoveFeatureState', feature);
+            }
+            else
+            {
+                // Someone else had overridden it on, so it goes back to on
+                AAXXppTestRunService::callFeatureClr(#FeatureTestUtility, 'InjectFeatureState', feature, true, true);
+            }
+
+            AAXXppTestRunService::callFeatureClr(#PlatformFeatureStateProvider, 'ClearFeatureStateCacheForSession', feature);
+        }
+
+        appl.flushFlightingCache();
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>callFeatureClr</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Calls a static method of the platform's feature exposure assemblies by reflection, so the test package needs no
+    /// reference to its test utility assembly, which ships in the ApplicationFoundation package.
+    /// </summary>
+    /// <param name = "_typeName">The type, assembly qualified.</param>
+    /// <param name = "_method">The static method.</param>
+    /// <param name = "_feature">The feature, its first argument.</param>
+    /// <param name = "_enabled">The second argument, when <paramref name = "_withEnabled" /> is true.</param>
+    /// <param name = "_withEnabled">Whether the method takes the second argument.</param>
+    /// <returns>The method's return value.</returns>
+    private static anytype callFeatureClr(str _typeName, str _method, Object _feature, boolean _enabled = false, boolean _withEnabled = false)
+    {
+        System.Type     type      = System.Type::GetType(_typeName, true);
+        int             argCount  = _withEnabled ? 2 : 1;
+        System.Object[] arguments = new System.Object[argCount]();
+
+        arguments.SetValue(_feature, 0);
+
+        if (_withEnabled)
+        {
+            arguments.SetValue(_enabled, 1);
+        }
+
+        System.Reflection.BindingFlags flags = CLRInterop::parseClrEnum('System.Reflection.BindingFlags', 'InvokeMethod, Public, Static');
+
+        return type.InvokeMember(_method, flags, null, null, arguments);
     }
 
 ]]></Source>
