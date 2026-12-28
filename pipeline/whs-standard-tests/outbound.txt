@@ -87,6 +87,12 @@ WHSSalesOrderFlexibleBatchReservationShortPickManualReallocationScenarioTest[Atl
 WHSSalesOrderFlexibleBatchReservationShortPickScenarioTest[AtlWHSInventTransConfiguration]
 WHSSalesOrderFlexibleBatchReservationShortPickScenarioTest[AtlWHSInventoryTransactionConfiguration]
 WHSSalesOrderFlexibleBatchReservationWorkExecutionScenarioTest[AtlWHSInventTransConfiguration]
+# Class.method optional: it posts an invoice, and DAT's ledger on the UDE has no account structure for main
+# account Invent.
+WHSSalesOrderFlexibleBatchReservationWorkExecutionScenarioTest[AtlWHSInventTransConfiguration].processSalesOrder_PickLocationLPControlled_ProcessSuccessful optional
+# Class.method optional, cluster picking: on the UDE these stop on "Assign Work To Cluster" where they expect
+# the license plate prompt ("WHSWorkLicensePlateId control is invisible"), as the cluster picking classes do.
+WHSSalesOrderFlexibleBatchReservationWorkExecutionScenarioTest[AtlWHSInventTransConfiguration].workWithOrderCommittedReservation_AddToCluster_Fail optional
 # WHSSalesOrderFlexibleBatchReservationWorkExecutionScenarioTest[AtlWHSOutboundShipmentOrderConfiguration]
 WHSSalesOrderFlexibleLicensePlateReservationScenarioTest[AtlWHSInventTransConfiguration]
 WHSSalesOrderFlexibleLicensePlateReservationScenarioTest[AtlWHSInventoryTransactionConfiguration]
@@ -109,6 +115,19 @@ WHSSalesOrderShortPickManualReallocationScenarioTest
 WHSSalesOrderWaveProcessingWithWorkBreakScenarioTest
 WHSSalesOrderWorkCreationScenarioTest
 WHSSalesOrderWorkExecutionScenarioTest
+# Class.method optional, cluster picking: on the UDE these stop on "Assign Work To Cluster" where they expect
+# the license plate prompt ("WHSWorkLicensePlateId control is invisible"), as the cluster picking classes do.
+WHSSalesOrderWorkExecutionScenarioTest.clusterShortPickLPAdjOut                                                          optional
+WHSSalesOrderWorkExecutionScenarioTest.clusterShortPickNonLPNotSpecifiedLP                                               optional
+WHSSalesOrderWorkExecutionScenarioTest.clusterShortPickZeroLPNotSpecAdjOut                                               optional
+# Class.method demo-data: these create the color "Red", which the UDE's demo data already has (colors are shared
+# by all companies), so they fail with "Cannot create a record in Colors (EcoResColor)".
+WHSSalesOrderWorkExecutionScenarioTest.cancelOnePickLine_PickLinesDifferentProductVariants_BlankItemIDAndInventDimId     demo-data
+WHSSalesOrderWorkExecutionScenarioTest.cancelOnePickLine_PickLinesDifferentProductVariants_CorrectItemIDAndInventDimId   demo-data
+WHSSalesOrderWorkExecutionScenarioTest.cancelOnePickLine_PickLinesDiffVariantsAndBatches_CorrectItemAndInventDimAndBatch demo-data
+WHSSalesOrderWorkExecutionScenarioTest.piecePicking_SalesItemMultiVariants_ErrorOnIncorrectBarCode                       demo-data
+WHSSalesOrderWorkExecutionScenarioTest.piecePicking_SalesItemMultiVariants_WorkExecutesSuccessfully                      demo-data
+WHSSalesOrderWorkExecutionScenarioTest.serialVariantItem_secondPickForSerialized_firstPickWorks                          demo-data
 WHSSalesOrderWorkExecutionScenarioTest.batchConfirmationCWBatchAboveItem_PickWillRequireMultiBatch_PickSuccessful        catch-weight
 WHSSalesOrderWorkExecutionScenarioTest.combineTwoWorks_PickPackEnabled_WorksCombinedOnHandUpdated_withCWItem             catch-weight
 WHSSalesOrderWorkExecutionScenarioTest.fullPickWorkSplitUomCheck_WithCWBatchAboveItem                                    catch-weight
@@ -122,11 +141,18 @@ WHSSalesOrderWorkExecutionScenarioTest.shortPickZeroLPNotSpecifiedAdjOut        
 WHSSalesOutboundSortingWaveDemandScenarioTest
 WHSShipConfirmScenarioTest
 WHSShipConfirmTransferOrderTransportLoadScenarioTest
+# Class.method optional: these expect the parm ID DAT-000001, which only a fresh test partition hands out;
+# DAT's number sequences on the UDE are far past 1.
+WHSShipConfirmTransferOrderTransportLoadScenarioTest.shipConfirmTransportLoad_MultipleShipmentSingleTransportLoad_LoadShipped optional
+WHSShipConfirmTransferOrderTransportLoadScenarioTest.shipConfirmTransportLoad_PartialShippedLoad_Shipped                 optional
 WHSShipConfirmTransportLoadScenarioTest
 WHSShipConsolidationPolicyTransferScenarioTest
 WHSShipmentDetailsUIScenarioTest                                                                                         needs-client
 WHSSplitShipConfirmScenarioTest                                                                                          needs-client
 WHSSystemDirectedClusterPickingBreakClusterScenarioTest
+# Class.method optional, cluster picking: on the UDE these stop on "Assign Work To Cluster" where they expect
+# the license plate prompt ("WHSWorkLicensePlateId control is invisible"), as the cluster picking classes do.
+WHSSystemDirectedClusterPickingBreakClusterScenarioTest.executingWork_PartiallyCompletedClusterBroken_NoTargetLPError    optional
 WHSSystemDirectedClusterPickingCancellationScenarioTest
 WHSSystemDirectedClusterPickingPositionsInActiveScenarioTest
 WHSSystemDirectedClusterPickingTrackingDimensionsScenarioTest
@@ -143,7 +169,7 @@ WHSTransportLoadPickWorkLinesCollectionScenarioTest
 WHSWaveDemandReplenishmentSimpleItemScenarioTest
 WHSWaveDemandReplenWorkUpdateScenarioTest
 WHSWaveLabelLayoutQueryScenarioTest                                                                                      needs-client
-WHSWaveLabelPrintScenarioTest
+# WHSWaveLabelPrintScenarioTest   (expects work IDs from DAT-000001, which only a fresh test partition hands out)
 WHSWaveLabelUpdateScenarioTest                                                                                           needs-client
 WHSWaveOutboundSortingBatchAboveSerialBelowScenarioTest
 # WHSWaveOutboundSortingCatchWeightBatchAboveSerialBelowScenarioTest   (catch-weight, skipped for now)
