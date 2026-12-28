@@ -175,7 +175,7 @@ public final class AAXWHSItemIdentityMobilePickingTest extends AAXWHSItemIdentit
 				<Source><![CDATA[
     /// <summary>
     /// Confirms screen after screen until the work completes, checking that every pick and put screen
-    /// on the way shows the expected identity line.
+    /// on the way shows the expected identity line, before the screen's buttons.
     /// </summary>
     /// <param name = "_picking">The picking driver on the first pick screen.</param>
     /// <param name = "_label">The expected caption; empty when no line is expected.</param>
@@ -195,6 +195,7 @@ public final class AAXWHSItemIdentityMobilePickingTest extends AAXWHSItemIdentit
                 this.assertEquals(_label, screen.identityLabel(), 'Unexpected caption:' + screensSeen);
                 this.assertEquals(_value, screen.identityValue(), 'Unexpected value:' + screensSeen);
                 this.assertTrue(screen.identityIsReadOnly(), 'The line should be a read-only text:' + screensSeen);
+                this.assertTrue(screen.identityIsBeforeButtons(), 'The line should come before the buttons, or the app drops the step layout:' + screensSeen);
                 screensWithLine++;
             }
             else

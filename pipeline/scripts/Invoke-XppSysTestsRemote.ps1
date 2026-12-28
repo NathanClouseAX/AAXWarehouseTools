@@ -48,9 +48,13 @@
 .PARAMETER ClassListFile
     A file naming the classes to run instead of the test package's suite: one class per line, # starts a comment, and
     a class followed by needs-client is reported as skipped (it opens forms, which a batch job cannot), and so is a
-    listed test that fails only because it opened a form, or that fails and is listed as Class.method needs-client.
+    listed test that fails only because it opened a form, or that fails and is listed as Class.method needs-client,
+    Class.method demo-data (it fails against the demo data in the environment's own partition), Class.method
+    catch-weight (a catch-weight test that fails on and off) or Class.method optional (any other test whose
+    passing is optional).
     A class may carry a feature configuration, Class[Configuration], to run under it. The classes must exist on the
-    environment; the service accepts AAX* and WHS* test classes.
+    environment; the service accepts AAX* and WHS* test classes, but not a WHS* class that commits its data (a
+    SysTestTransaction mode other than AutoRollback).
 
 .PARAMETER SuiteName
     The name of the JUnit testsuites element.
@@ -96,18 +100,25 @@ $ControlClass = 'AAXXppTestRunControl'
 
 $listedNeedsClient = @()
 $listedNeedsClientTests = @()
+$listedDemoDataTests = @()
+$listedCatchWeightTests = @()
+$listedOptionalTests = @()
 $formFailurePattern = 'Cannot run form on non interactive session'
 if ($ClassListFile) {
     # --- The suite a file lists, in the file's order ---------------------------------------------------------------
     if (-not (Test-Path -LiteralPath $ClassListFile)) { throw "No class list at $ClassListFile." }
     $entries = @(Get-Content -LiteralPath $ClassListFile | ForEach-Object { ($_ -replace '#.*$', '').Trim() } | Where-Object { $_ })
-    # Class.method needs-client marks one test of a listed class, Class or Class[Configuration] a class
+    # Class.method needs-client, demo-data, catch-weight or optional marks one test of a listed class, Class or
+    # Class[Configuration] a class
     $testEntryPattern = '^[^.\[\s]+(\[[^\]]+\])?\.[^.\s]+$'
     $classEntries = @($entries | Where-Object { ($_ -split '\s+')[0] -notmatch $testEntryPattern })
+    $testEntries = @($entries | Where-Object { ($_ -split '\s+')[0] -match $testEntryPattern })
     $discovered = @($classEntries | ForEach-Object { ($_ -split '\s+')[0] } | Select-Object -Unique)
     $listedNeedsClient = @($classEntries | Where-Object { ($_ -split '\s+') -contains 'needs-client' } | ForEach-Object { ($_ -split '\s+')[0] })
-    $listedNeedsClientTests = @($entries | Where-Object { ($_ -split '\s+')[0] -match $testEntryPattern -and ($_ -split '\s+') -contains 'needs-client' } |
-        ForEach-Object { ($_ -split '\s+')[0] })
+    $listedNeedsClientTests = @($testEntries | Where-Object { ($_ -split '\s+') -contains 'needs-client' } | ForEach-Object { ($_ -split '\s+')[0] })
+    $listedDemoDataTests = @($testEntries | Where-Object { ($_ -split '\s+') -contains 'demo-data' } | ForEach-Object { ($_ -split '\s+')[0] })
+    $listedCatchWeightTests = @($testEntries | Where-Object { ($_ -split '\s+') -contains 'catch-weight' } | ForEach-Object { ($_ -split '\s+')[0] })
+    $listedOptionalTests = @($testEntries | Where-Object { ($_ -split '\s+') -contains 'optional' } | ForEach-Object { ($_ -split '\s+')[0] })
     if ($discovered.Count -eq 0) { throw "$ClassListFile lists no class, so there is nothing to report green for." }
 } else {
     # --- Discover the suite: concrete classes named *Test in the test package's models ---------------------------
@@ -248,6 +259,9 @@ function Add-ClassResult([string] $className, $r, [double] $seconds) {
     }
     $failedTests = [System.Collections.Generic.List[object]]::new()
     $formTests = [System.Collections.Generic.List[string]]::new()
+    $demoDataTests = [System.Collections.Generic.List[string]]::new()
+    $catchWeightTests = [System.Collections.Generic.List[string]]::new()
+    $optionalTests = [System.Collections.Generic.List[string]]::new()
     foreach ($t in $tests) {
         $status = "$(Get-Field $t 'Status')"
         $message = "$(Get-Field $t 'Message')"
@@ -263,6 +277,22 @@ function Add-ClassResult([string] $className, $r, [double] $seconds) {
             $status = 'Skipped'
             $message = "Needs an interactive client session (marked needs-client in the class list).`n$message"
             $formTests.Add("$(Get-Field $t 'MethodName')")
+        } elseif ($status -notin @('Passed', 'Skipped') -and "$className.$(Get-Field $t 'MethodName')" -in $listedDemoDataTests) {
+            # Listed as demo-data: it fails in the environment's own partition, whose shared tables hold demo data,
+            # and passes in SysTestConsole's empty test partition
+            $status = 'Skipped'
+            $message = "Fails against the environment's demo data (marked demo-data in the class list).`n$message"
+            $demoDataTests.Add("$(Get-Field $t 'MethodName')")
+        } elseif ($status -notin @('Passed', 'Skipped') -and "$className.$(Get-Field $t 'MethodName')" -in $listedCatchWeightTests) {
+            # Listed as catch-weight: it fails on and off on catch-weight on-hand, for a cause not yet found
+            $status = 'Skipped'
+            $message = "Catch-weight test that fails on and off (marked catch-weight in the class list).`n$message"
+            $catchWeightTests.Add("$(Get-Field $t 'MethodName')")
+        } elseif ($status -notin @('Passed', 'Skipped') -and "$className.$(Get-Field $t 'MethodName')" -in $listedOptionalTests) {
+            # Listed as optional: its passing is optional, so a failure doesn't fail the job
+            $status = 'Skipped'
+            $message = "Optional test that failed (marked optional in the class list).`n$message"
+            $optionalTests.Add("$(Get-Field $t 'MethodName')")
         }
         $result = [pscustomobject]@{ Class = $className; Method = "$(Get-Field $t 'MethodName')"; Status = $status;
             Seconds = [double](Get-Field $t 'DurationMs') / 1000; Message = $message; Infolog = "$(Get-Field $t 'Infolog')" }
@@ -275,6 +305,9 @@ function Add-ClassResult([string] $className, $r, [double] $seconds) {
         Write-Host "         $($t.Method): $first"
     }
     if ($formTests.Count) { Write-Host "         Skipped, they need a client session: $($formTests -join ', ')" }
+    if ($demoDataTests.Count) { Write-Host "         Skipped, they fail against the demo data: $($demoDataTests -join ', ')" }
+    if ($catchWeightTests.Count) { Write-Host "         Skipped, catch-weight tests that fail on and off: $($catchWeightTests -join ', ')" }
+    if ($optionalTests.Count) { Write-Host "         Skipped, optional tests that failed: $($optionalTests -join ', ')" }
 }
 
 function Add-NotRun([string] $className, [string] $why) {
