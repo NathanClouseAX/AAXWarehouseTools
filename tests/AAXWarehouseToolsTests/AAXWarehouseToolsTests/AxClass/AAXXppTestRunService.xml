@@ -492,6 +492,16 @@ public final class AAXXppTestRunService
             throw error(strFmt('Class %1 is not a concrete SysTestCase.', className));
         }
 
+        // The batch job runs in the environment's own partition, not a disposable test partition as SysTestConsole
+        // does, so a Microsoft class that commits its data would leave changes in the company for every later class
+        TestTransactionMode mode = AAXXppTestRunService::committingTransactionMode(dictClass);
+
+        if (strStartsWith(className, #StandardClassPrefix) && mode != TestTransactionMode::AutoRollback)
+        {
+            throw error(strFmt('Class %1 runs with TestTransactionMode::%2, which commits its data, so it cannot run here.',
+                className, enum2Symbol(enumNum(TestTransactionMode), mode)));
+        }
+
         str configuration = AAXXppTestRunService::featureConfigurationName(_className);
 
         if (className != _className && !configuration)
@@ -777,6 +787,49 @@ public final class AAXXppTestRunService
         }
 
         return suite;
+    }
+
+]]></Source>
+			</Method>
+			<Method>
+				<Name>committingTransactionMode</Name>
+				<Source><![CDATA[
+    /// <summary>
+    /// Gets the first transaction mode other than <c>AutoRollback</c> that the class, a class it extends or one of
+    /// its test methods declares with <c>SysTestTransaction</c>.
+    /// </summary>
+    /// <param name = "_dictClass">The test class.</param>
+    /// <returns>That mode; <c>AutoRollback</c>, the framework's default, when there is none.</returns>
+    private static TestTransactionMode committingTransactionMode(SysDictClass _dictClass)
+    {
+        SysDictClass current = _dictClass;
+
+        while (current && current.id() != classNum(SysTestCase))
+        {
+            SysTestTransactionAttribute classMode = current.getAttribute(classStr(SysTestTransactionAttribute)) as SysTestTransactionAttribute;
+
+            if (classMode && classMode.getMode() != TestTransactionMode::AutoRollback)
+            {
+                return classMode.getMode();
+            }
+            current = current.extend() ? new SysDictClass(current.extend()) : null;
+        }
+
+        Set           methods = _dictClass.methods(true, false, true, _dictClass.name());
+        SetEnumerator enum    = methods ? methods.getEnumerator() : null;
+
+        while (enum && enum.moveNext())
+        {
+            DictMethod                  method     = enum.current();
+            SysTestTransactionAttribute methodMode = method ? method.getAttribute(classStr(SysTestTransactionAttribute)) as SysTestTransactionAttribute : null;
+
+            if (methodMode && methodMode.getMode() != TestTransactionMode::AutoRollback)
+            {
+                return methodMode.getMode();
+            }
+        }
+
+        return TestTransactionMode::AutoRollback;
     }
 
 ]]></Source>
